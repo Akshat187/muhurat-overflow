@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Muhurat Overflow — peak wedding date, no booking wasted</title><link rel="stylesheet" href="style.css"></head>
+<body><header><h1>💄 Muhurat Overflow</h1><p>Peak winter wedding date. Salon has extra makeup bookings, artist wants a full-day guarantee. Pool 6 bookings across staggered slots — one artist, one route, money split by rules.</p>
+<p class="badge">Demo vendors &amp; artists · No login · Rules decide money, AI only reads language</p></header>
+<main>
+<section class="card"><h2>Demo role</h2><div id="roles"></div>
+<div class="counter"><span id="counterNum">–</span><div class="bar"><div id="barFill"></div></div><p id="counterText"></p></div>
+<div id="slots"></div>
+<button id="seedBtn">↺ Seed demo (4/6)</button> <button id="resetBtn" class="ghost">Reset pool</button></section>
+
+<section class="card"><h2>Add extra bookings</h2>
+<label>WhatsApp-style chat (sandbox — Bedrock on Day 2)<input id="chat" value="25 Dec 2 extra makeup Sector 12 4pm 5000 each"></label>
+<button id="parseBtn">Read chat → fill form</button>
+<form id="form">
+<label>Vendor <input name="vendor" value="Salon C (demo)" required></label>
+<label>Date <input name="date" type="date" value="2026-12-25" required></label>
+<label>Area <input name="area" value="Sector 12" required></label>
+<label>Slot <select name="slot"><option>10:00</option><option>13:00</option><option selected>16:00</option></select></label>
+<label>Extra bookings <input name="count" type="number" min="1" max="2" value="2" required></label>
+<label>Price each (₹) <input name="pricePer" type="number" min="1" value="5000" required></label>
+<button type="submit" class="primary">Add to pool</button></form>
+<p id="msg" role="status"></p></section>
+
+<section class="card" id="assignCard" hidden><h2>Artist route &amp; money split</h2><div id="assign"></div>
+<div id="artistActions"><button id="acceptBtn" class="primary">Artist: Accept</button> <button id="rejectBtn" class="danger">Artist: Reject → backup</button></div></section>
+
+<details class="card"><summary>AWS Live Trace (local mock today — DynamoDB/Lambda/EventBridge Day 2)</summary><pre id="trace"></pre>
+<p>Stack: Amplify · API Gateway + Lambda · DynamoDB atomic counter · Bedrock Nova Micro (Hinglish→JSON) · EventBridge Scheduler (48h cut-off, 24h reminder). No AWS credit used yet.</p></details>
+</main><script src="app.js"></script></body></html>
