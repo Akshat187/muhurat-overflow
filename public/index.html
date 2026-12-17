@@ -1,29 +1,120 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Muhurat Overflow — peak wedding date, no booking wasted</title><link rel="stylesheet" href="style.css"></head>
-<body><header><h1>💄 Muhurat Overflow</h1><p>Peak winter wedding date. Salon has extra makeup bookings, artist wants a full-day guarantee. Pool 6 bookings across staggered slots — one artist, one route, money split by rules.</p>
-<p class="badge">Demo vendors &amp; artists · No login · Rules decide money, AI only reads language</p></header>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Muhurat Overflow — peak wedding date, no booking wasted</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="langbar" role="group" aria-label="Language / भाषा">
+    <button type="button" data-lang="en" aria-pressed="true">English</button>
+    <button type="button" data-lang="hi" aria-pressed="false">हिंदी</button>
+  </div>
+  <h1>💄 Muhurat Overflow</h1>
+  <p data-i18n="tagline"></p>
+  <p class="badge"><span class="demo-badge">Demo</span> <span data-i18n="badge"></span></p>
+</header>
 <main>
-<section class="card"><h2>Demo role</h2><div id="roles"></div>
-<div class="counter"><span id="counterNum">–</span><div class="bar"><div id="barFill"></div></div><p id="counterText"></p></div>
-<div id="slots"></div>
-<button id="seedBtn">↺ Seed demo (4/6)</button> <button id="resetBtn" class="ghost">Reset pool</button></section>
+  <section class="card" id="poolCard">
+    <h2 data-i18n="demoRole"></h2>
+    <div id="roles" class="roles"></div>
+    <div class="counter">
+      <span id="counterNum">–</span>
+      <div class="bar" id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="6" aria-valuenow="0" aria-label="Bookings pooled">
+        <div id="barFill"></div>
+      </div>
+      <p id="counterText"></p>
+    </div>
+    <div id="slots"></div>
+    <div class="demo-tools">
+      <span data-i18n="demoTools"></span>
+      <button type="button" id="seedBtn" data-i18n="seed"></button>
+      <button type="button" id="resetBtn" class="ghost" data-i18n="reset"></button>
+    </div>
+  </section>
 
-<section class="card"><h2>Add extra bookings</h2>
-<label>WhatsApp-style chat (sandbox — Bedrock on Day 2)<input id="chat" value="25 Dec 2 extra makeup Sector 12 4pm 5000 each"></label>
-<button id="parseBtn">Read chat → fill form</button>
-<form id="form">
-<label>Vendor <input name="vendor" value="Salon C (demo)" required></label>
-<label>Date <input name="date" type="date" value="2026-12-25" required></label>
-<label>Area <input name="area" value="Sector 12" required></label>
-<label>Slot <select name="slot"><option>10:00</option><option>13:00</option><option selected>16:00</option></select></label>
-<label>Extra bookings <input name="count" type="number" min="1" max="2" value="2" required></label>
-<label>Price each (₹) <input name="pricePer" type="number" min="1" value="5000" required></label>
-<button type="submit" class="primary">Add to pool</button></form>
-<p id="msg" role="status"></p></section>
+  <section class="card" id="addCard">
+    <h2 data-i18n="addBookings"></h2>
+    <label for="chat"><span data-i18n="chatLabel"></span></label>
+    <textarea id="chat" rows="2" maxlength="500">25 Dec 2 extra makeup Sector 12 4pm 5000 each</textarea>
+    <p class="hint" data-i18n="chatHint"></p>
+    <button type="button" id="parseBtn" data-i18n="readChat"></button>
+    <form id="form">
+      <label><span data-i18n="vendor"></span>
+        <select name="vendorId" id="vendorSelect" required></select></label>
+      <div class="pair">
+        <label><span data-i18n="date"></span>
+          <input name="date" id="dateInput" type="date" value="2026-12-25" required>
+          <span class="hint" id="dateHint"></span></label>
+        <label><span data-i18n="area"></span>
+          <input name="area" value="Sector 12" required maxlength="60"></label>
+      </div>
+      <div class="pair">
+        <label><span data-i18n="slot"></span>
+          <select name="slot"><option>10:00</option><option>13:00</option><option selected>16:00</option></select></label>
+        <label><span data-i18n="extraBookings"></span>
+          <input name="count" type="number" min="1" max="2" value="2" required></label>
+      </div>
+      <label><span data-i18n="priceEach"></span>
+        <input name="pricePer" type="number" min="1" max="100000" value="5000" required></label>
+      <button type="submit" class="primary" id="addBtn" data-i18n="addToPool"></button>
+    </form>
+    <p id="msg" role="status" aria-live="polite"></p>
+  </section>
 
-<section class="card" id="assignCard" hidden><h2>Artist route &amp; money split</h2><div id="assign"></div>
-<div id="artistActions"><button id="acceptBtn" class="primary">Artist: Accept</button> <button id="rejectBtn" class="danger">Artist: Reject → backup</button></div></section>
+  <section class="card" id="assignCard" hidden>
+    <h2 data-i18n="assignTitle"></h2>
+    <div id="assign"></div>
+    <div id="artistActions">
+      <button type="button" id="acceptBtn" class="primary" data-i18n="artistAccept"></button>
+      <button type="button" id="rejectBtn" class="danger" data-i18n="artistReject"></button>
+    </div>
+  </section>
 
-<details class="card"><summary>AWS Live Trace (local mock today — DynamoDB/Lambda/EventBridge Day 2)</summary><pre id="trace"></pre>
-<p>Stack: Amplify · API Gateway + Lambda · DynamoDB atomic counter · Bedrock Nova Micro (Hinglish→JSON) · EventBridge Scheduler (48h cut-off, 24h reminder). No AWS credit used yet.</p></details>
-</main><script src="app.js"></script></body></html>
+  <section class="card" id="joinCard">
+    <h2 data-i18n="joinTitle"></h2>
+    <p class="hint" data-i18n="joinNote"></p>
+    <form id="joinForm">
+      <div class="pair">
+        <label><span data-i18n="shopName"></span>
+          <input name="shopName" required maxlength="80" placeholder="Glow Studio"></label>
+        <label><span data-i18n="ownerName"></span>
+          <input name="ownerName" required maxlength="60" placeholder="Riya Sharma"></label>
+      </div>
+      <div class="pair">
+        <label><span data-i18n="area"></span>
+          <input name="area" required maxlength="60" value="Sector 12"></label>
+        <label><span data-i18n="phone"></span>
+          <input name="phone" required inputmode="numeric" autocomplete="tel" placeholder="9812345678"></label>
+      </div>
+      <div class="pair">
+        <label><span data-i18n="joinType"></span>
+          <select name="type">
+            <option value="salon" data-i18n="typeSalon"></option>
+            <option value="artist" data-i18n="typeArtist"></option>
+          </select></label>
+        <label><span data-i18n="dayRate"></span>
+          <input name="dayRate" type="number" min="1" value="6000" required></label>
+      </div>
+      <label><span data-i18n="proofLink"></span>
+        <input name="proofLink" type="url" required placeholder="https://www.instagram.com/yourshop"></label>
+      <input type="hidden" name="workType" value="party-makeup">
+      <button type="submit" class="primary" id="joinBtn" data-i18n="joinBtn"></button>
+    </form>
+    <h3 data-i18n="vendorsTitle"></h3>
+    <p class="hint" id="adminHint" data-i18n="adminOnly"></p>
+    <ul id="vendorList" class="vendors"></ul>
+  </section>
+
+  <details class="card" id="traceCard">
+    <summary data-i18n="traceTitle"></summary>
+    <pre id="trace" tabindex="0"></pre>
+    <p class="hint" data-i18n="stack"></p>
+  </details>
+</main>
+<div id="stickySummary" aria-hidden="true"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

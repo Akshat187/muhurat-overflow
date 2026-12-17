@@ -10,7 +10,7 @@ counter hits **6/6 exactly once** → one artist, staggered route 10→13→16, 
 
 ## Run locally (Day 1, ₹0)
 ```bash
-npm test     # 8 rules tests
+npm test     # rules + vendor verification + i18n + UI tests
 npm start    # http://localhost:4173
 ```
 Zero dependencies. Node 20+.
@@ -24,7 +24,19 @@ Zero dependencies. Node 20+.
 - Cut: Cognito, S3 uploads, real SMS/DLT, payment gateway, scraped contacts.
 - Party Makeup live end-to-end; Mehndi / Room Heaters are threshold configs only.
 
+## Vendor verification
+Opt-in Join Vendor/Artist form → **Pending** → admin approves after checking the
+Maps/Instagram link → **✓ Verified** badge. Only verified (or labelled demo)
+vendors can add bookings; pending/rejected are blocked by the rules engine.
+Phone numbers are masked in every public view. Real launch adds mobile OTP,
+shop-photo/location check, ratings, no advance payment — none claimed live yet.
+
+## UI
+English + Hindi toggle (default English). Mobile-first, desktop two-column,
+44px targets, progressbar + aria-live, card-style money split on small screens.
+
 ## Honest limits
-Demo vendors/artists labelled; contacts only via opt-in join (no scraping/spam);
-chat is a labelled sandbox until WhatsApp approval; payment is direct, record only.
+Demo vendors/artists labelled and never called verified; contacts only via
+opt-in join (no scraping/spam, no searched personal numbers); chat is a
+labelled sandbox until WhatsApp approval; payment is direct, record only.
 AI coding assistant used: Muse (disclose in submission).

@@ -13,9 +13,75 @@ export const ARTISTS = [
 export class RuleError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 
 export function createStore() {
-  return { pools: new Map(), idempotency: new Map(), trace: [] };
+  return { pools: new Map(), idempotency: new Map(), trace: [], vendors: new Map(), vendorSeq: 0 };
 }
 const key = (b) => `${b.date}|${b.area.trim().toLowerCase()}|${b.category}`;
+
+
+// ---- Vendor verification (Level 2 hackathon build) ----
+// Join -> Pending -> admin Approve/Reject -> Verified badge. Only approved
+// (or clearly-labelled demo) vendors can add bookings. Phone stays masked in
+// every public view; OTP/photo/location checks are real-launch steps, not claimed here.
+export const DEMO_VENDORS = [
+  { id: "demo-salon-a", shopName: "Salon A (demo)", area: "Sector 12", type: "salon" },
+  { id: "demo-salon-b", shopName: "Salon B (demo)", area: "Sector 12", type: "salon" },
+  { id: "demo-salon-c", shopName: "Salon C (demo)", area: "Sector 12", type: "salon" },
+];
+export function seedDemoVendors(store) {
+  for (const v of DEMO_VENDORS)
+    store.vendors.set(v.id, { ...v, ownerName: "Demo", phone: "", workType: "party-makeup", dayRate: 0, proofLink: "", status: "demo", demo: true });
+  // One labelled sample application so the admin approve flow is demoable.
+  store.vendors.set("sample-glow", { id: "sample-glow", shopName: "Glow Studio (sample application)", ownerName: "Sample Owner", area: "Sector 12", phone: "9800000001", type: "salon", workType: "party-makeup", dayRate: 6000, proofLink: "https://www.instagram.com/", status: "pending", demo: true });
+  return store;
+}
+export function maskPhone(phone) {
+  const d = String(phone || "").replace(/\D/g, "");
+  return d.length >= 4 ? "••••••" + d.slice(-4) : "—";
+}
+export function publicVendor(v) {
+  return { id: v.id, shopName: v.shopName, area: v.area, type: v.type, workType: v.workType,
+    dayRate: v.dayRate, proofLink: v.proofLink, status: v.status, demo: !!v.demo,
+    verified: v.status === "approved", phoneMasked: maskPhone(v.phone) };
+}
+export function joinVendor(store, input) {
+  const shopName = String(input.shopName || "").trim();
+  const ownerName = String(input.ownerName || "").trim();
+  const area = String(input.area || "").trim();
+  const phone = String(input.phone || "").replace(/[\s-]/g, "");
+  const type = input.type === "artist" ? "artist" : "salon";
+  const workType = String(input.workType || "party-makeup").trim();
+  const dayRate = Number(input.dayRate);
+  const proofLink = String(input.proofLink || "").trim();
+  if (shopName.length < 2 || shopName.length > 80) throw new RuleError("BAD_SHOP", "Shop / artist name required (2–80 characters)");
+  if (ownerName.length < 2) throw new RuleError("BAD_OWNER", "Owner name required");
+  if (!area) throw new RuleError("BAD_AREA", "Area required");
+  if (!/^[6-9]\d{9}$/.test(phone)) throw new RuleError("BAD_PHONE", "Enter a valid 10-digit Indian mobile number");
+  if (!/^https:\/\//.test(proofLink)) throw new RuleError("BAD_PROOF", "Add a Google Maps or Instagram link (https://…)");
+  if (!(dayRate > 0) || dayRate > 1000000) throw new RuleError("BAD_RATE", "Day rate must be positive");
+  for (const v of store.vendors.values())
+    if (v.phone === phone && v.status !== "rejected")
+      throw new RuleError("DUPLICATE_VENDOR", "This phone number has already applied");
+  const id = "vendor-" + (++store.vendorSeq);
+  const vendor = { id, shopName, ownerName, area, phone, type, workType, dayRate, proofLink, status: "pending", demo: false };
+  store.vendors.set(id, vendor);
+  store.trace.push({ at: new Date().toISOString(), event: "vendor_applied_pending", vendor: id });
+  return publicVendor(vendor);
+}
+export function reviewVendor(store, vendorId, approve) {
+  const v = store.vendors.get(vendorId);
+  if (!v) throw new RuleError("NO_VENDOR", "Vendor not found");
+  if (v.status !== "pending") throw new RuleError("ALREADY_REVIEWED", `Vendor is already ${v.status}`);
+  v.status = approve ? "approved" : "rejected";
+  store.trace.push({ at: new Date().toISOString(), event: approve ? "vendor_approved_verified" : "vendor_rejected", vendor: vendorId });
+  return publicVendor(v);
+}
+export function requireBookableVendor(store, vendorId) {
+  const v = store.vendors.get(vendorId);
+  if (!v) throw new RuleError("NO_VENDOR", "Vendor not found — join and get verified first");
+  if (v.status === "pending") throw new RuleError("VENDOR_PENDING", "Vendor is pending admin approval and cannot add bookings yet");
+  if (v.status === "rejected") throw new RuleError("VENDOR_REJECTED", "Vendor application was rejected and cannot add bookings");
+  return v; // approved (verified) or demo (labelled sample)
+}
 
 export function validateBooking(b, today = new Date().toISOString().slice(0, 10)) {
   const cfg = CATEGORIES[b.category];
@@ -35,6 +101,7 @@ export function validateBooking(b, today = new Date().toISOString().slice(0, 10)
 export function addBooking(store, b, idempotencyKey) {
   if (idempotencyKey && store.idempotency.has(idempotencyKey))
     return { ...store.idempotency.get(idempotencyKey), duplicate: true };
+  if (b.vendorId) b = { ...b, vendor: requireBookableVendor(store, b.vendorId).shopName };
   const cfg = validateBooking(b, b._today);
   const k = key(b);
   let pool = store.pools.get(k);
@@ -49,7 +116,7 @@ export function addBooking(store, b, idempotencyKey) {
   const total = pool.bookings.reduce((s, x) => s + x.count, 0);
   if (total + b.count > cfg.threshold)
     throw new RuleError("OVER_THRESHOLD", `Only ${cfg.threshold - total} places left in this pool`);
-  pool.bookings.push({ vendor: b.vendor.trim(), slot: b.slot, count: b.count, pricePer: b.pricePer });
+  pool.bookings.push({ vendor: b.vendor.trim(), vendorId: b.vendorId || null, slot: b.slot, count: b.count, pricePer: b.pricePer });
   const newTotal = total + b.count;
   store.trace.push({ at: new Date().toISOString(), event: "booking_added", pool: k, counter: `${newTotal}/${cfg.threshold}` });
   let triggered = false;
