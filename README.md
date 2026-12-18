@@ -112,28 +112,28 @@ The application also includes a clearly labelled demo experience. If the API is 
 
 Clone the repository:
 
-\`\`\`bash
+```bash
 git clone https://github.com/Akshat187/muhurat-overflow.git
 cd muhurat-overflow
-\`\`\`
+```
 
 Run the test suite:
 
-\`\`\`bash
+```bash
 npm test
-\`\`\`
+```
 
 Start the local application:
 
-\`\`\`bash
+```bash
 npm start
-\`\`\`
+```
 
 Then open:
 
-\`\`\`text
+```text
 http://localhost:4173
-\`\`\`
+```
 
 The project is designed to run locally without installing npm dependencies.
 
@@ -167,9 +167,9 @@ The deployment packaging workflow is designed to prepare artifacts without creat
 
 The repository's latest documented test run reports **81 passing tests**. Run the suite in your own environment before making changes or preparing a deployment:
 
-\`\`\`bash
+```bash
 npm test
-\`\`\`
+```
 
 ## Responsible use and privacy
 
