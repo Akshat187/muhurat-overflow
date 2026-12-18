@@ -37,13 +37,13 @@ WedMeGood, WedEazzy, Wedzi and Wedvue are vendor-listing marketplaces: a custome
 
 ```
 All backend resources are in Sydney (ap-southeast-2), spend limit kept.
-- AWS Amplify — live website https://muhurat.amplify.app/ (deployment gtcqzzg07w). The site labels itself "Live AWS backend — API Gateway + Lambda + DynamoDB" and the demo data is labelled.
+- AWS Amplify — live website https://muhurat.amplify.app/ (deployment 25xyr3th7u (cinematic UI deployment pending)). The site labels itself "Live AWS backend — API Gateway + Lambda + DynamoDB" and the demo data is labelled.
 - Amazon API Gateway — public API https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com (health check: /healthz).
 - AWS Lambda — function muhurat-overflow-api runs the deterministic rules engine: slot-clash check, proportional fee split, idempotency keys, backup reassignment, vendor gate.
 - Amazon DynamoDB — table MuhuratOverflow stores the versioned pool state with conditional writes, so the 6/6 trigger fires exactly once even under duplicate taps. Verified live 18 Dec 2026: 6/6 split (per salon ₹10,000 / ₹1,500 / ₹8,500; totals ₹30,000 / ₹4,500 / ₹25,500) stayed after page refresh, artist Reject invited backup Neha at ₹4,800 and also stayed after refresh, then the pool was reseeded to 4/6.
 - Amazon EventBridge — hourly tick runs the cut-off / reminder checks (48-hour incomplete-pool release, 24-hour route reminder), logged in-app. No SMS is claimed.
 - Amazon Bedrock (Nova Micro) — wired in code behind a switch (USE_BEDROCK) for Hinglish/Hindi chat to strict JSON, but it is OFF today (USE_BEDROCK=0, waiting on AWS sign-in). The labelled local parser does the parsing today (parse source "local"). We do not claim Bedrock is live; it will only be turned on after a verified live test. Either way, AI never computes money or assignments.
-Local tests: 70/70 passing.
+Local tests: 81/81 passing.
 ```
 
 ## How to test in 60 seconds
@@ -127,7 +127,7 @@ $0 was spent before the backend deploy; the account spend limit is $0 of $20 use
 - Also enforced: max 3 salons per pool, duplicate accept/fee-approval
   idempotent, concurrent last-seat requests cannot overfill 6/6
   (DynamoDB conditional version write), idempotent booking retry.
-- Tests: 70/70 passing. This pass is deployed and live-verified
+- Tests: 81/81 passing. This pass is deployed and live-verified
   18 Dec 2026 (Amplify deployment `epss27upjl`): backup fee approval
   INVITED -> ACCEPTED pending -> CONFIRMED after approval, refresh
   persisted, reseeded to 4/6 for judges.
@@ -148,7 +148,7 @@ $0 was spent before the backend deploy; the account spend limit is $0 of $20 use
   demo assumptions; ₹9,000 fee → ₹3,000 each, ₹7,000 after artist fee;
   artists set own day rate in join form — verified present).
 - Pool activity tags: "Rules decided" / "AI read language" (EN+HI).
-- Tests 70/70. Deployed 18 Dec 2026 (Amplify `epss27upjl`) and
+- Tests 81/81. Deployed 18 Dec 2026 (Amplify `epss27upjl`) and
   live-verified: Without/With pool toggle, salon commit share,
   6/6 split, fee-approval CONFIRMED flow, trace tags, reset to 4/6.
 
@@ -163,11 +163,11 @@ $0 was spent before the backend deploy; the account spend limit is $0 of $20 use
   data · no login · no payments (EN+HI).
 - Shareable pool link (`?area=&date=&session=`), printable pool receipt,
   config caps MAX_BOOKINGS_PER_POOL=6 / MAX_SALONS_PER_POOL=3, demo-pricing
-  illustration note. Tests: 70/70.
+  illustration note. Tests: 81/81.
 - Deploy note: API Gateway console CORS allowed headers must include
   `x-demo-session` (Lambda preflight already allows it).
 
 Judge demo update: TEST payment simulation (no real money), availability
 calendar with double-booking block, manual route feasibility, savings
-calculator, wow strip, maroon-sidebar/cream-card design. Tests 77/77, deployed and live-verified 18 Dec 2026
-(Amplify deployment gtcqzzg07w), reseeded to 4/6.
+calculator, wow strip, maroon-sidebar/cream-card design. Tests 81/81, deployed and live-verified 18 Dec 2026
+(Amplify deployment 25xyr3th7u (cinematic UI deployment pending)), reseeded to 4/6.

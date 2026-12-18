@@ -44,7 +44,11 @@ const validSession = (v) => /^[0-9a-f-]{36}$/i.test(v || "") ? v.toLowerCase() :
 let demoSession = validSession(urlParams.get("session")) || validSession(sessionStorage.getItem("muhurat-demo-session"));
 if (!demoSession) demoSession = crypto.randomUUID ? crypto.randomUUID() : "00000000-4000-8000-000000000001".replace(/0/g, () => Math.floor(Math.random()*16).toString(16));
 sessionStorage.setItem("muhurat-demo-session", demoSession);
-const API_BASE = String(window.MUHURAT_API_BASE || "").replace(/\/$/, "");
+const CONFIG_API_BASE = String(window.MUHURAT_API_BASE || "").trim().replace(/\/$/, "");
+// Live Amplify safety net: if config.js is empty/stale on the production host,
+// still call the Sydney API instead of silently falling back to demo mode.
+const API_BASE = CONFIG_API_BASE || (location.hostname === "muhurat.amplify.app"
+  ? "https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com" : "");
 // Backend first; if it is unreachable (static Amplify hosting), fall back to
 // the in-browser demo engine so judges can always complete 4/6 -> 6/6.
 // The mode is labelled honestly in the Pool activity panel.
@@ -76,7 +80,14 @@ const api = async (p, body) => {
     throw e;
   }
 };
-const setMsg = (m) => { $("#msg").textContent = m || ""; };
+const toast = (m) => {
+  if (!m) return;
+  const box = $("#toastRegion"); if (!box) return;
+  const el = document.createElement("div"); el.className = "toast"; el.textContent = m;
+  box.appendChild(el);
+  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 380); }, 3600);
+};
+const setMsg = (m) => { $("#msg").textContent = m || ""; toast(m); };
 async function withBusy(btn, busyLabel, fn) {
   const old = btn.textContent; btn.disabled = true; btn.textContent = busyLabel;
   try { return await fn(); } finally { btn.disabled = false; btn.textContent = old; }
@@ -106,8 +117,9 @@ function renderVendors(vendors) {
   if (bookable.some((v) => v.id === keep)) sel.value = keep;
   else if (bookable.some((v) => v.id === role)) sel.value = role;
   $("#adminHint").hidden = role === "admin";
-  $("#vendorList").innerHTML = vendors.map((v) => `
-    <li class="salon-card"><img class="salon-photo" src="assets/salon.webp" alt="Beauty salon interior">
+  const vendorImgs=["assets/salon-room.webp","assets/bride-detail.webp","assets/kit.webp"];
+  $("#vendorList").innerHTML = vendors.map((v,i) => `
+    <li class="salon-card"><img class="salon-photo" src="${vendorImgs[i%vendorImgs.length]}" alt="Beauty salon and makeup work">
       <div class="vhead"><b>${esc(v.shopName)}</b>${badgeFor(v)}</div>
       <div class="vmeta">${esc(v.area)} · ${esc(v.type)} · ${esc(v.workType)}${v.dayRate ? ` · ${inr(v.dayRate)}${t().perDay}` : ""} · ${t().phoneMasked}: ${esc(v.phoneMasked)}
       ${v.proofLink ? ` · <a href="${esc(v.proofLink)}" target="_blank" rel="noopener noreferrer">Maps/Instagram</a>` : ""}</div>
@@ -143,6 +155,45 @@ function bindFeeApproval() {
       setMsg(t().feeApprovedMsg); await refresh();
     } catch (e) { setMsg("⚠ " + e.message); }
   });
+}
+
+function animateCounters(root) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  root.querySelectorAll(".dash-card b").forEach((el) => {
+    const raw = el.textContent.trim();
+    const m = raw.match(/^(₹?)([\d,]+)(\/\d+)?$/);
+    if (!m || el.dataset.animated === raw) return;
+    el.dataset.animated = raw;
+    const end = Number(m[2].replace(/,/g, "")), t0 = performance.now();
+    const tick = (now) => {
+      const k = Math.min(1, (now - t0) / 850), v = Math.round(end * (1 - Math.pow(1 - k, 3)));
+      el.textContent = m[1] + v.toLocaleString("en-IN") + (m[3] || "");
+      if (k < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+function livePanel(p, fee, split) {
+  const date = p?.date || "2026-12-25";
+  const [y, mo, d] = date.split("-").map(Number);
+  const days = new Date(y, mo, 0).getDate();
+  const first = (new Date(y, mo - 1, 1).getDay() + 6) % 7;
+  const cells = Array.from({ length: first }, () => "<span></span>").join("") +
+    Array.from({ length: days }, (_, i) => `<span class="${i + 1 === d ? "pool-day" : [24, 26].includes(i + 1) ? "route-day" : ""}">${i + 1}</span>`).join("");
+  const rows = (split?.length ? split : [
+    { vendor: "Salon A (demo)", feeShare: 1500 }, { vendor: "Salon B (demo)", feeShare: 1500 }, { vendor: "Salon C (demo)", feeShare: 1500 },
+  ]).map((x) => `<div class="fee-row"><span>${esc(x.vendor.replace(" (demo)", ""))}</span><span class="fee-track"><i style="width:${Math.max(8, Math.min(100, x.feeShare / Math.max(fee, 1) * 100))}%"></i></span><b>${inr(x.feeShare)}</b></div>`).join("");
+  const a = p?.assignment;
+  const stage = !p || p.counter < p.threshold ? 1 : a?.status === "accepted" ? 4 : a?.status === "accepted_pending_fee_approval" ? 3 : 2;
+  const steps = [
+    ["Pool collecting", p ? `${p.counter}/${p.threshold} bookings · ${p.area}` : "Waiting for bookings"],
+    ["Artist invited", a ? `${a.artist.name} · ${t().assignStatus[a.status] || a.status}` : "At 6/6, Priya is invited"],
+    ["Backup ready", (a?.rejectedBy || []).length ? "Neha stepped in · fee approval protects salons" : "Neha ready if Priya rejects"],
+    ["Confirmed route", a?.status === "accepted" ? "10 AM → 1 PM → 4 PM" : "Confirmed after artist accepts"],
+  ].map(([title, sub], i) => `<div class="assign-step ${i < stage ? "done" : ""}"><span class="assign-dot">${i < stage ? "✓" : i + 1}</span><div><b>${esc(title)}</b><small>${esc(sub)}</small></div></div>`).join("");
+  return `<div class="live-box"><h3>Pool calendar</h3><div class="calendar-head"><span>${esc(fmtDate(date))}</span><span>${p ? p.counter + "/" + p.threshold : "0/6"}</span></div><div class="calendar-grid">${cells}</div></div>
+  <div class="live-box"><h3>Artist fee split · ${inr(fee)}</h3>${rows}<p class="hint">Rules decide the split. No advance payment in demo.</p></div>
+  <div class="live-box"><h3>Assignment</h3><div class="assign-flow">${steps}</div></div>`;
 }
 function renderDashboards(state) {
   const pools = state.pools || [], vendors = state.vendors || [], trace = state.trace || [];
@@ -243,6 +294,9 @@ function renderDashboards(state) {
   const bars=(vals)=>vals.map((v,i)=>`<div class="bar-col"><span style="height:${Math.max(10,Math.min(120,v*1.2))}px"></span><small>${["10 AM","1 PM","4 PM","Pool","Fee","After"][i]||""}</small><b>${esc(v)}</b></div>`).join("");
   const sc=$("#salonChart"); if(sc) sc.innerHTML=bars([myCount*33,myCount*33,myCount*33,(p?.counter||0)*17,Math.round(myShare/100),Math.round(myKeeps/100)]);
   const ac=$("#adminChart"); if(ac) ac.innerHTML=bars([active*40,(p?.counter||0)*17,pending.length*30,failed*30,trace.length*8,100]);
+  const panel = livePanel(p, fee, p?.assignment?.split);
+  ["#salonLive", "#artistLive", "#adminLive"].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = panel; });
+  animateCounters(document);
   $("#adminPools").innerHTML = pools.length
     ? `<ul class="dash-list">${pools.map((x) => `<li><b>${esc(x.area)}</b> · ${esc(fmtDate(x.date))} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.status] || x.status)}<br>${esc(t().primaryArtist)}: ${x.assignment ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().backupArtist)}: ${(x.assignment?.rejectedBy || []).length ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().adminGuarantee)}: ${inr(x.assignment?.guaranteeFee ?? 4500)}</li>`).join("")}</ul>`
     : `<p class="hint">${esc(t().poolEmpty)}</p>`;
@@ -251,6 +305,7 @@ function renderDashboards(state) {
     : `<p class="hint">${esc(t().noEvents)}</p>`;
 }
 function render(state) {
+  document.body.classList.remove("is-loading");
   state = { pools: [], vendors: [], trace: [], ...state }; lastState = state; pool = state.pools[0] || null;
   const mode = state.backend?.mode || (demoApi ? "demo-browser" : "local");
   $("#backendMode").textContent = mode === "aws" || mode === "aws-lambda-memory" ? "🟢 " + t().backendLive
@@ -462,8 +517,8 @@ function renderFind(vendors) {
   lastFind = vendors;
   const svc = $("#findService")?.value || "party-makeup";
   const shown = vendors.filter((v) => (v.workType || "party-makeup") === svc && (!$("#verifiedOnly")?.checked || v.status === "approved"));
-  $("#findResults").innerHTML = shown.length ? shown.map((v) => `
-    <li class="salon-card"><img class="salon-photo" src="assets/salon.webp" alt="Beauty salon interior">
+  $("#findResults").innerHTML = shown.length ? shown.map((v,i) => `
+    <li class="salon-card"><img class="salon-photo" src="${["assets/salon-room.webp","assets/party.webp","assets/artist-close.webp"][i%3]}" alt="Salon, party makeup guests and makeup artist">
       <div class="vhead"><b>${esc(v.shopName)}</b>${badgeFor(v)}</div>
       <div class="price">${inr(v.dayRate)}${t().perDay}</div>
       <div class="vmeta">${esc(v.area)} · ${esc(v.type)} · ${esc(v.workType)}<br>${esc(t().noReviews)}${pool && pool.area === v.area ? `<br>${esc(t().poolAvail(pool.counter, pool.threshold))}` : ""}</div>
@@ -489,6 +544,7 @@ function renderFind(vendors) {
   renderCompare();
 }
 async function runFind() {
+  $("#findResults").innerHTML = `<li class="skeleton-card"></li><li class="skeleton-card"></li><li class="skeleton-card"></li>`;
   const d = await withBusy($("#findBtn"), t().finding, () => api("/api/vendors/find", { budget, area: $("#findArea").value }));
   renderFind(d.vendors || []);
 }
@@ -534,3 +590,94 @@ $("#routeBtn").onclick = () => {
 applyLang(lang);
 showView(location.hash.slice(1) || "pool", false);
 refresh().catch((e) => setMsg("⚠ " + e.message));
+
+// Scroll-cinematic story: lightweight scroll progress, no frame assets.
+(() => {
+  const story = document.querySelector("#scrollStory");
+  if (!story) return;
+  const count = document.querySelector("#storyCount");
+  const caption = document.querySelector("#storyCaption");
+  const fixed = new URLSearchParams(location.search).get("storyp");
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const captions = [
+    [0.02, "One peak date. Three salons. Extra bookings."],
+    [0.22, "Salon A adds 2 at 10 AM. The pool begins."],
+    [0.42, "Salon B adds 2 at 1 PM. Now 4 of 6."],
+    [0.6, "Salon C adds 2 at 4 PM. Pool full — 6/6."],
+    [0.68, "Priya is assigned. One artist, one full-day route."],
+    [0.82, "Priya rejects? Backup Neha is ready."],
+    [0.93, "₹4,500 shared fairly. Every salon keeps its guests."],
+  ];
+  let ticking = false, currentP = 0, targetP = 0;
+  const render = () => {
+    ticking = false;
+    let p;
+    if (fixed !== null) p = Math.min(1, Math.max(0, Number(fixed) || 0));
+    else if (reduced) p = 1;
+    else {
+      const r = story.getBoundingClientRect();
+      const total = story.offsetHeight - innerHeight;
+      targetP = total > 0 ? Math.min(1, Math.max(0, -r.top / total)) : 0;
+      currentP += (targetP - currentP) * 0.16;
+      if (Math.abs(targetP - currentP) < 0.0007) currentP = targetP;
+      p = currentP;
+      if (currentP !== targetP) requestAnimationFrame(render);
+    }
+    story.style.setProperty("--p", p.toFixed(4));
+    const n = p < 0.17 ? 0 : p < 0.31 ? 2 : p < 0.45 ? 4 : 6;
+    if (count.textContent !== n + "/6") count.textContent = n + "/6";
+    let text = captions[0][1];
+    for (const [at, t] of captions) if (p >= at) text = t;
+    if (caption.textContent !== text) caption.textContent = text;
+  };
+  const onScroll = () => { if (!ticking) { ticking = true; requestAnimationFrame(render); } };
+  addEventListener("scroll", onScroll, { passive: true });
+  addEventListener("resize", onScroll, { passive: true });
+  render();
+  if (fixed !== null) document.body.classList.add("story-preview");
+})();
+
+// Dynamic layer: petals, reveal, tilt, magnetic CTA, animated counters. Reduced-motion safe.
+(() => {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.querySelectorAll(".particles").forEach((box) => {
+    for (let i = 0; i < 22; i++) {
+      const el = document.createElement("i");
+      el.style.left = (Math.random() * 100) + "%";
+      el.style.animationDelay = (-Math.random() * 14) + "s";
+      el.style.animationDuration = (9 + Math.random() * 9) + "s";
+      el.style.setProperty("--drift", (Math.random() * 90 - 45) + "px");
+      el.style.setProperty("--size", (5 + Math.random() * 9) + "px");
+      box.appendChild(el);
+    }
+  });
+  const io = new IntersectionObserver((es) => es.forEach((e) => {
+    if (!e.isIntersecting) return;
+    e.target.classList.add("in");
+    e.target.querySelectorAll("[data-count]").forEach((n) => {
+      const end = Number(n.dataset.count), t0 = performance.now();
+      const tick = (t) => { const k = reduced ? 1 : Math.min(1, (t - t0) / 1100);
+        n.textContent = "₹" + Math.round(end * (1 - Math.pow(1 - k, 3))).toLocaleString("en-IN");
+        if (k < 1) requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+    });
+    io.unobserve(e.target);
+  }), { threshold: 0.18 });
+  document.querySelectorAll(".reveal,.party-band,.feature-card,.step-card,.salon-card").forEach((el) => { el.classList.add("reveal"); io.observe(el); });
+  if (!reduced && matchMedia("(pointer:fine)").matches) {
+    document.addEventListener("pointermove", (e) => {
+      const card = e.target.closest(".feature-card,.salon-card,.step-card");
+      document.querySelectorAll(".tilt").forEach((c) => { if (c !== card) { c.classList.remove("tilt"); c.style.transform = ""; } });
+      if (card) { const r = card.getBoundingClientRect();
+        card.classList.add("tilt");
+        card.style.transform = `perspective(800px) rotateX(${((e.clientY-r.top)/r.height-.5)*-7}deg) rotateY(${((e.clientX-r.left)/r.width-.5)*9}deg) translateY(-4px)`; }
+      const cta = document.querySelector("#heroCta");
+      if (cta) { const r = cta.getBoundingClientRect(), dx = e.clientX-(r.left+r.width/2), dy = e.clientY-(r.top+r.height/2);
+        cta.style.transform = Math.hypot(dx,dy) < 180 ? `translate(${dx*.14}px,${dy*.22}px)` : ""; }
+    }, { passive: true });
+    let ticking=false;
+    addEventListener("scroll", () => { if (ticking) return; ticking=true;
+      requestAnimationFrame(() => { ticking=false;
+        document.documentElement.style.setProperty("--par", (scrollY * 0.08) + "px"); }); }, { passive:true });
+  }
+})();

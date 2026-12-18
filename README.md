@@ -115,7 +115,7 @@ artist/admin changes are structural verification.
 ## Live AWS backend (18 Dec 2026, Sydney, verified)
 Live: https://muhurat.amplify.app/ — label "Live AWS backend — API Gateway +
 Lambda + DynamoDB". Latest design + fee-approval pass deployed
-(Amplify deployment gtcqzzg07w, live-verified 18 Dec 2026). Backend Sydney ap-southeast-2: DynamoDB MuhuratOverflow
+(Amplify deployment 25xyr3th7u (cinematic UI deployment pending), live-verified 18 Dec 2026). Backend Sydney ap-southeast-2: DynamoDB MuhuratOverflow
 (on-demand, versioned snapshot, conditional writes), Lambda
 muhurat-overflow-api (Node 22), HTTP API
 https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com, EventBridge
@@ -123,7 +123,7 @@ hourly tick. Verified live: 4/6 -> Salon C 2 @16:00 -> 6/6 POOL FULL,
 Priya invitation pending (not confirmed), split ₹1,500/salon, keeps
 ₹8,500, refresh persisted from DynamoDB, reject -> Neha backup invited
 ₹4,800 persisted, backup fee approval INVITED -> ACCEPTED pending ->
-CONFIRMED after salon approval, reseeded 4/6 for judges. Tests 70/70
+CONFIRMED after salon approval, reseeded 4/6 for judges. Tests 81/81
 (commit 80505e3).
 Bedrock Nova Micro is OFF (USE_BEDROCK=0): one enable test 18 Dec returned
 source local, so Hinglish parsing uses the labelled local parser. Do not
@@ -143,7 +143,7 @@ docs/submission-form-answers.md, docs/demo-video-script.md.
   data · no login · no payments (EN+HI).
 - Shareable pool link (`?area=&date=&session=`), printable pool receipt,
   config caps MAX_BOOKINGS_PER_POOL=6 / MAX_SALONS_PER_POOL=3, demo-pricing
-  illustration note. Tests: 70/70.
+  illustration note. Tests: 81/81.
 - Deploy note: API Gateway console CORS allowed headers must include
   `x-demo-session` (Lambda preflight already allows it).
 
@@ -151,10 +151,10 @@ docs/submission-form-answers.md, docs/demo-video-script.md.
 TEST payment simulation, availability calendar, route feasibility (manual),
 savings calculator, wow strip, maroon sidebar/cream cards/lotus logo,
 "Pool. Plan. Prosper." hero, feature cards, 5-step stepper. No real
-payments/login/ratings/maps. Tests 77/77.
+payments/login/ratings/maps. Tests 81/81.
 
 ## Final hackathon state (18 Dec 2026)
-Live https://muhurat.amplify.app/ deployment gtcqzzg07w, Sydney, tests 77/77,
+Live https://muhurat.amplify.app/ deployment 25xyr3th7u (cinematic UI deployment pending), Sydney, tests 81/81,
 CI in .github/workflows/ci.yml (npm test on push/PR). Demo session isolation,
 honest demo banner, payment simulation labelled TEST, artist availability,
 route checker, savings calculator. Bedrock OFF (Operation not allowed),

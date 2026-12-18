@@ -59,5 +59,7 @@ test("deploy frontend can point at API Gateway through config.js", () => {
   const config = readFileSync(new URL("../public/config.js", import.meta.url), "utf8");
   assert.ok(html.indexOf("config.js") < html.indexOf("app.js"));
   assert.match(js, /MUHURAT_API_BASE/);
+  assert.match(js, /location\.hostname === "muhurat\.amplify\.app"/);
+  assert.match(js, /https:\/\/1eopxtx3pi\.execute-api\.ap-southeast-2\.amazonaws\.com/);
   assert.match(config, /window\.MUHURAT_API_BASE = ""/);
 });

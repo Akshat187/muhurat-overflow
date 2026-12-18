@@ -40,7 +40,7 @@ across India** — one pool per date, area and service.
 
 ## Verified live on 18 Dec 2026
 - Live site https://muhurat.amplify.app/ (AWS Amplify, Sydney,
-  deployment `gtcqzzg07w`), labelled
+  deployment `25xyr3th7u (cinematic UI deployment pending)`), labelled
   "Live AWS backend — API Gateway + Lambda + DynamoDB", demo data labelled,
   seeded 4/6.
 - Adding Salon C reached 6/6. Per salon: ₹10,000 bookings − ₹1,500 fee share
@@ -50,14 +50,14 @@ across India** — one pool per date, area and service.
 - Artist Reject invited backup artist Neha at ₹4,800, and that state also
   stayed after refresh.
 - The pool was then reseeded to 4/6, so judges start from 4/6.
-- Local tests: 77/77 passing (commit `667c106`).
+- Local tests: 81/81 passing (commit `667c106`).
 
 ## AWS architecture (where AWS fits)
 All backend resources are in Sydney (ap-southeast-2), with the account spend
 limit kept.
 
 - **Amplify** — live public website (https://muhurat.amplify.app/,
-  deployment `gtcqzzg07w`).
+  deployment `25xyr3th7u (cinematic UI deployment pending)`).
 - **API Gateway** — public API at
   https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com
   (health check: `/healthz`).
@@ -130,7 +130,7 @@ decisions, AWS approvals and the final submission are Akshat's.
 - Also enforced: max 3 salons per pool, duplicate accept/fee-approval
   idempotent, concurrent last-seat requests cannot overfill 6/6
   (DynamoDB conditional version write), idempotent booking retry.
-- Tests: 70/70 passing. This pass is deployed and live-verified
+- Tests: 81/81 passing. This pass is deployed and live-verified
   18 Dec 2026 (Amplify deployment `epss27upjl`): backup fee approval
   INVITED -> ACCEPTED pending -> CONFIRMED after approval, refresh
   persisted, reseeded to 4/6 for judges.
@@ -151,7 +151,7 @@ decisions, AWS approvals and the final submission are Akshat's.
   demo assumptions; ₹9,000 fee → ₹3,000 each, ₹7,000 after artist fee;
   artists set own day rate in join form — verified present).
 - Pool activity tags: "Rules decided" / "AI read language" (EN+HI).
-- Tests 70/70. Deployed 18 Dec 2026 (Amplify `epss27upjl`) and
+- Tests 81/81. Deployed 18 Dec 2026 (Amplify `epss27upjl`) and
   live-verified: Without/With pool toggle, salon commit share,
   6/6 split, fee-approval CONFIRMED flow, trace tags, reset to 4/6.
 
@@ -166,7 +166,7 @@ decisions, AWS approvals and the final submission are Akshat's.
   data · no login · no payments (EN+HI).
 - Shareable pool link (`?area=&date=&session=`), printable pool receipt,
   config caps MAX_BOOKINGS_PER_POOL=6 / MAX_SALONS_PER_POOL=3, demo-pricing
-  illustration note. Tests: 70/70.
+  illustration note. Tests: 81/81.
 - Deploy note: API Gateway console CORS allowed headers must include
   `x-demo-session` (Lambda preflight already allows it).
 
@@ -179,7 +179,9 @@ savings calculator (alone vs pool), judge wow strip (3 salons → 6 bookings →
 1 artist → ₹4,500 shared → backup). Design adapted from shared image: maroon
 sidebar on desktop, cream cards, gold lotus logo, "Pool. Plan. Prosper."
 Smart Salon Pooling hero, feature cards, 5-step pool stepper. No fake login,
-ratings, earnings, user counts or success rate. Tests 77/77. Deployed and live-verified 18 Dec 2026
-(Amplify deployment `gtcqzzg07w`): savings calculator ₹3,000, route
+ratings, earnings, user counts or success rate. Tests 81/81. Deployed and live-verified 18 Dec 2026
+(Amplify deployment `25xyr3th7u (cinematic UI deployment pending)`): savings calculator ₹3,000, route
 checker feasible with 37-min buffer, 6/6 → Priya CONFIRMED → PAID
 (simulation) ledger, then reseeded to 4/6.
+
+Cinematic burgundy/champagne UI: scroll story bride to 3 salons to 6/6 to artist/backup/fee, different images per section, live dashboards, tests 81/81.

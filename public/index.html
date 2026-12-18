@@ -6,7 +6,9 @@
 <title>Muhurat Overflow — peak wedding date, no booking wasted</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="is-loading">
+<div id="appSkeleton" class="app-skeleton" aria-hidden="true"><div class="sk-hero"><i></i><i></i><i></i></div><div class="sk-grid"><i></i><i></i><i></i><i></i></div></div>
+<div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 <header>
   <p class="demo-banner" data-i18n="demoBanner" role="status"></p>
   <div class="topbar">
@@ -34,7 +36,7 @@
 </header>
 <main>
 <section data-view="pool" id="view-pool">
-  <section class="hero"><img class="hero-img" src="assets/hero.webp" alt="Indian bride in red and gold wedding makeup">
+  <section class="hero"><div class="particles" aria-hidden="true"></div><img class="hero-img" src="assets/bride-hero.webp" alt="Indian bride in red and gold wedding makeup">
     <p class="kicker" data-i18n="kicker"></p>
     <h2 data-i18n="heroTitle"></h2>
     <p class="hero-tagline" data-i18n="heroTagline"></p><p class="hero-sub" data-i18n="heroSub"></p>
@@ -50,7 +52,27 @@
       <div class="feature-card"><span aria-hidden="true">₹</span><h3 data-i18n="featPricing"></h3><p data-i18n="featPricingSub"></p></div>
     </div>
   </section>
-  <section class="pool-intro">
+  <div class="marquee" aria-hidden="true"><div class="marquee-track"><span>Pool the extra bookings ✦ 3 salons ✦ 6 bookings ✦ 1 artist ✦ ₹4,500 shared ✦ Backup ready ✦&nbsp;</span><span>Pool the extra bookings ✦ 3 salons ✦ 6 bookings ✦ 1 artist ✦ ₹4,500 shared ✦ Backup ready ✦&nbsp;</span></div></div>
+  <section class="scroll-story" id="scrollStory" aria-label="How the pool assembles as you scroll">
+    <div class="story-sticky"><div class="particles" aria-hidden="true"></div>
+      <div class="story-head"><p class="story-kicker">Scroll · Watch the pool assemble</p>
+      <h2 id="storyCaption">One peak date. Three salons. Extra bookings.</h2></div>
+      <div class="story-stage">
+        <img class="story-bride" src="assets/bride-story.webp" alt="Indian bride in red and gold wedding makeup">
+        <div class="story-card sc-a"><img class="story-photo" src="assets/salon-room.webp" alt="Luxury Indian beauty salon interior"><b>Salon A</b><span>10:00 AM</span><strong>+2 bookings</strong><small>₹5,000 each · demo</small></div>
+        <div class="story-card sc-b"><img class="story-photo" src="assets/kit.webp" alt="Open professional makeup kit"><b>Salon B</b><span>1:00 PM</span><strong>+2 bookings</strong><small>₹5,000 each · demo</small></div>
+        <div class="story-card sc-c"><img class="story-photo" src="assets/artist-close.webp" alt="Makeup artist applying party makeup"><b>Salon C</b><span>4:00 PM</span><strong>+2 bookings</strong><small>₹5,000 each · demo</small></div>
+        <div class="story-counter"><span id="storyCount">0/6</span><small>bookings pooled</small></div>
+        <svg class="story-route" viewBox="0 0 600 120" aria-hidden="true"><path d="M40 90 C180 10, 300 110, 420 40 S 540 70, 565 45"/><circle cx="40" cy="90" r="9"/><circle cx="300" cy="72" r="9"/><circle cx="565" cy="45" r="9"/></svg>
+        <div class="story-artist"><span>Artist assigned</span><b>Priya</b><small>10 AM → 1 PM → 4 PM · full-day route</small></div>
+        <div class="story-backup"><b>Priya rejects?</b><span>Backup Neha steps in · +₹100 per salon · fee approval first</span></div>
+        <div class="story-money"><span>Artist fee <b>₹4,500</b></span><span>Each salon pays <b>₹1,500</b></span><span>Each salon <b>₹8,500</b> after fee</span></div>
+      </div>
+      <div class="story-progress" aria-hidden="true"><i></i></div>
+    </div>
+  </section>
+  <section class="party-band reveal"><img src="assets/salon-artist.webp" alt="Makeup artist preparing a bride in a luxury salon"><div><p class="party-kicker">Party makeup, pooled</p><h2>Extra guests. No booking wasted.</h2><p>When three nearby salons each have two extra party-makeup bookings, one artist covers the full route and every salon keeps its customers.</p></div></section>
+  <section class="pool-intro reveal">
     <p class="hint" data-i18n="poolExplain"></p>
     <div class="segmented" role="group" aria-label="Without pool / With pool">
       <button type="button" data-pool-mode="without" aria-pressed="false" data-i18n="withoutPool"></button>
@@ -103,11 +125,11 @@
       <button type="button" id="resetBtn" class="ghost" data-i18n="reset"></button>
     </div>
     </div>
-    <div class="money" id="moneyStrip">
-      <div><b id="moneyGross">₹10,000</b><span data-i18n="moneyGross"></span></div>
-      <div><b id="moneyArtist">₹4,500</b><span data-i18n="moneyArtist"></span></div>
+    <div class="money reveal" id="moneyStrip">
+      <div><b id="moneyGross" data-count="10000">₹10,000</b><span data-i18n="moneyGross"></span></div>
+      <div><b id="moneyArtist" data-count="4500">₹4,500</b><span data-i18n="moneyArtist"></span></div>
       <div><b id="moneyPays">₹1,500</b><span data-i18n="moneyPays"></span></div>
-      <div><b id="moneyKeeps">₹8,500</b><span data-i18n="moneyKeeps"></span></div>
+      <div><b id="moneyKeeps" data-count="8500">₹8,500</b><span data-i18n="moneyKeeps"></span></div>
     </div>
     <p class="hint money-note"><span id="totalsNote"></span> <span data-i18n="moneyNote"></span></p>
     <div id="poolReceipt" class="pool-receipt"></div>
@@ -152,7 +174,7 @@
   </section>
 
   </div>
-  <section class="calc-grid">
+  <section class="calc-grid reveal">
     <div class="card saas">
       <h3 data-i18n="savingsTitle"></h3><p class="hint" data-i18n="savingsSub"></p>
       <div class="pair">
@@ -178,18 +200,18 @@
   </section>
   <h2 class="section-title" data-i18n="howTitle"></h2>
   <p class="hint" data-i18n="howSub"></p>
-  <section class="steps-grid" id="howSteps">
+  <section class="steps-grid reveal" id="howSteps">
     <div class="step-card"><span class="step-tag" data-i18n="step1Tag"></span><h3 data-i18n="step1Title"></h3><p data-i18n="step1Sub"></p></div>
     <div class="step-card"><span class="step-tag" data-i18n="step2Tag"></span><h3 data-i18n="step2Title"></h3><p data-i18n="step2Sub"></p></div>
     <div class="step-card"><span class="step-tag" data-i18n="step3Tag"></span><h3 data-i18n="step3Title"></h3><p data-i18n="step3Sub"></p></div>
   </section>
-  <section class="steps-grid" id="benefits">
+  <section class="steps-grid reveal" id="benefits">
     <div class="step-card"><h3 data-i18n="benefitSalonTitle"></h3><p data-i18n="benefitSalonSub"></p></div>
     <div class="step-card"><h3 data-i18n="benefitArtistTitle"></h3><p data-i18n="benefitArtistSub"></p></div>
     <div class="step-card"><h3 data-i18n="benefitSplitTitle"></h3><p data-i18n="benefitSplitSub"></p></div>
   </section>
   <h2 class="section-title" data-i18n="faqTitle"></h2>
-  <section class="faq-grid" id="faq">
+  <section class="faq-grid reveal" id="faq">
     <div class="step-card"><h3 data-i18n="faq1Q"></h3><p data-i18n="faq1A"></p></div>
     <div class="step-card"><h3 data-i18n="faq2Q"></h3><p data-i18n="faq2A"></p></div>
   </section>
@@ -311,18 +333,19 @@
 <section data-view="how" id="view-how" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <h2 class="section-title" data-i18n="howTitle"></h2><p class="hint" data-i18n="howSub"></p>
-  <section class="steps-grid">
+  <img class="how-photo" src="assets/bride-detail.webp" alt="Open professional makeup kit with brushes and lipsticks">
+  <section class="steps-grid reveal">
     <div class="step-card"><span class="step-tag">1</span><h3 data-i18n="step1Title"></h3><p data-i18n="step1Sub"></p></div>
     <div class="step-card"><span class="step-tag">2</span><h3 data-i18n="step2Title"></h3><p data-i18n="step2Sub"></p></div>
     <div class="step-card"><span class="step-tag">3</span><h3 data-i18n="step3Title"></h3><p data-i18n="step3Sub"></p></div>
   </section>
-  <section class="steps-grid">
+  <section class="steps-grid reveal">
     <div class="step-card"><h3 data-i18n="benefitSalonTitle"></h3><p data-i18n="benefitSalonSub"></p></div>
     <div class="step-card"><h3 data-i18n="benefitArtistTitle"></h3><p data-i18n="benefitArtistSub"></p></div>
     <div class="step-card"><h3 data-i18n="benefitSplitTitle"></h3><p data-i18n="benefitSplitSub"></p></div>
   </section>
   <h2 class="section-title" data-i18n="faqTitle"></h2>
-  <section class="faq-grid">
+  <section class="faq-grid reveal">
     <div class="step-card"><h3 data-i18n="faq1Q"></h3><p data-i18n="faq1A"></p></div>
     <div class="step-card"><h3 data-i18n="faq2Q"></h3><p data-i18n="faq2A"></p></div>
   </section>
@@ -335,7 +358,7 @@
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas" id="salonDash"><h2 data-i18n="salonDashTitle"></h2><p class="hint" data-i18n="salonDashSub"></p>
     <p class="hint" id="salonWho"></p>
-    <div class="dash-grid" id="salonSummary"></div><div class="chart-card"><h3 data-i18n="bookingGrowth"></h3><div id="salonChart" class="bar-chart" aria-label="Pool bookings chart"></div></div>
+    <div class="dash-grid" id="salonSummary"></div><div class="live-panel" id="salonLive"></div><div class="chart-card"><h3 data-i18n="bookingGrowth"></h3><div id="salonChart" class="bar-chart" aria-label="Pool bookings chart"></div></div>
     <p class="hint" data-i18n="demoCalcNote"></p>
     <div id="salonFeeApproval"></div>
     <h3 data-i18n="commitTitle"></h3><div id="salonCommit"></div>
@@ -353,8 +376,8 @@
 <section data-view="artist" id="view-artist" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas" id="artistDash"><h2 data-i18n="artistDashTitle"></h2><p class="hint" data-i18n="artistDashSub"></p>
-    <img class="dash-photo" src="assets/salon.webp" alt="Premium Indian beauty salon interior"><h3 data-i18n="artistRoutes"></h3>
-    <div id="artistOffer"></div>
+    <img class="dash-photo" src="assets/artist-close.webp" alt="Makeup artist applying party makeup to a client"><h3 data-i18n="artistRoutes"></h3>
+    <div id="artistOffer"></div><div class="live-panel" id="artistLive"></div>
     <div class="hero-cta" id="artistDashActions" hidden>
       <button type="button" class="primary" id="artistDashAccept" data-i18n="artistAccept"></button>
       <button type="button" class="danger" id="artistDashReject" data-i18n="artistReject"></button>
@@ -370,7 +393,7 @@
 <section data-view="admin" id="view-admin" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas" id="adminDash"><h2 data-i18n="adminDashTitle"></h2><p class="hint" data-i18n="adminDashSub"></p>
-    <div class="dash-grid" id="adminSummary"></div><div class="chart-card"><h3 data-i18n="platformGrowth"></h3><div id="adminChart" class="bar-chart" aria-label="Pool activity chart"></div></div>
+    <div class="dash-grid" id="adminSummary"></div><div class="live-panel" id="adminLive"></div><div class="chart-card"><h3 data-i18n="platformGrowth"></h3><div id="adminChart" class="bar-chart" aria-label="Pool activity chart"></div></div>
     <div id="adminFeeApproval"></div>
     <h3 data-i18n="adminPools"></h3><div id="adminPools"></div>
     <h3 data-i18n="adminVerify"></h3><div id="adminVerify"></div>
