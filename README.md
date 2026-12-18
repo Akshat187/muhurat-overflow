@@ -1,9 +1,9 @@
 # Muhurat Overflow — Hyderabad pilot production
 
 **Current state (18 Dec 2026):** Live https://muhurat.amplify.app/ ·
-Amplify deployment **u0c4lad30q** (audit fixes live; UX/visual fixes in this repo, deployment pending verification) · AWS Sydney `ap-southeast-2` ·
+Amplify deployment **rlaesa3ipn** (providers-complete live; audit/UX/visual fixes live) · AWS Sydney `ap-southeast-2` ·
 API Gateway + Lambda (Node 22) + DynamoDB + EventBridge + CloudWatch.
-Tests **116/116**. Audit fixes deployed: admin bootstrap closed after first admin (optional bootstrap secret for fresh environments), Razorpay webhook raw-body HMAC verification, backup restore check, OTP/routing provider docs. UX/visual fixes in repo: one-click isolated demo Salon/Artist/Admin, public Admin registration removed, sticky nav, offline banner, hero badges/opaque cards/mobile demo grid. Phase 2 deployed: OTP (hashed, expiring, rate-limited;
+Tests **124/124**. Audit fixes deployed: admin bootstrap closed after first admin (optional bootstrap secret for fresh environments), Razorpay webhook raw-body HMAC verification, backup restore check, OTP/routing provider docs. UX/visual fixes live: one-click isolated demo Salon/Artist/Admin, public Admin registration removed, sticky nav, offline banner, hero badges/opaque cards/mobile demo grid. Phase 2 deployed: OTP (hashed, expiring, rate-limited;
 real SMS needs provider keys), Razorpay-ready payment orders/webhook
 verification/payout ledger (disabled-labelled without keys, no money
 taken), WhatsApp opt-in notification queue with manual wa.me links
@@ -196,7 +196,7 @@ The deployment packaging workflow is designed to prepare artifacts without creat
 
 ## Testing
 
-The repository's latest documented test run reports **116 passing tests (116/116)**. Run the suite in your own environment before making changes or preparing a deployment:
+The repository's latest documented test run reports **124 passing tests (124/124)**. Run the suite in your own environment before making changes or preparing a deployment:
 
 ```bash
 npm test
@@ -226,9 +226,10 @@ For the hackathon demo, start with the live application:
 
 **https://muhurat.amplify.app/**
 
-## Production phase 2 (local, approval before deploy)
-- OTP: hashed, 5-min expiry, 5 attempts, 3/hour rate limit. Provider-ready via `OTP_PROVIDER` + `OTP_API_KEY`; absent keys = no SMS sent, honest message. Dev code only with `OTP_DEV_CODE_ENABLED=1`. `OTP_REQUIRED=1` makes registration require OTP.
-- Razorpay-ready: payment order records, HMAC webhook verification (`RAZORPAY_WEBHOOK_SECRET`), payout ledger, refund records. Absent `RAZORPAY_KEY_ID/SECRET` = provider_disabled, no money taken.
+## Providers complete in code (deployed rlaesa3ipn)
+- OTP: hashed, 5-min expiry, attempts/rate limited, real MSG91 + Twilio SMS adapters (`src/providers.js`, mock-tested) with delivery status/metrics. Absent keys = no SMS sent, honest message.
+- Razorpay: real Orders API create, checkout.js button when keys configured, checkout signature verify, raw-body webhook HMAC + event idempotency (duplicates ignored, one payout), payout ledger, refunds. Absent keys = disabled, simulation only.
 - WhatsApp: opt-in only queue with manual wa.me links, admin mark-sent. No auto-send, no scraping.
-- Travel matching: Hyderabad area coordinates, haversine distance, work+travel+buffer feasibility, artist ranking. Estimate only, not live traffic.
-- Admin backup JSON export with SHA-256 checksum + monitoring counts/provider status.
+- Travel: OSRM road routing (free public server, no live traffic) with labelled haversine fallback.
+- Backup/monitoring: hourly scheduled backup record (checksum/counts), admin export + isolated restore check, metrics panel (OTP/orders/webhooks/OSRM/backups).
+- Exact owner setup steps/costs: `docs/provider-setup-complete.md`.

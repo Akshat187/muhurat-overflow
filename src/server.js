@@ -30,7 +30,7 @@ export const server = http.createServer(async (req, res) => {
         try { body = rawBody.length ? JSON.parse(rawBody.toString("utf8")) : {}; }
         catch { return send(res, 400, { error: "BAD_JSON", message: "Request was not valid JSON" }); }
       }
-      const result = api.handle(req.method, url.pathname, body, req.headers, rawBody);
+      const result = await api.handleAsync(req.method, url.pathname, body, req.headers, rawBody);
       return send(res, result.status, result.body, "application/json", result.headers || {});
     }
     if (req.method !== "GET") return send(res, 405, { error: "METHOD_NOT_ALLOWED", message: "Use GET" }, "application/json", { allow: "GET" });

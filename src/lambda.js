@@ -36,7 +36,7 @@ const corsPreflight = () => ({
 });
 
 const MUTATING = new Set([
-  "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/otp/request", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/webhook", "/api/payments/refund", "/api/payouts/mark-paid", "/api/notifications/mark-sent",
+  "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/otp/request", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payouts/mark-paid", "/api/notifications/mark-sent",
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);
@@ -166,14 +166,14 @@ export function createHandler(options = {}) {
       if (scheduled) headers = { ...headers, "x-scheduler": "muhurat" };
       const persistence = scheduled ? persistenceFor(null) : persistenceFor(headers["x-demo-session"]);
       if (!persistence) {
-        const result = memoryApi.handle(method, path, body, headers, rawBody);
+        const result = await memoryApi.handleAsync(method, path, body, headers, rawBody);
         return json(result.status, result.body, result.headers || {});
       }
 
       for (let attempt = 0; attempt < 3; attempt++) {
         const loaded = await persistence.load();
         const api = loaded ? createApi({ snapshot: loaded.payload, mode: "aws" }) : createApi({ mode: "aws" });
-        const result = api.handle(method, path, body, headers, rawBody);
+        const result = await api.handleAsync(method, path, body, headers, rawBody);
         if (!loaded || isMutating(method, path)) {
           try {
             await persistence.save(api.snapshot(), loaded ? loaded.version : null);

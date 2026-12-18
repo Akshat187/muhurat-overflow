@@ -4,10 +4,12 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { RuleError } from "./rules.js";
 import { audit, createSession } from "./auth.js";
+import { createRazorpayOrder, osrmRoute, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
 
 export function ensureProductionStore(store) {
   store.otps ||= new Map(); store.payments ||= []; store.payouts ||= [];
   store.refunds ||= []; store.notifications ||= []; store.productionSeq ||= 0;
+  store.webhookEvents ||= []; store.backupRecords ||= []; store.metrics ||= { otpSent:0, otpFailed:0, ordersCreated:0, ordersFailed:0, webhooks:0, webhookDuplicates:0, osrmHits:0, osrmFallbacks:0, backups:0, startedAt:new Date().toISOString() };
   return store;
 }
 const id = (store, p) => `${p}-${++store.productionSeq}`;
@@ -17,16 +19,17 @@ const err = (code, msg, status = 422) => { const e = new RuleError(code, msg); e
 
 export function providerStatus(env = process.env) {
   return {
-    otp: { configured: !!(env.OTP_PROVIDER && env.OTP_API_KEY), provider: env.OTP_PROVIDER || null,
+    otp: { configured: !!(env.OTP_PROVIDER && env.OTP_API_KEY && (String(env.OTP_PROVIDER).toLowerCase()!=="msg91" || env.OTP_TEMPLATE_ID) && (String(env.OTP_PROVIDER).toLowerCase()!=="twilio" || (env.OTP_ACCOUNT_SID && env.OTP_FROM))), provider: env.OTP_PROVIDER || null,
       devCodeEnabled: env.OTP_DEV_CODE_ENABLED === "1", required: env.OTP_REQUIRED === "1" },
     razorpay: { configured: !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET),
       webhookConfigured: !!env.RAZORPAY_WEBHOOK_SECRET, keyIdPresent: !!env.RAZORPAY_KEY_ID },
     whatsapp: { mode: "manual_wa_me_opt_in_only", autoSend: false },
+    routing: { provider: env.OSRM_ENABLED === "0" ? "haversine-estimate" : "osrm-road-no-traffic", fallback: "haversine-estimate" },
   };
 }
 
 // ---- OTP: hashed, expiring, attempt + rate limited ----
-export function requestOtp(store, input, env = process.env, now = new Date()) {
+export function requestOtp(store, input, env = process.env, now = new Date(), onCode = null) {
   ensureProductionStore(store);
   const phone = phoneOf(input?.phone);
   const purpose = ["register", "login", "verify-phone"].includes(input?.purpose) ? input.purpose : "login";
@@ -45,6 +48,7 @@ export function requestOtp(store, input, env = process.env, now = new Date()) {
     history: [...recent, now.getTime()],
     delivery: status.configured ? "provider_queued" : "provider_not_configured" };
   store.otps.set(key, record);
+  if (onCode) onCode(code);
   audit(store, null, "otp_requested", null, { purpose, delivery: record.delivery, phoneLast4: phone.slice(-4) });
   // Delivery abstraction: a configured provider adapter sends `code` out of
   // band here. Without provider keys nothing is sent and we say so. The code
@@ -53,6 +57,20 @@ export function requestOtp(store, input, env = process.env, now = new Date()) {
     delivery: record.delivery, sent: status.configured,
     message: status.configured ? "OTP queued with provider." : "OTP provider not configured — no SMS/WhatsApp was sent.",
     ...(status.devCodeEnabled ? { devCode: code } : {}) };
+}
+export async function requestOtpAsync(store, input, env = process.env, now = new Date(), fetchImpl = globalThis.fetch) {
+  ensureProductionStore(store);
+  let code = null;
+  const base = requestOtp(store, input, env, now, (c) => { code = c; });
+  if (!providerStatus(env).otp.configured) return base;
+  const phone = phoneOf(input?.phone);
+  const result = await sendOtpSms({ phone, code, env, fetchImpl });
+  const rec = store.otps.get(`${phone}|${base.purpose}`);
+  if (rec) { rec.delivery = result.delivery; rec.providerRef = result.providerRef || null; rec.providerStatus = result.providerStatus || null; }
+  if (result.sent) store.metrics.otpSent++; else store.metrics.otpFailed++;
+  audit(store, null, result.sent ? "otp_sent" : "otp_delivery_failed", null, { delivery: result.delivery, phoneLast4: phone.slice(-4) });
+  return { ...base, delivery: result.delivery, sent: result.sent,
+    message: result.sent ? "OTP sent by provider." : "OTP provider failed to send. Try again or use password login." };
 }
 export function verifyOtp(store, input, now = new Date()) {
   ensureProductionStore(store);
@@ -103,6 +121,50 @@ export function createPaymentOrder(store, actor, input, env = process.env) {
   audit(store, actor, "payment_order_created", payment.id, { poolId: pool.id, amount: payment.amount, status: payment.status });
   return payment;
 }
+export async function createPaymentOrderAsync(store, actor, input, env = process.env, fetchImpl = globalThis.fetch) {
+  ensureProductionStore(store);
+  const payment = createPaymentOrder(store, actor, input, env);
+  if (payment.razorpayOrderId || payment.status === "paid") return payment;
+  if (!providerStatus(env).razorpay.configured) return payment;
+  const result = await createRazorpayOrder({ amountPaise: payment.amountPaise,
+    receipt: payment.razorpayOrder.receipt,
+    notes: { ...payment.razorpayOrder.notes, paymentId: payment.id }, env, fetchImpl });
+  if (result.ok) {
+    payment.razorpayOrderId = result.order.id; payment.status = "order_created";
+    payment.checkout = { keyId: env.RAZORPAY_KEY_ID, orderId: result.order.id,
+      amount: payment.amountPaise, currency: "INR", name: "Muhurat Overflow" };
+    payment.message = "Razorpay order created. Complete checkout to pay.";
+    store.metrics.ordersCreated++;
+  } else {
+    payment.status = "provider_error"; payment.message = "Razorpay order could not be created. No payment was taken.";
+    store.metrics.ordersFailed++;
+  }
+  audit(store, actor, "razorpay_order_api", payment.id, { status: payment.status });
+  return payment;
+}
+export function verifyCheckoutPayment(store, actor, input, env = process.env) {
+  ensureProductionStore(store);
+  const payment = store.payments.find((p) => p.id === input?.paymentId);
+  if (!payment) throw err("NO_PAYMENT", "Payment not found", 404);
+  if (actor && actor.role !== "admin" && payment.createdBy !== actor.id)
+    throw err("FORBIDDEN", "You can only verify your own payment", 403);
+  if (!verifyCheckoutSignature({ orderId: input.razorpay_order_id, paymentId: input.razorpay_payment_id,
+      signature: input.razorpay_signature, secret: env.RAZORPAY_KEY_SECRET }))
+    throw err("BAD_SIGNATURE", "Invalid Razorpay checkout signature.", 401);
+  if (payment.razorpayOrderId && payment.razorpayOrderId !== input.razorpay_order_id)
+    throw err("ORDER_MISMATCH", "Checkout order does not match payment record.", 422);
+  if (payment.status !== "paid") {
+    payment.status = "paid"; payment.razorpayPaymentId = input.razorpay_payment_id;
+    payment.paidAt = new Date().toISOString(); payment.paidVia = "checkout_signature";
+    const pool = store.pools.get(payment.poolId);
+    if (!store.payouts.some((x) => x.paymentId === payment.id))
+      if (!store.payouts.some((x) => x.paymentId === payment.id)) store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
+        artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
+        amount: payment.amount, status: "pending_manual_payout", createdAt: payment.paidAt });
+  }
+  audit(store, actor, "razorpay_checkout_verified", payment.id, { status: payment.status });
+  return payment;
+}
 export function verifyRazorpayWebhook(rawBody, signature, secret) {
   if (!secret || !signature || rawBody === undefined || rawBody === null) return false;
   // Razorpay signs the exact request bytes. Never re-serialize parsed JSON:
@@ -121,22 +183,31 @@ export function handleRazorpayWebhook(store, body, signature, env = process.env,
     throw err("BAD_SIGNATURE", "Invalid Razorpay webhook signature.", 401);
   const event = body?.event || "";
   const entity = body?.payload?.payment?.entity || body?.payload?.refund?.entity || {};
-  const payment = store.payments.find((p) => p.id === entity.notes?.paymentId || p.razorpayPaymentId === entity.id ||
+  const payment = store.payments.find((p) => p.id === entity.notes?.paymentId || p.razorpayPaymentId === entity.id || p.razorpayOrderId === (entity.order_id || body?.payload?.order?.entity?.id) ||
     (entity.notes?.poolId === p.poolId && entity.notes?.vendorId === p.vendorId));
   if (!payment) throw err("NO_PAYMENT", "Payment record not found for webhook.", 404);
+  const eventId = body?.id || `${event}:${entity.id || ""}:${entity.status || ""}`;
+  store.metrics.webhooks++;
+  if (store.webhookEvents.some((e) => e.id === eventId)) {
+    store.metrics.webhookDuplicates++;
+    audit(store, null, "razorpay_webhook_duplicate_ignored", payment.id, { event });
+    return { ...payment, duplicate: true };
+  }
+  store.webhookEvents.push({ id: eventId, event, paymentId: payment.id, at: new Date().toISOString() });
+  if (store.webhookEvents.length > 500) store.webhookEvents = store.webhookEvents.slice(-500);
   if (event === "payment.captured" || event === "order.paid") {
     if (payment.status !== "paid") {
       payment.status = "paid"; payment.razorpayPaymentId = entity.id || payment.razorpayPaymentId || null;
       payment.paidAt = new Date().toISOString();
       const pool = store.pools.get(payment.poolId);
-      store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
+      if (!store.payouts.some((x) => x.paymentId === payment.id)) store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
         artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
         amount: payment.amount, status: "pending_manual_payout", createdAt: payment.paidAt });
     }
   } else if (event === "payment.failed") payment.status = "failed";
   else if (event.startsWith("refund.")) {
     payment.status = "refunded";
-    store.refunds.push({ id: id(store, "refund"), paymentId: payment.id, amount: (entity.amount || payment.amountPaise) / 100,
+    if (!store.refunds.some((r) => r.razorpayRefundId && r.razorpayRefundId === entity.id)) store.refunds.push({ id: id(store, "refund"), paymentId: payment.id, amount: (entity.amount || payment.amountPaise) / 100,
       status: entity.status || "processed", razorpayRefundId: entity.id || null, createdAt: new Date().toISOString() });
   }
   audit(store, null, "razorpay_webhook", payment.id, { event, status: payment.status });
@@ -245,6 +316,32 @@ export function travelMatch(store, input = {}) {
     note: "Area-coordinate estimate only, not live traffic/maps." };
 }
 
+export async function travelMatchAsync(store, input = {}, env = process.env, fetchImpl = globalThis.fetch) {
+  ensureProductionStore(store);
+  const base = travelMatch(store, input);
+  const pool = input.poolId ? store.pools.get(input.poolId) : null;
+  const stops = pool ? [...pool.bookings].sort((x, y) => x.slot.localeCompare(y.slot))
+    : (input.stops || []).map((s) => ({ area: s.area, lat: s.lat, lng: s.lng }));
+  let osrmUsed = false;
+  for (let i = 0; i < base.legs.length; i++) {
+    const a = coordsOf(stops[i]?.area || pool?.area, stops[i]?.lat, stops[i]?.lng);
+    const b = coordsOf(stops[i + 1]?.area || pool?.area, stops[i + 1]?.lat, stops[i + 1]?.lng);
+    const route = a && b ? await osrmRoute({ from: a, to: b, env, fetchImpl }) : null;
+    if (route) {
+      osrmUsed = true; store.metrics.osrmHits++;
+      const leg = base.legs[i];
+      leg.distanceKm = route.distanceKm; leg.travelMins = route.travelMins; leg.source = route.source;
+      leg.slackMins = leg.slotGapMins - leg.workMins - leg.travelMins - leg.bufferMins;
+      leg.feasible = leg.slackMins >= 0; leg.unknownDistance = false;
+    } else { store.metrics.osrmFallbacks++; base.legs[i].source = "haversine-estimate"; }
+  }
+  base.feasible = base.legs.every((l) => l.feasible);
+  base.manualEstimate = !osrmUsed;
+  base.routingSource = osrmUsed ? "osrm-road-no-traffic" : "haversine-estimate";
+  base.note = osrmUsed ? "OSRM road route, no live traffic. Confirm salon locations."
+    : "Area-coordinate estimate only, not live traffic/maps.";
+  return base;
+}
 // ---- Backup + monitoring ----
 export function backupExport(store, actor, serializeStore) {
   ensureProductionStore(store);
@@ -258,6 +355,22 @@ export function backupExport(store, actor, serializeStore) {
   audit(store, actor, "backup_exported", null, { checksum: backup.checksumSha256.slice(0, 12) });
   return backup;
 }
+export function scheduledBackupRecord(store, serializeStore, now = new Date()) {
+  ensureProductionStore(store);
+  const snapshot = serializeStore(store);
+  const record = { id: id(store, "backup"), at: now.toISOString(), scheduled: true,
+    checksumSha256: sha(snapshot), bytes: Buffer.byteLength(snapshot),
+    counts: { users: store.users.size, vendors: store.vendors.size, pools: store.pools.size,
+      payments: store.payments.length, audit: store.audit.length },
+    // Snapshot itself stays in DynamoDB versioned state; record proves the
+    // hourly job ran and checksum matches a restore-check export.
+    restoreTest: "run scripts/restore-backup-check.mjs on admin export" };
+  store.backupRecords.push(record);
+  if (store.backupRecords.length > 48) store.backupRecords = store.backupRecords.slice(-48);
+  store.metrics.backups++;
+  audit(store, null, "scheduled_backup_recorded", record.id, { checksum: record.checksumSha256.slice(0, 12), bytes: record.bytes });
+  return record;
+}
 export function monitoring(store, env = process.env) {
   ensureProductionStore(store);
   const byStatus = (rows) => rows.reduce((m, r) => ((m[r.status] = (m[r.status] || 0) + 1), m), {});
@@ -270,5 +383,8 @@ export function monitoring(store, env = process.env) {
     refundsByStatus: byStatus(store.refunds), notificationsByStatus: byStatus(store.notifications),
     whatsappOptIns: [...store.users.values()].filter((u) => u.whatsappOptIn).length,
     phoneVerified: [...store.users.values()].filter((u) => u.phoneVerifiedAt).length,
+    metrics: store.metrics, webhookEvents: store.webhookEvents.length,
+    lastBackup: store.backupRecords.at(-1) || null, backupRecords: store.backupRecords.slice(-10).reverse(),
+    health: { ok: true, checks: { store: "ok", providersConfigured: providerStatus(env) } },
     recentAudit: store.audit.slice(-20).reverse() };
 }

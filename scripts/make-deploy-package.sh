@@ -29,7 +29,7 @@ if [[ -n "$API_BASE" ]]; then
 fi
 
 cp package.json "$OUT_DIR/lambda/"
-cp src/api.js src/aws-plan.js src/lambda.js src/persistence.js src/rules.js src/trace.js "$OUT_DIR/lambda/src/"
+cp src/api.js src/auth.js src/aws-plan.js src/lambda.js src/persistence.js src/production.js src/providers.js src/rules.js src/trace.js "$OUT_DIR/lambda/src/"
 
 # SAM template for the package layout (lambda/ sits beside the template).
 sed -e 's#CodeUri: ../#CodeUri: ./lambda#' \

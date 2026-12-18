@@ -10,15 +10,15 @@ import { audit, authenticate, ensureAuthStore, loginUser, logoutUser, publicUser
 import { parseWithFallback } from "./aws-plan.js";
 import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
-import { backupExport, createPaymentOrder, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
+import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markNotificationSent, markPayoutPaid, monitoring,
-  providerStatus, requestOtp, setWhatsappOptIn, travelMatch, verifyOtp } from "./production.js";
+  providerStatus, requestOtp, requestOtpAsync, scheduledBackupRecord, setWhatsappOptIn, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
 
 export const DEMO_DATE = "2026-12-25";
 const POST_ROUTES = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout",
   "/api/auth/otp/request", "/api/auth/otp/login", "/api/auth/otp/verify", "/api/auth/whatsapp-opt-in",
-  "/api/payments/order", "/api/payments/webhook", "/api/payments/refund", "/api/payouts/mark-paid",
+  "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payouts/mark-paid",
   "/api/notifications/mark-sent", "/api/travel/match",
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability",
@@ -30,7 +30,7 @@ export function createApi(options = {}) {
   function seed() {
     const prior = store ? ensureAuthStore(store) : null;
     const users = prior?.users, sessions = prior?.sessions, auditLog = prior?.audit, userSeq = prior?.userSeq;
-    const prod = prior ? { otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq } : null;
+    const prod = prior ? { otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
     store = seedDemoVendors(createStore());
     if (users) { store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; Object.assign(store, prod); }
     const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", pricePer: 5000, _today: "2026-12-17" };
@@ -60,11 +60,11 @@ export function createApi(options = {}) {
     pilot: { city: "Hyderabad", salons: "5-10", demoSeedLabelled: true },
     backend: {
       mode: options.mode || "local",
-      bedrock: bedrockOn, auth: true, payments: providerStatus().razorpay.configured, paymentSimulation: true, providers: providerStatus(),
+      bedrock: bedrockOn, auth: true, payments: providerStatus(options.env || process.env).razorpay.configured, paymentSimulation: true, providers: providerStatus(options.env || process.env),
       services: ["Amplify", "API Gateway", "Lambda", "DynamoDB",
         ...(bedrockOn ? ["Bedrock Nova Micro"] : []), "EventBridge Scheduler"],
     },
-    production: actor?.role === "admin" ? monitoring(store) : null,
+    production: actor?.role === "admin" ? monitoring(store, options.env || process.env) : null,
     payments: actor ? store.payments.filter((x) => actor.role === "admin" || x.createdBy === actor.id) : [],
     payouts: actor?.role === "admin" ? store.payouts : store.payouts.filter((x) => x.artistId === actor?.id),
     refunds: actor?.role === "admin" ? store.refunds : [],
@@ -132,7 +132,7 @@ export function createApi(options = {}) {
       if (path === "/api/admin/monitoring") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
         requireRole(actor, ["admin"]);
-        return ok(200, monitoring(store));
+        return ok(200, monitoring(store, options.env || process.env));
       }
       if (path === "/api/admin/audit") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
@@ -161,6 +161,10 @@ export function createApi(options = {}) {
       if (path === "/api/payments/order") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
         return ok(201, { payment: createPaymentOrder(store, actor, body), state: state(actor) });
+      }
+      if (path === "/api/payments/checkout-verify") {
+        requireUser(actor);
+        return ok(200, { payment: verifyCheckoutPayment(store, actor, body, options.env || process.env), state: state(actor) });
       }
       if (path === "/api/payments/webhook") {
         const payment = handleRazorpayWebhook(store, body, normalizedHeaders["x-razorpay-signature"], process.env, rawBody);
@@ -217,7 +221,7 @@ export function createApi(options = {}) {
         if (!normalizedHeaders["x-demo-session"]) requireRole(actor, ["admin"]);
         if (path === "/api/seed") seed();
         else {
-          const users = store.users, sessions = store.sessions, auditLog = store.audit, userSeq = store.userSeq, prod = { otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq };
+          const users = store.users, sessions = store.sessions, auditLog = store.audit, userSeq = store.userSeq, prod = { otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
           store = seedDemoVendors(createStore());
           store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; Object.assign(store, prod);
         }
@@ -300,8 +304,9 @@ export function createApi(options = {}) {
         const now = body.now ? new Date(body.now) : new Date();
         if (Number.isNaN(now.getTime())) throw new RuleError("BAD_TIME", "now must be a valid ISO date-time");
         const jobs = runScheduledJobs(store, now);
+        const backup = scheduledBackupRecord(store, serializeStore, now);
         audit(store, actor, "scheduled_jobs_run", null, { count: jobs.length });
-        return ok(200, { jobs, state: state(actor) });
+        return ok(200, { jobs, backup, state: state(actor) });
       }
       return ok(404, { error: "NOT_FOUND", message: "Route not found" });
     } catch (e) {
@@ -309,8 +314,28 @@ export function createApi(options = {}) {
       throw e;
     }
   }
+  async function handleAsync(method = "GET", path = "/", body = {}, headers = {}, rawBody = null) {
+    const verb = String(method).toUpperCase();
+    const normalizedHeaders = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k).toLowerCase(), v]));
+    try {
+      if (verb === "POST" && path === "/api/auth/otp/request")
+        return ok(200, await requestOtpAsync(store, body, options.env || process.env, new Date(), options.fetch || globalThis.fetch));
+      if (verb === "POST" && path === "/api/payments/order") {
+        const actor = authenticate(store, normalizedHeaders);
+        assertPoolSalon(actor, body.poolId, body.vendorId);
+        const payment = await createPaymentOrderAsync(store, actor, body, options.env || process.env, options.fetch || globalThis.fetch);
+        return ok(201, { payment, state: state(actor) });
+      }
+      if (verb === "POST" && path === "/api/travel/match")
+        return ok(200, await travelMatchAsync(store, body, options.env || process.env, options.fetch || globalThis.fetch));
+    } catch (e) {
+      if (e instanceof RuleError) return ok(e.status || 422, { error: e.code, message: e.message });
+      throw e;
+    }
+    return handle(method, path, body, headers, rawBody);
+  }
   return {
-    handle,
+    handle, handleAsync,
     state,
     seed,
     snapshot: () => serializeStore(store),
