@@ -4,6 +4,8 @@ const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let pool = null, role = "demo-salon-c", lastState = null;
 let currentUser = null;
+let demoRole = sessionStorage.getItem("muhurat-demo-role") || "";
+let offlineDemo = false;
 let authToken = localStorage.getItem("muhurat-auth-token") || "";
 const qLang = new URLSearchParams(location.search).get("lang");
 let lang = qLang === "hi" || qLang === "en" ? qLang : (localStorage.getItem("muhurat-lang") === "hi" ? "hi" : "en");
@@ -36,7 +38,7 @@ function applyLang(next) {
   document.title = t().title;
   document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t()[el.dataset.i18n]; });
   document.querySelectorAll("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
-  updateDateHint(); renderRoles();
+  updateDateHint(); renderRoles(); if (typeof renderDemoBanner === "function") renderDemoBanner();
   if (lastState) render(lastState);
   if (lastFind) renderFind(lastFind);
 }
@@ -62,6 +64,8 @@ const demoCall = (p, body) => {
   return r.body;
 };
 const needsLiveBackend = (p) => p.startsWith("/api/auth/") || Boolean(authToken || currentUser);
+const humanError = (e) => /fetch|network|abort|unreachable|required for real/i.test(e?.message || "") ? t().humanError : (e?.message || t().humanError);
+function setOfflineDemo(on) { offlineDemo = on; const b = $("#offlineBanner"); if (b) b.hidden = !on; document.body.classList.toggle("offline-demo", on); }
 const api = async (p, body) => {
   if (demoApi) {
     // Fail-safe: a real signed-in account must never act on demo data.
@@ -79,11 +83,11 @@ const api = async (p, body) => {
     // Static hosting (Amplify zip, no backend yet): /api/* is 403/404/405,
     // or 200 with index.html. Switch once to the labelled demo engine and
     // replay THIS request so the first click also works, not only refresh.
-    if (backendLooksUnreachable(p, r.status, d)) { if (needsLiveBackend(p)) throw new Error("Live backend required for real accounts. Please retry when it is reachable."); return demoCall(p, body); }
+    if (backendLooksUnreachable(p, r.status, d)) { if (needsLiveBackend(p)) throw new Error("Live backend required for real accounts. Please retry when it is reachable."); setOfflineDemo(true); setOfflineDemo(true); return demoCall(p, body); }
     if (!r.ok) throw new Error(d?.message || d?.error || "Request failed");
     return d;
   } catch (e) {
-    if (e.name === "AbortError" || e instanceof TypeError) { if (needsLiveBackend(p)) throw new Error("Live backend required for real accounts. Please retry when it is reachable."); return demoCall(p, body); }
+    if (e.name === "AbortError" || e instanceof TypeError) { if (needsLiveBackend(p)) throw new Error("Live backend required for real accounts. Please retry when it is reachable."); setOfflineDemo(true); return demoCall(p, body); }
     throw e;
   }
 };
@@ -204,6 +208,7 @@ function livePanel(p, fee, split) {
   <div class="live-box"><h3>Assignment</h3><div class="assign-flow">${steps}</div></div>`;
 }
 function accountHtml() {
+  if (demoRole && !currentUser) return `<p><b>Demo ${esc(demoRole)}</b> · ${esc(t().demoIsolated)}</p>`;
   if (!currentUser) return `<p><b>Not logged in.</b> Login or register for the Hyderabad pilot. Demo seed remains labelled.</p><button type="button" class="primary" data-account-go="auth">Login / Register</button>`;
   return `<p><b>${esc(currentUser.name)}</b> · ${esc(currentUser.role)} · ${esc(currentUser.area)}, Hyderabad<br>
     <small>${esc(currentUser.email)} · ${esc(currentUser.phoneMasked)}${currentUser.vendorId ? ` · Profile: ${esc(currentUser.vendorStatus || "pending")}` : ""}</small></p>
@@ -347,7 +352,7 @@ function renderDashboards(state) {
     ((state.notifications||[]).map(x=>`<p>${esc(x.template)} · ${esc(x.phoneMasked)} · <b>${esc(x.status)}</b> <a href="${esc(x.waLink)}" target="_blank" rel="noopener noreferrer">Open wa.me</a> ${x.status!=="sent_manual"?`<button type="button" data-wa-sent="${esc(x.id)}">Mark sent</button>`:""}<br><span class="hint">${esc(x.message)}</span></p>`).join("")||`<p class="hint">Queue empty. Only opted-in users are queued; nothing auto-sends.</p>`);
   document.querySelectorAll("[data-wa-sent]").forEach(b=>b.onclick=async()=>{await api("/api/notifications/mark-sent",{notificationId:b.dataset.waSent});await refresh();});
   const monEl=$("#adminMonitoring");
-  if(monEl) monEl.innerHTML = state.production ? `<p>Users ${state.production.counts.users} · Vendors ${state.production.counts.vendors} · Pools ${state.production.counts.pools} · WhatsApp opt-ins ${state.production.whatsappOptIns} · Phone verified ${state.production.phoneVerified}</p><p class="hint">Payments ${esc(JSON.stringify(state.production.paymentsByStatus))} · Notifications ${esc(JSON.stringify(state.production.notificationsByStatus))}</p>` : `<p class="hint">Login as admin for monitoring and backup.</p>`;
+  if(monEl) monEl.innerHTML = currentUser?.role === "admin" && state.production ? `<p>Users ${state.production.counts.users} · Vendors ${state.production.counts.vendors} · Pools ${state.production.counts.pools} · WhatsApp opt-ins ${state.production.whatsappOptIns} · Phone verified ${state.production.phoneVerified}</p><p class="hint">Payments ${esc(JSON.stringify(state.production.paymentsByStatus))} · Notifications ${esc(JSON.stringify(state.production.notificationsByStatus))}</p>` : `<p class="hint">Login as admin for monitoring and backup.</p>`;
   const auditEl = $("#adminAudit");
   if (auditEl) auditEl.innerHTML = currentUser?.role === "admin" && state.audit?.length
     ? `<ul class="dash-list">${state.audit.slice(0, 12).map((x) => `<li><b>${esc(x.action)}</b> · ${esc(x.actorRole)} · ${esc(x.target || "")}<br><small>${esc(x.at)}</small></li>`).join("")}</ul>`
@@ -527,7 +532,7 @@ function showView(name, push = true) {
   view = ["pool", "vendor", "find", "how", "salon", "artist", "admin", "auth"].includes(name) ? name : "pool";
   document.body.dataset.view = view;
   document.querySelectorAll("[data-view]").forEach((el) => { el.hidden = el.dataset.view !== view; });
-  document.querySelectorAll("[data-view-link]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.viewLink === view)));
+  document.querySelectorAll("[data-view-link]").forEach((b) => { const on = b.dataset.viewLink === view; b.setAttribute("aria-pressed", String(on)); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   if (push && location.hash !== "#" + view) history.pushState(null, "", "#" + view);
   window.scrollTo({ top: 0 });
   if (view === "find" && !lastFind) runFind().catch(() => {});
@@ -615,7 +620,7 @@ $("#adminSeedBtn").onclick = () => seed().catch((e) => setMsg("⚠ " + e.message
 $("#adminResetBtn").onclick = async () => { render(await api("/api/reset", {})); setMsg(""); };
 $("#otpRequestBtn") && ($("#otpRequestBtn").onclick = async () => { try { const r = await api("/api/auth/otp/request", { phone: $("#otpPhone").value, purpose: "login" }); $("#otpMsg").textContent = r.message + (r.devCode ? " Dev code: " + r.devCode : ""); } catch(e){ $("#otpMsg").textContent = "⚠ " + e.message; } });
 $("#otpLoginBtn") && ($("#otpLoginBtn").onclick = async () => { try { await finishAuth(await api("/api/auth/otp/login", { phone: $("#otpPhone").value, code: $("#otpCode").value }), "OTP login successful."); } catch(e){ authMsg("⚠ " + e.message); } });
-$("#adminBackupBtn") && ($("#adminBackupBtn").onclick = async () => { try { const r = await api("/api/admin/backup"); const blob = new Blob([JSON.stringify(r,null,2)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="muhurat-backup.json"; a.click(); setMsg("Backup downloaded · checksum " + r.checksumSha256.slice(0,12)); } catch(e){ setMsg("⚠ "+e.message); } });
+$("#adminBackupBtn") && ($("#adminBackupBtn").onclick = async () => { if (currentUser?.role !== "admin") { setMsg(t().demoIsolated); return; } try { const r = await api("/api/admin/backup"); const blob = new Blob([JSON.stringify(r,null,2)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="muhurat-backup.json"; a.click(); setMsg("Backup downloaded · checksum " + r.checksumSha256.slice(0,12)); } catch(e){ setMsg("⚠ "+e.message); } });
 $("#adminTravelBtn") && ($("#adminTravelBtn").onclick = async () => { try { const r = await api("/api/travel/match", { poolId: pool?.id }); $("#adminTravel").innerHTML = `<p><b>${r.feasible?"Route feasible":"Route needs check"}</b> · area estimate, not live traffic</p>` + r.legs.map(l=>`<p class="hint">${esc(l.from)} → ${esc(l.to)} · ${l.distanceKm ?? "?"} km · travel ${l.travelMins ?? "?"} min · slack ${l.slackMins ?? "?"} min</p>`).join(""); } catch(e){ setMsg("⚠ "+e.message); } });
 $("#adminActivityBtn").onclick = () => { showView("pool"); $("#traceCard").scrollIntoView({ behavior: "smooth" }); };
 if ("IntersectionObserver" in window) {
@@ -665,12 +670,33 @@ $("#registerForm").onsubmit = async (e) => {
   e.preventDefault(); const f = new FormData(e.target);
   const body = Object.fromEntries(["role", "name", "email", "phone", "area", "shopName", "proofLink", "password"].map((k) => [k, f.get(k)])); body.whatsappOptIn = f.get("whatsappOptIn") === "on";
   body.dayRate = Number(f.get("dayRate"));
-  try { await finishAuth(await api("/api/auth/register", body), body.role === "admin" ? "Admin account created." : "Account created. Profile is Pending admin approval."); }
+  try { await finishAuth(await api("/api/auth/register", body), "Account created. Profile is Pending admin approval."); }
   catch (err) { authMsg("⚠ " + err.message); }
 };
+
+function renderDemoBanner() {
+  const b = $("#demoAccountBanner"); if (!b) return;
+  b.hidden = !demoRole;
+  if (demoRole) $("#demoAccountText").textContent = `Demo ${demoRole} \u00b7 ${t().demoIsolated}`;
+}
+async function enterDemo(nextRole) {
+  authToken = ""; currentUser = null; localStorage.removeItem("muhurat-auth-token");
+  demoRole = nextRole; sessionStorage.setItem("muhurat-demo-role", demoRole);
+  demoSession = crypto.randomUUID ? crypto.randomUUID() : demoSession;
+  sessionStorage.setItem("muhurat-demo-session", demoSession);
+  role = demoRole === "salon" ? "demo-salon-c" : demoRole;
+  renderDemoBanner();
+  try { await seed(); } catch (e) { setMsg("\u26a0 " + humanError(e)); }
+  showView(demoRole);
+  setMsg(t().demoIsolated);
+}
+document.querySelectorAll("[data-demo-role]").forEach((b) => b.onclick = () => enterDemo(b.dataset.demoRole));
+$("#exitDemoBtn") && ($("#exitDemoBtn").onclick = () => { demoRole = ""; sessionStorage.removeItem("muhurat-demo-role"); renderDemoBanner(); showView("pool"); refresh().catch((e) => setMsg("\u26a0 " + humanError(e))); });
+$("#retryBtn") && ($("#retryBtn").onclick = async () => { demoApi = null; try { await refresh(); setOfflineDemo(false); setMsg(t().backendLive); } catch (e) { setOfflineDemo(true); setMsg("\u26a0 " + humanError(e)); } });
+renderDemoBanner();
 applyLang(lang);
 showView(location.hash.slice(1) || "pool", false);
-refresh().catch((e) => setMsg("⚠ " + e.message));
+refresh().catch((e) => { document.body.classList.remove("is-loading"); setOfflineDemo(true); setMsg("⚠ " + humanError(e)); });
 
 // Scroll-cinematic story: lightweight scroll progress, no frame assets.
 (() => {

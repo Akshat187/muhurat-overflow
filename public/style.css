@@ -664,3 +664,52 @@ section[data-view]>.back{position:relative;z-index:20;margin:18px 0 16px 0;clear
 @media(max-width:760px){.auth-grid{grid-template-columns:1fr}.auth-form{padding:16px}}
 .account-panel button:not(.primary),#poolControls button:not(.primary){color:#651d32;background:#fff;border:1px solid #c49a55}
 .avail-row input[type=date]{max-width:190px}
+
+/* UX highest-ROI: demo entry, offline, sticky nav, a11y */
+.skip-link{position:absolute;left:-999px;top:8px;background:#fff;color:#3d0a18;padding:10px 14px;z-index:300;border-radius:8px;font-weight:800}
+.skip-link:focus{left:8px}
+.offline-banner{background:#7a2e0e;color:#fff;text-align:center;padding:10px 14px;font-weight:700;margin:0}
+.offline-banner button,.demo-account-banner button{margin-left:10px;background:#fff;color:#3d0a18;border:0;border-radius:999px;padding:6px 14px;font-weight:800;min-height:36px}
+.demo-account-banner{background:#14532d;color:#fff;text-align:center;padding:9px 14px;font-weight:700;margin:0}
+.demo-entry{position:relative;z-index:2;background:rgba(255,248,235,.96);color:#3d0a18;border:2px dashed #b8860b;border-radius:18px;padding:16px;margin:18px auto;max-width:760px;text-align:center}
+.demo-entry p{margin:0 0 10px;line-height:1.5}
+header .subnav{position:sticky;top:0;z-index:60;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}
+header .subnav button{flex:0 0 auto;min-height:44px}
+.hint{color:#5b4034}
+button,a,input,select,textarea{min-height:40px}
+:focus-visible{outline:3px solid #b8860b!important;outline-offset:3px}
+@media(max-width:760px){.demo-entry{margin:12px}.demo-entry .hero-cta{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}.demo-entry button{padding:10px 6px}}
+.demo-entry button{background:#fff;color:#651D32;border:2px solid #651D32;font-weight:800}
+.demo-entry button.primary{background:linear-gradient(135deg,#d9a84e,#f0d49a);color:#3d0a18}
+
+/* UX visual-bug fixes 19 Dec: no empty pills, opaque cards, mobile demo/hero */
+/* Skeleton must never linger as empty frosted pills over the hero */
+body:not(.is-loading) .app-skeleton{display:none!important}
+.hero-badges{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px;max-width:600px}
+.hero-badges span{display:inline-flex;align-items:center;min-height:32px;padding:6px 14px;border-radius:999px;background:rgba(42,6,18,.72);border:1px solid rgba(246,212,136,.85);color:#f6d488;font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
+/* Feature cards: fully opaque, dark text, no glass wash */
+.feature-card{background:#fffaf0!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;border:1px solid #d9b98a;color:#302c2a;box-shadow:0 18px 40px rgba(42,6,18,.28)}
+.feature-card h3{color:#651d32}
+.feature-card p{color:#4a3a34;font-size:13px;line-height:1.45;font-weight:600}
+/* Demo card sits in the left hero column, clear of the bride and the status bar */
+.hero .demo-entry{margin:18px 0 34px;max-width:600px;text-align:left}
+.hero .demo-entry .hero-cta{margin:12px 0 4px}
+.demo-entry button{white-space:nowrap}
+@media(max-width:760px){
+  /* Stronger scrim + focal crop so text stays legible over the real bride photo */
+  .hero{padding:34px 20px 8px;isolation:isolate}
+  .hero::before{content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(180deg,rgba(42,6,18,.88) 0%,rgba(61,10,24,.78) 46%,rgba(61,10,24,.62) 78%,rgba(42,6,18,.82) 100%);pointer-events:none}
+  .hero-img{width:100%;opacity:.68;object-position:72% 16%;mask-image:linear-gradient(180deg,transparent,#000 34%);-webkit-mask-image:linear-gradient(180deg,transparent,#000 34%)}
+  .hero>*:not(.particles):not(.hero-img){position:relative;z-index:2}
+  .hero-sub,.hero-tagline{text-shadow:0 2px 14px rgba(0,0,0,.55)}
+  .hero-badges span{font-size:11px;padding:5px 11px}
+  /* Demo buttons: Salon full width, Artist/Admin side by side, never wrap */
+  .hero .demo-entry{margin:14px 0 40px;max-width:none}
+  .demo-entry{margin:14px 12px 40px}
+  .demo-entry .hero-cta{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 2px}
+  .demo-entry button[data-demo-role="salon"]{grid-column:1/-1}
+  .demo-entry button{white-space:nowrap;padding:12px 8px;font-size:14px;min-height:48px}
+  /* Clearance so the fixed 4/6 status bar never clips the demo card */
+  .feature-cards{margin-top:6px}
+  #stickySummary{box-shadow:0 -8px 24px rgba(42,6,18,.35);border-top:2px solid #f6d488}
+}

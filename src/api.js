@@ -106,7 +106,7 @@ export function createApi(options = {}) {
     throw forbidden("Only an admin or a participating salon can cancel or recover this pool");
   }
 
-  function handle(method = "GET", path = "/", body = {}, headers = {}) {
+  function handle(method = "GET", path = "/", body = {}, headers = {}, rawBody = null) {
     const verb = String(method).toUpperCase();
     const normalizedHeaders = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k).toLowerCase(), v]));
     try {
@@ -163,7 +163,7 @@ export function createApi(options = {}) {
         return ok(201, { payment: createPaymentOrder(store, actor, body), state: state(actor) });
       }
       if (path === "/api/payments/webhook") {
-        const payment = handleRazorpayWebhook(store, body, normalizedHeaders["x-razorpay-signature"]);
+        const payment = handleRazorpayWebhook(store, body, normalizedHeaders["x-razorpay-signature"], process.env, rawBody);
         return ok(200, { ok: true, payment });
       }
       if (path === "/api/payments/refund") {

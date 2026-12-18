@@ -140,11 +140,13 @@ export function createHandler(options = {}) {
       const path = scheduled ? "/api/jobs/run" : (event.rawPath || event.path || "/");
       if (!scheduled && method === "OPTIONS") return corsPreflight();
       let body = scheduled ? { now: event.time || undefined } : {};
+      // Preserve exact request bytes for Razorpay webhook HMAC verification.
+      const rawBody = scheduled ? null : (event.body
+        ? (event.isBase64Encoded ? Buffer.from(event.body, "base64") : Buffer.from(event.body, "utf8"))
+        : null);
       if (!scheduled && event.body) {
         try {
-          body = JSON.parse(event.isBase64Encoded
-            ? Buffer.from(event.body, "base64").toString("utf8")
-            : event.body);
+          body = JSON.parse(rawBody.toString("utf8"));
         } catch {
           return json(400, { error: "BAD_JSON", message: "Request was not valid JSON" });
         }
@@ -164,14 +166,14 @@ export function createHandler(options = {}) {
       if (scheduled) headers = { ...headers, "x-scheduler": "muhurat" };
       const persistence = scheduled ? persistenceFor(null) : persistenceFor(headers["x-demo-session"]);
       if (!persistence) {
-        const result = memoryApi.handle(method, path, body, headers);
+        const result = memoryApi.handle(method, path, body, headers, rawBody);
         return json(result.status, result.body, result.headers || {});
       }
 
       for (let attempt = 0; attempt < 3; attempt++) {
         const loaded = await persistence.load();
         const api = loaded ? createApi({ snapshot: loaded.payload, mode: "aws" }) : createApi({ mode: "aws" });
-        const result = api.handle(method, path, body, headers);
+        const result = api.handle(method, path, body, headers, rawBody);
         if (!loaded || isMutating(method, path)) {
           try {
             await persistence.save(api.snapshot(), loaded ? loaded.version : null);

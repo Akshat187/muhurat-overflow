@@ -84,7 +84,12 @@ function validateRegistration(input) {
   return { role, name, email, phone, password, area };
 }
 
-export function registerUser(store, input, actor = null) {
+const secretMatches = (given, expected) => {
+  const a = createHash("sha256").update(String(given || "")).digest();
+  const b = createHash("sha256").update(String(expected || "")).digest();
+  return timingSafeEqual(a, b);
+};
+export function registerUser(store, input, actor = null, env = process.env) {
   ensureAuthStore(store);
   const data = validateRegistration(input || {});
   for (const user of store.users.values()) {
@@ -92,8 +97,20 @@ export function registerUser(store, input, actor = null) {
     if (user.phone === data.phone) throw new RuleError("PHONE_EXISTS", "An account with this phone already exists");
   }
   const hasAdmin = [...store.users.values()].some((u) => u.role === "admin");
-  if (data.role === "admin" && hasAdmin && actor?.role !== "admin")
-    throw new RuleError("ADMIN_BOOTSTRAP_CLOSED", "Admin accounts can only be created by an existing admin");
+  if (data.role === "admin" && hasAdmin && actor?.role !== "admin") {
+    audit(store, actor, "admin_bootstrap_rejected", null, { reason: "closed" });
+    const e = new RuleError("ADMIN_BOOTSTRAP_CLOSED", "Admin bootstrap is closed. Admin accounts can only be created by an existing admin");
+    e.status = 403; throw e;
+  }
+  // Optional first-admin protection: when ADMIN_BOOTSTRAP_SECRET is set in
+  // Lambda env, claiming the first admin also needs that secret (entered by
+  // Akshat in the form, never stored/logged). Unset = legacy first-admin flow.
+  if (data.role === "admin" && !hasAdmin && env.ADMIN_BOOTSTRAP_SECRET &&
+      !secretMatches(input.bootstrapSecret, env.ADMIN_BOOTSTRAP_SECRET)) {
+    audit(store, actor, "admin_bootstrap_rejected", null, { reason: "bad_secret" });
+    const e = new RuleError("ADMIN_BOOTSTRAP_SECRET_REQUIRED", "Valid admin bootstrap secret required");
+    e.status = 403; throw e;
+  }
 
   const id = `user-${++store.userSeq}`;
   const user = {

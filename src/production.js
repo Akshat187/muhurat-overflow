@@ -104,15 +104,20 @@ export function createPaymentOrder(store, actor, input, env = process.env) {
   return payment;
 }
 export function verifyRazorpayWebhook(rawBody, signature, secret) {
-  if (!secret || !signature) return false;
-  const expected = createHmac("sha256", secret).update(String(rawBody)).digest("hex");
-  const a = Buffer.from(expected), b = Buffer.from(String(signature));
-  return a.length === b.length && timingSafeEqual(a, b);
+  if (!secret || !signature || rawBody === undefined || rawBody === null) return false;
+  // Razorpay signs the exact request bytes. Never re-serialize parsed JSON:
+  // whitespace/key-order changes would break (or falsely pass) the HMAC.
+  const bytes = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody), "utf8");
+  const expected = createHmac("sha256", secret).update(bytes).digest();
+  const givenHex = String(signature).trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(givenHex)) return false;
+  const given = Buffer.from(givenHex, "hex");
+  return given.length === expected.length && timingSafeEqual(given, expected);
 }
-export function handleRazorpayWebhook(store, body, signature, env = process.env) {
+export function handleRazorpayWebhook(store, body, signature, env = process.env, rawBody = null) {
   ensureProductionStore(store);
   if (!env.RAZORPAY_WEBHOOK_SECRET) throw err("WEBHOOK_DISABLED", "Razorpay webhook secret not configured.", 503);
-  if (!verifyRazorpayWebhook(JSON.stringify(body), signature, env.RAZORPAY_WEBHOOK_SECRET))
+  if (!verifyRazorpayWebhook(rawBody, signature, env.RAZORPAY_WEBHOOK_SECRET))
     throw err("BAD_SIGNATURE", "Invalid Razorpay webhook signature.", 401);
   const event = body?.event || "";
   const entity = body?.payload?.payment?.entity || body?.payload?.refund?.entity || {};

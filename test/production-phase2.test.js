@@ -53,9 +53,9 @@ test("Razorpay disabled honest, webhook HMAC, payout and refund ledger", () => {
   assert.equal(verifyRazorpayWebhook(JSON.stringify(body), "bad", "secret"), false);
   process.env.RAZORPAY_WEBHOOK_SECRET = "secret";
   try {
-    const bad = api.handle("POST", "/api/payments/webhook", body, { "x-razorpay-signature": "bad" });
+    const bad = api.handle("POST", "/api/payments/webhook", body, { "x-razorpay-signature": "bad" }, JSON.stringify(body));
     assert.equal(bad.status, 401);
-    const good = api.handle("POST", "/api/payments/webhook", body, { "x-razorpay-signature": sig });
+    const good = api.handle("POST", "/api/payments/webhook", body, { "x-razorpay-signature": sig }, JSON.stringify(body));
     assert.equal(good.body.payment.status, "paid");
     const state = api.handle("GET", "/api/state", {}, auth(a.token)).body;
     assert.equal(state.payouts.length, 1);

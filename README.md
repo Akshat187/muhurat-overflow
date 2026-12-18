@@ -1,9 +1,9 @@
 # Muhurat Overflow — Hyderabad pilot production
 
 **Current state (18 Dec 2026):** Live https://muhurat.amplify.app/ ·
-Amplify deployment **moql8yxh8y** · AWS Sydney `ap-southeast-2` ·
+Amplify deployment **u0c4lad30q** (audit fixes live; UX/visual fixes in this repo, deployment pending verification) · AWS Sydney `ap-southeast-2` ·
 API Gateway + Lambda (Node 22) + DynamoDB + EventBridge + CloudWatch.
-Tests **99/99**. Phase 2 deployed: OTP (hashed, expiring, rate-limited;
+Tests **116/116**. Audit fixes deployed: admin bootstrap closed after first admin (optional bootstrap secret for fresh environments), Razorpay webhook raw-body HMAC verification, backup restore check, OTP/routing provider docs. UX/visual fixes in repo: one-click isolated demo Salon/Artist/Admin, public Admin registration removed, sticky nav, offline banner, hero badges/opaque cards/mobile demo grid. Phase 2 deployed: OTP (hashed, expiring, rate-limited;
 real SMS needs provider keys), Razorpay-ready payment orders/webhook
 verification/payout ledger (disabled-labelled without keys, no money
 taken), WhatsApp opt-in notification queue with manual wa.me links
@@ -11,8 +11,7 @@ taken), WhatsApp opt-in notification queue with manual wa.me links
 backup export with checksum and monitoring panel. Real salon/artist/admin accounts (scrypt hashes, hashed
 session tokens), role authorization, ownership checks, admin vendor
 approval, artist availability, pool cancel/recovery and audit activity
-are implemented and deployed. First admin must be created by the owner
-at `/#auth` to close bootstrap. Cinematic scroll UI is live; its
+are implemented and deployed. First admin was created by the owner on 19 Dec 2026; bootstrap is closed and public Admin registration is removed in the UX build. Cinematic scroll UI is live; its
 Salon A/B/C story is labelled illustration/example data, not live bookings.
 Demo seed remains labelled for judges. Demo fallback is fail-safe: any
 auth request or any action while a real account token/user is present
@@ -103,7 +102,7 @@ The application also includes a clearly labelled demo experience. If the API is 
 
 ### Current limitations
 
-- Real user authentication is not enabled.
+- Real salon/artist/admin authentication is enabled; OTP SMS delivery is not enabled without provider keys.
 - Real payments are not enabled; payment-related interactions are simulations labelled as TEST.
 - Bedrock-powered language parsing is currently disabled. The application uses its labelled local parser fallback.
 - Demo vendors and sample data are labelled; they must not be mistaken for verified real businesses.
@@ -197,7 +196,7 @@ The deployment packaging workflow is designed to prepare artifacts without creat
 
 ## Testing
 
-The repository's latest documented test run reports **81 passing tests**. Run the suite in your own environment before making changes or preparing a deployment:
+The repository's latest documented test run reports **116 passing tests (116/116)**. Run the suite in your own environment before making changes or preparing a deployment:
 
 ```bash
 npm test

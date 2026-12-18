@@ -22,14 +22,15 @@ export const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://x");
     if (url.pathname === "/healthz" || url.pathname.startsWith("/api/")) {
-      let body = {};
+      let body = {}, rawBody = null;
       if (req.method === "POST") {
-        let raw = "";
-        for await (const c of req) { raw += c; if (raw.length > 20000) throw new RuleError("TOO_BIG", "Body too large"); }
-        try { body = raw ? JSON.parse(raw) : {}; }
+        const chunks = []; let size = 0;
+        for await (const c of req) { chunks.push(c); size += c.length; if (size > 20000) throw new RuleError("TOO_BIG", "Body too large"); }
+        rawBody = Buffer.concat(chunks);
+        try { body = rawBody.length ? JSON.parse(rawBody.toString("utf8")) : {}; }
         catch { return send(res, 400, { error: "BAD_JSON", message: "Request was not valid JSON" }); }
       }
-      const result = api.handle(req.method, url.pathname, body, req.headers);
+      const result = api.handle(req.method, url.pathname, body, req.headers, rawBody);
       return send(res, result.status, result.body, "application/json", result.headers || {});
     }
     if (req.method !== "GET") return send(res, 405, { error: "METHOD_NOT_ALLOWED", message: "Use GET" }, "application/json", { allow: "GET" });

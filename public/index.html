@@ -7,10 +7,13 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="is-loading">
+<a class="skip-link" href="#view-pool">Skip to live pool</a>
 <div id="appSkeleton" class="app-skeleton" aria-hidden="true"><div class="sk-hero"><i></i><i></i><i></i></div><div class="sk-grid"><i></i><i></i><i></i><i></i></div></div>
 <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 <header>
   <p class="demo-banner" data-i18n="demoBanner" role="status"></p>
+  <p class="offline-banner" id="offlineBanner" role="alert" hidden><span data-i18n="offlineBanner"></span> <button type="button" id="retryBtn" data-i18n="retry"></button></p>
+  <p class="demo-account-banner" id="demoAccountBanner" role="status" hidden><span id="demoAccountText"></span> <button type="button" id="exitDemoBtn" data-i18n="exitDemo"></button></p>
   <div class="topbar">
     <h1 class="logo"><span class="lotus" aria-hidden="true">🪷</span><span class="logo-text">Muhurat<small>Overflow</small></span></h1>
     <nav class="topnav" aria-label="Pages">
@@ -26,8 +29,9 @@
       <button type="button" class="login-pill" id="accountBtn" data-go="auth" data-i18n="loginDemo"></button>
     </div>
   </div>
-  <nav class="subnav" aria-label="More pages">
-    <button type="button" data-view-link="pool" aria-pressed="true" data-i18n="navPool"></button>
+  <nav class="subnav" aria-label="Sections">
+    <button type="button" data-view-link="pool" aria-pressed="true" aria-current="page" data-i18n="navPool"></button>
+    <button type="button" data-go-add="1" data-i18n="navAdd"></button>
     <button type="button" data-view-link="find" aria-pressed="false" data-i18n="navFind"></button>
     <button type="button" data-view-link="salon" aria-pressed="false" data-i18n="navSalon"></button>
     <button type="button" data-view-link="artist" aria-pressed="false" data-i18n="navArtist"></button>
@@ -37,7 +41,7 @@
 <main>
 <section data-view="pool" id="view-pool">
   <section class="hero"><div class="particles" aria-hidden="true"></div><img class="hero-img" src="assets/bride-hero.webp" alt="Indian bride in red and gold wedding makeup">
-    <p class="kicker" data-i18n="kicker"></p>
+    <p class="hero-badges"><span data-i18n="badgePilot"></span><span data-i18n="badgePool"></span><span data-i18n="kicker"></span></p>
     <h2 data-i18n="heroTitle"></h2>
     <p class="hero-tagline" data-i18n="heroTagline"></p><p class="hero-sub" data-i18n="heroSub"></p>
     <p class="hero-short" data-i18n="heroShort"></p>
@@ -45,6 +49,10 @@
       <button type="button" class="primary" id="heroCta" data-i18n="getStarted"></button>
       <button type="button" class="learn-more" data-go="how" data-i18n="learnMore"></button>
     </div>
+    <section class="demo-entry" aria-label="Try demo">
+      <p><b data-i18n="tryDemo"></b><br><span data-i18n="demoIsolated"></span></p>
+      <div class="hero-cta"><button type="button" class="primary" data-demo-role="salon" data-i18n="demoSalon"></button><button type="button" data-demo-role="artist" data-i18n="demoArtist"></button><button type="button" data-demo-role="admin" data-i18n="demoAdmin"></button></div>
+    </section>
     <div class="feature-cards">
       <div class="feature-card"><span aria-hidden="true">🤝</span><h3 data-i18n="featPooling"></h3><p data-i18n="featPoolingSub"></p></div>
       <div class="feature-card"><span aria-hidden="true">✓</span><h3 data-i18n="featVerified"></h3><p data-i18n="featVerifiedSub"></p></div>
@@ -254,6 +262,11 @@
     <h2>Real salon, artist and admin accounts</h2>
     <p class="hint">Register once, then admin verifies your salon or artist profile. Demo seed stays labelled for judges. OTP and Razorpay are provider-ready; if keys are absent the site says disabled and sends/takes nothing.</p>
     <div id="accountPanel" class="account-panel"></div>
+    <section class="demo-entry" aria-label="Try demo">
+      <p><b data-i18n="tryDemo"></b><br><span data-i18n="demoIsolated"></span></p>
+      <div class="hero-cta"><button type="button" class="primary" data-demo-role="salon" data-i18n="demoSalon"></button><button type="button" data-demo-role="artist" data-i18n="demoArtist"></button><button type="button" data-demo-role="admin" data-i18n="demoAdmin"></button></div>
+    </section>
+    <p class="hint" data-i18n="notifExpect"></p>
     <div class="auth-grid">
       <form id="loginForm" class="auth-form">
         <h3>Login</h3>
@@ -269,7 +282,7 @@
       <form id="registerForm" class="auth-form">
         <h3>Register</h3>
         <div class="pair">
-          <label>I am a<select name="role" id="registerRole"><option value="salon">Salon</option><option value="artist">Freelance artist</option><option value="admin">Admin (first admin only)</option></select></label>
+          <label>I am a<select name="role" id="registerRole"><option value="salon">Salon</option><option value="artist">Freelance artist</option></select></label>
           <label>Name<input name="name" required maxlength="80" placeholder="Your name"></label>
         </div>
         <div class="pair">
@@ -284,7 +297,7 @@
           <label>Day rate (₹)<input name="dayRate" type="number" min="1" value="6000"></label>
           <label>Maps / Instagram proof<input name="proofLink" type="url" placeholder="https://www.instagram.com/yourshop"></label>
         </div>
-        <label class="check"><input type="checkbox" name="whatsappOptIn"> WhatsApp updates opt-in (manual send only, no spam)</label>
+        <label class="check"><input type="checkbox" name="whatsappOptIn"> WhatsApp updates opt-in (manual send only, no spam). Expect a message only about your pool, only if you tick this.</label>
         <label>Password (10+ characters)<input name="password" type="password" autocomplete="new-password" required minlength="10"></label>
         <button type="submit" class="primary">Create account</button>
         <p class="hint">Salon and artist accounts start Pending until admin approval.</p>
@@ -444,7 +457,7 @@
     <div id="adminFeeApproval"></div>
     <h3 data-i18n="adminPools"></h3><div id="adminPools"></div>
     <h3 data-i18n="adminVerify"></h3><div id="adminVerify"></div><h3>Payments, payouts and refunds</h3><div id="adminPayments"></div>
-    <h3>WhatsApp notification queue (opt-in, manual send)</h3><div id="adminNotifications"></div>
+    <h3>WhatsApp notification queue (opt-in, manual send)</h3><p class="hint" data-i18n="notifExpect"></p><div id="adminNotifications"></div>
     <h3>Travel matching</h3><div id="adminTravel"></div>
     <h3>Backup and monitoring</h3><div id="adminMonitoring"></div>
     <div class="hero-cta"><button type="button" id="adminBackupBtn" class="primary">Download backup JSON</button><button type="button" id="adminTravelBtn">Check route travel</button></div>
