@@ -152,3 +152,12 @@ TEST payment simulation, availability calendar, route feasibility (manual),
 savings calculator, wow strip, maroon sidebar/cream cards/lotus logo,
 "Pool. Plan. Prosper." hero, feature cards, 5-step stepper. No real
 payments/login/ratings/maps. Tests 77/77.
+
+## Final hackathon state (18 Dec 2026)
+Live https://muhurat.amplify.app/ deployment gtcqzzg07w, Sydney, tests 77/77,
+CI in .github/workflows/ci.yml (npm test on push/PR). Demo session isolation,
+honest demo banner, payment simulation labelled TEST, artist availability,
+route checker, savings calculator. Bedrock OFF (Operation not allowed),
+local parser labelled. API Gateway throttling rate 10 burst 20 configured
+in console; CloudWatch log retention 7 days, budget alert verification and
+resource tags are console checks before submission. No login/payments real.

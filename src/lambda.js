@@ -11,6 +11,9 @@ const json = (statusCode, value, headers = {}) => ({
   headers: {
     "content-type": "application/json",
     "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer",
     "access-control-allow-origin": process.env.ALLOWED_ORIGIN || "https://muhurat.amplify.app",
     ...headers,
   },

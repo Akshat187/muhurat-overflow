@@ -2,7 +2,7 @@
 // Nothing here calls AWS. Deploy needs Akshat's explicit under-$1 approval.
 import { CATEGORIES, RuleError } from "./rules.js";
 
-export const AWS_REGION = "ap-south-1";
+export const AWS_REGION = "ap-southeast-2";
 export const BEDROCK_MODEL_ID = "amazon.nova-micro-v1:0";
 const PARSE_KEYS = new Set(["date", "category", "count", "slot", "area", "pricePer", "confidence"]);
 
