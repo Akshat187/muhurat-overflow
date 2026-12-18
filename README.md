@@ -1,166 +1,196 @@
-# Muhurat Overflow (Trimmed V2) — Winter Hacks 2026
+# Muhurat Overflow
 
-Peak winter wedding date: salons pool extra party-makeup bookings they cannot do alone.
-Good freelance artists demand a full-day guarantee (₹4,500 / 6 makeups), so one salon's
-2 extra bookings cannot hire them — pooling is economically mandatory.
+<p align="center">
+  <strong>Pool. Plan. Prosper.</strong><br/>
+  A shared booking platform that helps wedding-service businesses combine extra bookings, meet artist minimums, and coordinate work fairly.
+</p>
 
-**Demo flow:** Seed 4/6 (Salon A 2 @10:00, Salon B 2 @13:00) → Salon C adds 2 @16:00 →
-counter hits **6/6 exactly once** → one artist, staggered route 10→13→16, fee split
-₹1,500 per salon, each ₹8,500 after artist fee of ₹10,000. Artist reject → backup auto-assigned.
+<p align="center">
+  <a href="https://muhurat.amplify.app/"><strong>Open the live application</strong></a>
+</p>
 
-## Run locally (Day 1, ₹0)
-```bash
-npm test     # rules + vendor verification + i18n + UI tests
-npm start    # http://localhost:4173
-```
-Zero dependencies. Node 20+.
+**Live URL:** https://muhurat.amplify.app/
 
-## Architecture
-- **Rules decide money/assignment; AI only reads language.** No ML training.
-- Day 1 local: `src/rules.js` (engine), `src/server.js` (API), `public/` (mobile UI, role switcher, no login).
-- Day 2 AWS (after cost shown + permission): Amplify hosting · API Gateway + Lambda ·
-  DynamoDB conditional writes (atomic 6/6 trigger) · Bedrock Nova Micro Hinglish→JSON ·
-  EventBridge Scheduler (48h cut-off release, 24h reminder).
-- Cut: Cognito, S3 uploads, real SMS/DLT, payment gateway, scraped contacts.
-- Party Makeup live end-to-end; Mehndi / Room Heaters are threshold configs only.
+---
 
-## Vendor verification
-Opt-in Join Vendor/Artist form → **Pending** → admin approves after checking the
-Maps/Instagram link → **✓ Verified** badge. Only verified (or labelled demo)
-vendors can add bookings; pending/rejected are blocked by the rules engine.
-Phone numbers are masked in every public view. Real launch adds mobile OTP,
-shop-photo/location check, ratings, no advance payment — none claimed live yet.
+## Overview
 
-## UI — ChatGPT final design, pool first
-ChatGPT final design (approved 17 Dec, implemented locally, not yet deployed):
-Style 1 "Premium Indian wedding business" homepage + Style 3 "Modern maroon
-and white SaaS" dashboards. Palette maroon #651D32 / ivory #F8F4EC / muted
-gold #C49A55 / sage #7B8972 / charcoal #302C2A / light pink #F7E8EC,
-Playfair Display headings, Inter body, tabular numbers, rounded cards.
-Hero "Don't lose wedding bookings. Pool the extra ones.", 4/6 progress ring,
-seat boxes A·1–C·2, route stops 10:00→13:00→16:00 with "Your salon?" open
-stop, money strip ₹4,500/₹1,500/₹8,500, how-pooling-works steps, benefits,
-FAQ, join-network, mobile bottom nav (Home/Pools/Bookings/Profile).
-First screen leads with the live pool (4/6 → one tap to 6/6), route and money
-split. Below it, "What we provide": Party Makeup **Live pool**, Mehndi / DJ /
-Photographer / Tent & Heaters / Caterer / Pandit / Band **Coming next** (not
-built, never claimed live). Separate pages: **Join as vendor** (verification
-steps → Pending → admin approve → ✓ Verified) and **Find a vendor** (location
-or typed area + budget chips → sample/verified cards, cheapest first; Call /
-WhatsApp buttons honestly say sample vendors have no real number in the demo).
-English + Hindi toggle (default English). Mobile-first, desktop two-column,
-44px targets, progressbar + aria-live, card-style money split on small screens.
+During peak wedding dates, a salon may receive more makeup bookings than it can handle alone. Freelance artists may require a minimum number of bookings or a guaranteed fee for the day, making it difficult for one salon to hire them for only a few appointments.
 
-## Honest limits
-Demo vendors/artists labelled and never called verified; contacts only via
-opt-in join (no scraping/spam, no searched personal numbers); chat is a
-labelled sandbox until WhatsApp approval; payment is direct, record only.
-AI coding assistant used: Muse (disclose in submission).
+**Muhurat Overflow** addresses this problem by allowing multiple salons to pool bookings. Once the pool reaches its required capacity, the platform coordinates an artist, plans the appointment sequence, and calculates each salon's share of the artist fee.
 
-## Production pass (17 Dec, reviewed plan v2)
-Fair revenue-based fee split with low-price warning; leave pool before 6/6
-(blocked after assignment); status timeline Collecting → Artist asked →
-Confirmed with 48h cut-off note; copy WhatsApp invite to fill remaining
-seats; Find page shortlist + compare max 3 + copy shortlist for family;
-`/healthz`, CSP/security headers, bad-JSON handling. Tests 25/25.
-Reviewed plan: `~/workspace/your_files/muhurat-overflow-plan/muhurat-overflow-plan-v2-reviewed.pdf`
+**Core principle:** rules decide money and assignments; AI is only an optional language interface.
 
-## Claude P0 execution pass (17 Dec, local only)
-Shared API core for local server + Lambda (`src/api.js`, `src/lambda.js`);
-SAM template for ap-southeast-2 (`infra/template.yaml`, approval-gated, not
-deployed); DynamoDB single-table keys + conditional 6/6 transaction builder;
-strict Bedrock JSON contract with local-parser fallback; EventBridge-style
-48h release / 24h reminder jobs; backup artist Neha guarantee ₹4,800
-(₹1,600 each, ₹8,400 after artist fee); idempotency-conflict, impossible-date and
-HTTP-method guards. Tests 34/34. Plan: `docs/claude-p0-execution-plan.md`.
-No AWS resources created and no credits used.
+## How it works
 
-## Deploy package (verified before AWS)
-Run `npm run package:deploy`. It runs tests, builds
-`../deploy-package-2026-12-17/` (Amplify frontend zip, Lambda zip, SAM
-template, guarded CloudShell deploy script, manifest, checksums), then
-verifies the packaged Lambda by extracting and running health → 4/6 seed →
-Salon C booking → 6/6 split → Hinglish parse. Packaging calls no AWS API and
-uses no credit. The frontend reads its API Gateway URL from `config.js`;
-Lambda persists a versioned DynamoDB snapshot with conditional writes and
-uses Bedrock only for strict-JSON language parsing with local fallback.
+1. Salons add their extra bookings to a shared pool.
+2. The pool tracks its capacity and remaining seats.
+3. When the pool reaches its threshold, the rules engine calculates the fee split and starts artist assignment.
+4. The artist can accept or reject the invitation. If the artist rejects, a backup artist can be invited.
+5. The platform displays the appointment route, pool status, and each salon's cost.
 
-## Winning pass (17 Dec evening): backend trace + demo + submission
-Live site: https://muhurat.amplify.app/ (Amplify, Sydney, spend limit kept;
-runs only until hackathon results are declared, then stop/cleanup).
-- **Pool activity**: every backend decision is a sequenced event naming its AWS
-  service (`src/trace.js`); artist accept/reject and chat-parse are now traced
-  too. UI renders a readable timeline + copy-for-judges, with an honest mode
-  label (Live AWS backend / Local / Demo in-browser).
-- **In-browser demo fallback** (`public/demo-engine.js`): if the AWS backend
-  is unreachable from the static Amplify site, the same rules run in the
-  browser so judges can always finish 4/6 → 6/6 → reject → backup. It is
-  labelled demo mode and never claims live DynamoDB.
-- **Submission package**: `docs/submission-writeup.md`,
-  `docs/demo-video-script.md` (2:30), `docs/judge-checklist.md`.
+### Example demo scenario
 
-## ChatGPT P0 pass (18 Dec 2026, local only — not deployed)
-Implemented ChatGPT's P0 list only (`docs/chatgpt-p0-plan-2026-12-18.md`):
-pool-hero card with seats left, route gross/projected gross and
-₹10,000 − ₹1,500 = ₹8,500 money clarity, fill-steps + artist/backup
-status inside the pool card, mobile hero/sticky-bar fixes, three primary
-nav links, Pool activity / Recent activity human-readable events (trace
-data unchanged), salon money cards from real pool state, artist
-commitments/backup status, admin operations with real-action buttons
-only. English + Hindi. Live site still shows the older design in
-labelled demo mode; real AWS backend still not deployed (19 Dec plan,
-Sydney, under $1). ChatGPT reviewed home + salon screenshots only;
-artist/admin changes are structural verification.
+| Salon | Bookings | Appointment time |
+|---|---:|---:|
+| Salon A | 2 | 10:00 |
+| Salon B | 2 | 13:00 |
+| Salon C | 2 | 16:00 |
+| **Total** | **6 / 6** | **One pooled artist** |
 
-## Live AWS backend (18 Dec 2026, Sydney, verified)
-Live: https://muhurat.amplify.app/ — label "Live AWS backend — API Gateway +
-Lambda + DynamoDB". Latest design + fee-approval pass deployed
-(Amplify deployment rx380yphj8, live-verified 18 Dec 2026). Backend Sydney ap-southeast-2: DynamoDB MuhuratOverflow
-(on-demand, versioned snapshot, conditional writes), Lambda
-muhurat-overflow-api (Node 22), HTTP API
-https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com, EventBridge
-hourly tick. Verified live: 4/6 -> Salon C 2 @16:00 -> 6/6 POOL FULL,
-Priya invitation pending (not confirmed), split ₹1,500/salon, keeps
-₹8,500, refresh persisted from DynamoDB, reject -> Neha backup invited
-₹4,800 persisted, backup fee approval INVITED -> ACCEPTED pending ->
-CONFIRMED after salon approval, reseeded 4/6 for judges. Tests 81/81
-(commit 80505e3).
-Bedrock Nova Micro is OFF (USE_BEDROCK=0): one enable test 18 Dec returned
-source local, so Hinglish parsing uses the labelled local parser. Do not
-claim Bedrock live until a parse returns source bedrock. Cost: under $1,
-spend limit kept, Sydney only (no Mumbai). Demo vendors labelled demo;
-real vendors join opt-in only. Submission docs: docs/submission-writeup.md,
-docs/submission-form-answers.md, docs/demo-video-script.md.
+In this example, the pool reaches its six-booking threshold. The illustrative artist fee is ₹4,500, split equally at ₹1,500 per salon. The example flow also demonstrates artist rejection and backup assignment. Actual pool amounts and assignment status are shown by the application.
 
-## Phase 0.5 safety pass (18 Dec 2026, deployed)
-- Demo session isolation: each browser tab gets a session id (sessionStorage,
-  `?session=` override) sent as `x-demo-session`; Lambda stores that judge's
-  snapshot under `STATE#demo#<uuid>` in DynamoDB, so one judge's reset does
-  not break another judge's demo. No admin-secret lock on seed/reset/approve:
-  that would break the judge demo buttons; session isolation is the mitigation.
-- Honest state: `/api/state` reports mode, bedrock/auth/payments false, and
-  lists Bedrock only when actually enabled. Top banner: Demo mode · demo
-  data · no login · no payments (EN+HI).
-- Shareable pool link (`?area=&date=&session=`), printable pool receipt,
-  config caps MAX_BOOKINGS_PER_POOL=6 / MAX_SALONS_PER_POOL=3, demo-pricing
-  illustration note. Tests: 81/81.
-- Deploy note: API Gateway console CORS allowed headers must include
-  `x-demo-session` (Lambda preflight already allows it).
+## Key features
 
-## Judge demo + design pass (18 Dec 2026, deployed)
-TEST payment simulation, availability calendar, route feasibility (manual),
-savings calculator, wow strip, maroon sidebar/cream cards/lotus logo,
-"Pool. Plan. Prosper." hero, feature cards, 5-step stepper. No real
-payments/login/ratings/maps. Tests 81/81.
+- **Shared booking pools:** Combine bookings from multiple salons instead of hiring an artist independently.
+- **Pool progress:** Track filled seats and see when a pool reaches its assignment threshold.
+- **Transparent fee split:** Show each salon's share and the amount remaining after the artist fee.
+- **Artist assignment and backup:** Support accept/reject decisions and backup invitations.
+- **Appointment route:** Display the planned sequence of salon appointments.
+- **Pool activity timeline:** Show a readable trace of important backend decisions.
+- **Vendor onboarding:** Vendors and artists can opt in and pass an admin verification step before being treated as verified.
+- **Find a vendor:** Browse sample or verified vendor cards and compare options.
+- **English and Hindi interface:** Switch between the two supported languages.
+- **Mobile-first interface:** Responsive layouts, clear booking status, and touch-friendly navigation.
+- **Demo mode:** A labelled in-browser fallback keeps the demonstration usable if the live API is unavailable.
 
-## Final hackathon state (18 Dec 2026)
-Live https://muhurat.amplify.app/ deployment rx380yphj8, Sydney, tests 81/81,
-CI in .github/workflows/ci.yml (npm test on push/PR). Demo session isolation,
-honest demo banner, payment simulation labelled TEST, artist availability,
-route checker, savings calculator. Bedrock OFF (Operation not allowed),
-local parser labelled. API Gateway throttling rate 10 burst 20 configured
-in console; CloudWatch log retention 7 days, budget alert verification and
-resource tags are console checks before submission. No login/payments real.
+## Live application and deployment
 
+**https://muhurat.amplify.app/**
 
-After hackathon: Hyderabad pilot with 5-10 salons, manual settlement first, then real auth/payments. Demo data labelled, Bedrock OFF, payment simulation only.
+The deployed application uses AWS resources in the Sydney region (ap-southeast-2).
+
+The current deployment includes:
+- AWS Amplify hosting
+- API Gateway HTTP API
+- AWS Lambda backend
+- Amazon DynamoDB for persisted pool state and conditional updates
+- EventBridge scheduled processing
+
+The application also includes a clearly labelled demo experience. If the API is unreachable, the browser demo can demonstrate the booking rules without claiming that those actions were persisted to the live AWS backend.
+
+### Current limitations
+
+- Real user authentication is not enabled.
+- Real payments are not enabled; payment-related interactions are simulations labelled as TEST.
+- Bedrock-powered language parsing is currently disabled. The application uses its labelled local parser fallback.
+- Demo vendors and sample data are labelled; they must not be mistaken for verified real businesses.
+- WhatsApp/chat integration is a sandbox/demo experience, not a claim of an approved production integration.
+- Route feasibility is a planning aid and should be checked before real-world dispatch.
+- The live demo is intended for the hackathon demonstration. A real Hyderabad pilot would require operational checks and a controlled rollout.
+
+## Technology and architecture
+
+| Layer | Technology / responsibility |
+|---|---|
+| Frontend | HTML, CSS, JavaScript |
+| Backend | Node.js |
+| API | API Gateway HTTP API and AWS Lambda |
+| Database | Amazon DynamoDB |
+| Hosting | AWS Amplify |
+| Scheduled processing | Amazon EventBridge |
+| Business logic | Deterministic rules engine |
+| Language interface | Optional parser; Bedrock integration is currently off |
+| Testing | Node.js built-in test runner |
+
+### Design approach
+
+- Business rules own booking thresholds, fee calculations, and assignment decisions.
+- DynamoDB conditional writes protect pool updates against conflicting requests.
+- The backend records sequenced activity events for traceability.
+- The language interface does not make financial or assignment decisions.
+- Demo and live-backend states are labelled separately to avoid misleading users.
+
+## Run locally
+
+### Requirements
+
+- Node.js 20 or later
+- npm (included with Node.js)
+
+### Setup
+
+Clone the repository:
+
+\`\`\`bash
+git clone https://github.com/Akshat187/muhurat-overflow.git
+cd muhurat-overflow
+\`\`\`
+
+Run the test suite:
+
+\`\`\`bash
+npm test
+\`\`\`
+
+Start the local application:
+
+\`\`\`bash
+npm start
+\`\`\`
+
+Then open:
+
+\`\`\`text
+http://localhost:4173
+\`\`\`
+
+The project is designed to run locally without installing npm dependencies.
+
+## Available commands
+
+| Command | Description |
+|---|---|
+| npm test | Run automated tests |
+| npm start | Start the local server |
+| npm run package:deploy | Build the deployment package after running tests |
+| npm run verify:deploy | Verify a generated deployment package |
+
+The deployment packaging workflow is designed to prepare artifacts without creating AWS resources by itself. Review the deployment scripts and AWS costs/permissions before executing any deployment steps.
+
+## Project structure
+
+| Path | Purpose |
+|---|---|
+| src/rules.js | Core booking, pool, fee, and assignment rules |
+| src/server.js | Local HTTP server |
+| src/api.js | Shared API logic |
+| src/lambda.js | AWS Lambda entry point |
+| src/trace.js | Activity/event trace |
+| public/ | Frontend application |
+| public/demo-engine.js | In-browser demonstration fallback |
+| infra/template.yaml | AWS SAM infrastructure template |
+| docs/ | Project plans, demo guide, and submission documentation |
+| .github/workflows/ci.yml | CI workflow |
+
+## Testing
+
+The repository's latest documented test run reports **81 passing tests**. Run the suite in your own environment before making changes or preparing a deployment:
+
+\`\`\`bash
+npm test
+\`\`\`
+
+## Responsible use and privacy
+
+- Vendor and artist details should be provided voluntarily through the onboarding flow.
+- Do not scrape personal contact details or use the platform for unsolicited messages.
+- Public views mask phone numbers.
+- Verification badges should only be shown after the stated review process.
+- Do not represent demo vendors, simulated payments, or local parser output as production services.
+
+## Roadmap
+
+- Pilot the workflow with a small group of salons in Hyderabad.
+- Validate booking, cancellation, and settlement procedures with real participants.
+- Introduce production authentication and consent-based vendor verification.
+- Evaluate payment integration only after the operating model and compliance requirements are clear.
+- Reassess language-model integration only when it can be enabled, tested, and clearly disclosed.
+
+## Repository
+
+Source code: https://github.com/Akshat187/muhurat-overflow
+
+For the hackathon demo, start with the live application:
+
+**https://muhurat.amplify.app/**
