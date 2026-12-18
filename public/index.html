@@ -8,34 +8,112 @@
 </head>
 <body>
 <header>
-  <div class="langbar" role="group" aria-label="Language / भाषा">
-    <button type="button" data-lang="en" aria-pressed="true">English</button>
-    <button type="button" data-lang="hi" aria-pressed="false">हिंदी</button>
+  <p class="demo-banner" data-i18n="demoBanner" role="status"></p>
+  <div class="topbar">
+    <h1 class="logo"><span class="lotus" aria-hidden="true">🪷</span><span class="logo-text">Muhurat<small>Overflow</small></span></h1>
+    <nav class="topnav" aria-label="Pages">
+      <button type="button" id="navHow" data-view-link="how" aria-pressed="false" data-i18n="navHow"></button>
+      <button type="button" data-view-link="find" aria-pressed="false" data-i18n="navFind"></button>
+      <button type="button" data-view-link="vendor" aria-pressed="false" data-i18n="navProfessionals"></button>
+    </nav>
+    <div class="top-actions">
+      <div class="langbar" role="group" aria-label="Language / भाषा">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button><span aria-hidden="true">|</span>
+        <button type="button" data-lang="hi" aria-pressed="false">हिंदी</button>
+      </div>
+      <button type="button" class="login-pill" data-go="salon" data-i18n="loginDemo"></button>
+    </div>
   </div>
-  <h1>💄 Muhurat Overflow</h1>
-  <p data-i18n="tagline"></p>
-  <p class="badge"><span class="demo-badge">Demo</span> <span data-i18n="badge"></span></p>
+  <nav class="subnav" aria-label="More pages">
+    <button type="button" data-view-link="pool" aria-pressed="true" data-i18n="navPool"></button>
+    <button type="button" data-view-link="find" aria-pressed="false" data-i18n="navFind"></button>
+    <button type="button" data-view-link="salon" aria-pressed="false" data-i18n="navSalon"></button>
+    <button type="button" data-view-link="artist" aria-pressed="false" data-i18n="navArtist"></button>
+    <button type="button" data-view-link="admin" aria-pressed="false" data-i18n="navAdmin"></button>
+  </nav>
 </header>
 <main>
-  <section class="card" id="poolCard">
-    <h2 data-i18n="demoRole"></h2>
+<section data-view="pool" id="view-pool">
+  <section class="hero"><img class="hero-img" src="assets/hero.webp" alt="Indian bride in red and gold wedding makeup">
+    <p class="kicker" data-i18n="kicker"></p>
+    <h2 data-i18n="heroTitle"></h2>
+    <p class="hero-tagline" data-i18n="heroTagline"></p><p class="hero-sub" data-i18n="heroSub"></p>
+    <p class="hero-short" data-i18n="heroShort"></p>
+    <div class="hero-cta">
+      <button type="button" class="primary" id="heroCta" data-i18n="getStarted"></button>
+      <button type="button" class="learn-more" data-go="how" data-i18n="learnMore"></button>
+    </div>
+    <div class="feature-cards">
+      <div class="feature-card"><span aria-hidden="true">🤝</span><h3 data-i18n="featPooling"></h3><p data-i18n="featPoolingSub"></p></div>
+      <div class="feature-card"><span aria-hidden="true">✓</span><h3 data-i18n="featVerified"></h3><p data-i18n="featVerifiedSub"></p></div>
+      <div class="feature-card"><span aria-hidden="true">🧭</span><h3 data-i18n="featMatching"></h3><p data-i18n="featMatchingSub"></p></div>
+      <div class="feature-card"><span aria-hidden="true">₹</span><h3 data-i18n="featPricing"></h3><p data-i18n="featPricingSub"></p></div>
+    </div>
+  </section>
+  <section class="pool-intro">
+    <p class="hint" data-i18n="poolExplain"></p>
+    <div class="segmented" role="group" aria-label="Without pool / With pool">
+      <button type="button" data-pool-mode="without" aria-pressed="false" data-i18n="withoutPool"></button>
+      <button type="button" data-pool-mode="with" aria-pressed="true" data-i18n="withPool"></button>
+    </div>
+    <div class="pool-mode-panel" id="withoutPoolPanel" hidden>
+      <b>₹0</b><p data-i18n="withoutPoolText"></p>
+    </div>
+    <p class="hint" id="withPoolText" data-i18n="withPoolText"></p>
+    <ol class="wow-strip" aria-label="How pooling works">
+      <li data-i18n="wow1"></li><li aria-hidden="true">→</li><li data-i18n="wow2"></li><li aria-hidden="true">→</li>
+      <li data-i18n="wow3"></li><li aria-hidden="true">→</li><li data-i18n="wow4"></li><li aria-hidden="true">→</li><li data-i18n="wow5"></li>
+    </ol>
+    <p class="note" data-i18n="trustNote"></p>
+  </section>
+  <div class="pool-grid">
+  <section class="card ticket" id="poolCard">
+    <div class="t-head"><b data-i18n="ticketTitle"></b><span class="stamp" id="seatStamp"></span></div>
+    <div class="t-body">
+    <h2 class="visually-hidden" data-i18n="demoRole"></h2>
     <div id="roles" class="roles"></div>
     <div class="counter">
-      <span id="counterNum">–</span>
+      <div class="ring" id="poolRing"><div><span id="counterNum" class="num">–</span></div></div>
+      <div class="counter-side"><span class="counter-label" data-i18n="bookingsCollected"></span>
+      <b id="seatsLeftBig"></b><span class="hint" id="poolMeta"></span><span class="hint" id="moreNeeded"></span></div>
       <div class="bar" id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="6" aria-valuenow="0" aria-label="Bookings pooled">
         <div id="barFill"></div>
       </div>
       <p id="counterText"></p>
     </div>
-    <div id="slots"></div>
+    <ol id="timeline" class="timeline"></ol>
+    <p class="hint" id="cutoffNote"></p>
+    <div id="seats" class="seats" aria-hidden="true"></div>
+    <div id="slots" class="route-stops"></div>
+    <div class="fill-steps" id="fillSteps">
+      <h3 data-i18n="whatHappens"></h3>
+      <ol><li data-i18n="fillStep1"></li><li data-i18n="fillStep2"></li><li data-i18n="fillStep3"></li><li data-i18n="fillStep4"></li><li data-i18n="fillStep5"></li></ol>
+      <p class="artist-status" id="artistStatus" role="status"></p>
+      <div id="poolFeeApproval"></div>
+    </div>
+    <div class="pool-actions">
+      <button type="button" id="shareBtn" data-i18n="shareInvite"></button>
+      <button type="button" id="copyPoolLinkBtn" data-i18n="copyPoolLink"></button>
+      <button type="button" id="printReceiptBtn" data-i18n="printReceipt"></button>
+      <button type="button" id="leaveBtn" class="ghost" data-i18n="leavePool" hidden></button>
+    </div>
     <div class="demo-tools">
       <span data-i18n="demoTools"></span>
       <button type="button" id="seedBtn" data-i18n="seed"></button>
       <button type="button" id="resetBtn" class="ghost" data-i18n="reset"></button>
     </div>
+    </div>
+    <div class="money" id="moneyStrip">
+      <div><b id="moneyGross">₹10,000</b><span data-i18n="moneyGross"></span></div>
+      <div><b id="moneyArtist">₹4,500</b><span data-i18n="moneyArtist"></span></div>
+      <div><b id="moneyPays">₹1,500</b><span data-i18n="moneyPays"></span></div>
+      <div><b id="moneyKeeps">₹8,500</b><span data-i18n="moneyKeeps"></span></div>
+    </div>
+    <p class="hint money-note"><span id="totalsNote"></span> <span data-i18n="moneyNote"></span></p>
+    <div id="poolReceipt" class="pool-receipt"></div>
   </section>
 
-  <section class="card" id="addCard">
+  <section class="card saas" id="addCard">
     <h2 data-i18n="addBookings"></h2>
     <label for="chat"><span data-i18n="chatLabel"></span></label>
     <textarea id="chat" rows="2" maxlength="500">25 Dec 2 extra makeup Sector 12 4pm 5000 each</textarea>
@@ -64,7 +142,7 @@
     <p id="msg" role="status" aria-live="polite"></p>
   </section>
 
-  <section class="card" id="assignCard" hidden>
+  <section class="card saas" id="assignCard" hidden>
     <h2 data-i18n="assignTitle"></h2>
     <div id="assign"></div>
     <div id="artistActions">
@@ -73,7 +151,92 @@
     </div>
   </section>
 
-  <section class="card" id="joinCard">
+  </div>
+  <section class="calc-grid">
+    <div class="card saas">
+      <h3 data-i18n="savingsTitle"></h3><p class="hint" data-i18n="savingsSub"></p>
+      <div class="pair">
+        <label><span data-i18n="calcBookings"></span><input id="calcBookings" type="number" min="1" max="6" value="2"></label>
+        <label><span data-i18n="calcPrice"></span><input id="calcPrice" type="number" min="1" value="5000"></label>
+      </div>
+      <div class="pair">
+        <label><span data-i18n="calcFeeAlone"></span><input id="calcFeeAlone" type="number" min="1" value="4500"></label>
+        <label><span data-i18n="calcPoolFee"></span><input id="calcPoolFee" type="number" min="1" value="4500"></label>
+      </div>
+      <button type="button" class="primary" id="calcBtn" data-i18n="calcBtn"></button>
+      <p id="calcResult" role="status" aria-live="polite"></p>
+    </div>
+    <div class="card saas">
+      <h3 data-i18n="routeCalcTitle"></h3><p class="hint" data-i18n="routeCalcSub"></p>
+      <div class="pair">
+        <label><span data-i18n="distLabel"></span><input id="routeDist" type="number" min="0" step="0.5" value="3"></label>
+        <label><span data-i18n="durationLabel"></span><input id="routeDuration" type="number" min="1" value="60"></label>
+      </div>
+      <button type="button" class="primary" id="routeBtn" data-i18n="routeCheckBtn"></button>
+      <div id="routeResult" role="status" aria-live="polite"></div>
+    </div>
+  </section>
+  <h2 class="section-title" data-i18n="howTitle"></h2>
+  <p class="hint" data-i18n="howSub"></p>
+  <section class="steps-grid" id="howSteps">
+    <div class="step-card"><span class="step-tag" data-i18n="step1Tag"></span><h3 data-i18n="step1Title"></h3><p data-i18n="step1Sub"></p></div>
+    <div class="step-card"><span class="step-tag" data-i18n="step2Tag"></span><h3 data-i18n="step2Title"></h3><p data-i18n="step2Sub"></p></div>
+    <div class="step-card"><span class="step-tag" data-i18n="step3Tag"></span><h3 data-i18n="step3Title"></h3><p data-i18n="step3Sub"></p></div>
+  </section>
+  <section class="steps-grid" id="benefits">
+    <div class="step-card"><h3 data-i18n="benefitSalonTitle"></h3><p data-i18n="benefitSalonSub"></p></div>
+    <div class="step-card"><h3 data-i18n="benefitArtistTitle"></h3><p data-i18n="benefitArtistSub"></p></div>
+    <div class="step-card"><h3 data-i18n="benefitSplitTitle"></h3><p data-i18n="benefitSplitSub"></p></div>
+  </section>
+  <h2 class="section-title" data-i18n="faqTitle"></h2>
+  <section class="faq-grid" id="faq">
+    <div class="step-card"><h3 data-i18n="faq1Q"></h3><p data-i18n="faq1A"></p></div>
+    <div class="step-card"><h3 data-i18n="faq2Q"></h3><p data-i18n="faq2A"></p></div>
+  </section>
+  <section class="card join-network" id="joinNetwork">
+    <h2 data-i18n="joinNetworkTitle"></h2>
+    <p class="hint" data-i18n="joinNetworkSub"></p>
+    <div class="hero-cta">
+      <button type="button" class="primary" data-go="vendor" data-i18n="joinSalonBtn"></button>
+      <button type="button" data-go="vendor" data-i18n="joinArtistBtn"></button>
+    </div>
+  </section>
+  <section class="card" id="servicesCard">
+    <h2 data-i18n="servicesTitle"></h2>
+    <p class="hint" data-i18n="servicesSub"></p>
+    <div class="services">
+      <div class="service live"><div class="tile t1">💄</div><h3 data-i18n="svcMakeup"></h3><p data-i18n="svcMakeupSub"></p><span class="tag live" data-i18n="livePool"></span></div>
+      <div class="service"><div class="tile t2">🌿</div><h3 data-i18n="svcMehndi"></h3><span class="tag" data-i18n="comingNext"></span></div>
+      <div class="service"><div class="tile t3">🎧</div><h3 data-i18n="svcDj"></h3><span class="tag" data-i18n="comingNext"></span></div>
+      <div class="service"><div class="tile t4">📸</div><h3 data-i18n="svcPhoto"></h3><span class="tag" data-i18n="comingNext"></span></div>
+      <div class="service"><div class="tile t5">⛺</div><h3 data-i18n="svcTent"></h3><span class="tag" data-i18n="comingNext"></span></div>
+      <div class="service"><div class="tile t6">🍽️</div><h3 data-i18n="svcCaterer"></h3><span class="tag" data-i18n="comingNext"></span></div>
+      <div class="service"><div class="tile t7">🪔</div><h3 data-i18n="svcPandit"></h3><span class="tag" data-i18n="comingNext"></span></div>
+      <div class="service"><div class="tile t8">🐴</div><h3 data-i18n="svcBand"></h3><span class="tag" data-i18n="comingNext"></span></div>
+    </div>
+    <p class="hint" data-i18n="soonNote"></p>
+  </section>
+  <details class="card saas" id="traceCard" open>
+    <summary data-i18n="traceTitle"></summary>
+    <p class="backend-mode" id="backendMode" role="status"></p>
+    <ol id="traceList" class="trace-list"></ol>
+    <button type="button" id="copyTraceBtn" data-i18n="copyTrace"></button>
+    <p class="hint" data-i18n="stack"></p>
+  </details>
+</section>
+
+<section data-view="vendor" id="view-vendor" hidden>
+  <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
+  <section class="card saas" id="vendorSteps">
+    <h2 data-i18n="vendorStepsTitle"></h2>
+    <div class="steps">
+      <div class="step"><h3 data-i18n="vStep1"></h3><p data-i18n="vStep1Sub"></p></div>
+      <div class="step"><h3 data-i18n="vStep2"></h3><p data-i18n="vStep2Sub"></p></div>
+      <div class="step"><h3 data-i18n="vStep3"></h3><p data-i18n="vStep3Sub"></p></div>
+      <div class="step"><h3 data-i18n="vStep4"></h3><p data-i18n="vStep4Sub"></p></div>
+    </div>
+  </section>
+  <section class="card saas" id="joinCard">
     <h2 data-i18n="joinTitle"></h2>
     <p class="hint" data-i18n="joinNote"></p>
     <form id="joinForm">
@@ -108,13 +271,122 @@
     <ul id="vendorList" class="vendors"></ul>
   </section>
 
-  <details class="card" id="traceCard">
-    <summary data-i18n="traceTitle"></summary>
-    <pre id="trace" tabindex="0"></pre>
-    <p class="hint" data-i18n="stack"></p>
-  </details>
+</section>
+<section data-view="find" id="view-find" hidden>
+  <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
+  <section class="card saas" id="findCard">
+    <h2 data-i18n="findTitle"></h2>
+    <p class="hint" data-i18n="findSub"></p>
+    <div class="locrow">
+      <button type="button" id="locBtn" data-i18n="useLocation"></button>
+      <span id="locStatus" class="hint" role="status" aria-live="polite"></span>
+    </div>
+    <div class="pair">
+      <label><span data-i18n="findArea"></span>
+        <input id="findArea" value="Sector 12" maxlength="60"></label>
+      <label><span data-i18n="findDate"></span>
+        <input id="findDate" type="date" value="2026-12-25"></label>
+    </div>
+    <div class="pair">
+      <label><span data-i18n="findService"></span>
+        <select id="findService"><option value="party-makeup" data-i18n="svcMakeup"></option><option value="mehndi" data-i18n="svcMehndi"></option><option value="dj" data-i18n="svcDj"></option></select></label>
+      <label class="check"><input type="checkbox" id="verifiedOnly"> <span data-i18n="verifiedOnly"></span></label>
+    </div>
+    <span class="budget-label" data-i18n="budget"></span>
+    <div class="chips" id="budgetChips" role="group" aria-label="Budget">
+      <button type="button" data-budget="10000" aria-pressed="false">₹10,000</button>
+      <button type="button" data-budget="15000" aria-pressed="true">₹15,000</button>
+      <button type="button" data-budget="25000" aria-pressed="false">₹25,000</button>
+      <button type="button" data-budget="40000" aria-pressed="false">₹40,000</button>
+    </div>
+    <button type="button" class="primary" id="findBtn" data-i18n="findBtn"></button>
+    <ul id="findResults" class="vendors find-results"></ul>
+    <h3 data-i18n="compareTitle"></h3>
+    <div id="compareBox"><p class="hint" data-i18n="compareEmpty"></p></div>
+    <button type="button" id="shareShortlistBtn" data-i18n="shareShortlist" hidden></button>
+    <p id="findMsg" role="status" aria-live="polite"></p>
+  </section>
+</section>
+
+<section data-view="how" id="view-how" hidden>
+  <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
+  <h2 class="section-title" data-i18n="howTitle"></h2><p class="hint" data-i18n="howSub"></p>
+  <section class="steps-grid">
+    <div class="step-card"><span class="step-tag">1</span><h3 data-i18n="step1Title"></h3><p data-i18n="step1Sub"></p></div>
+    <div class="step-card"><span class="step-tag">2</span><h3 data-i18n="step2Title"></h3><p data-i18n="step2Sub"></p></div>
+    <div class="step-card"><span class="step-tag">3</span><h3 data-i18n="step3Title"></h3><p data-i18n="step3Sub"></p></div>
+  </section>
+  <section class="steps-grid">
+    <div class="step-card"><h3 data-i18n="benefitSalonTitle"></h3><p data-i18n="benefitSalonSub"></p></div>
+    <div class="step-card"><h3 data-i18n="benefitArtistTitle"></h3><p data-i18n="benefitArtistSub"></p></div>
+    <div class="step-card"><h3 data-i18n="benefitSplitTitle"></h3><p data-i18n="benefitSplitSub"></p></div>
+  </section>
+  <h2 class="section-title" data-i18n="faqTitle"></h2>
+  <section class="faq-grid">
+    <div class="step-card"><h3 data-i18n="faq1Q"></h3><p data-i18n="faq1A"></p></div>
+    <div class="step-card"><h3 data-i18n="faq2Q"></h3><p data-i18n="faq2A"></p></div>
+  </section>
+  <section class="card saas" id="assumptionsCard">
+    <h3 data-i18n="assumptionsTitle"></h3>
+    <p data-i18n="assumptionsText"></p>
+  </section>
+</section>
+<section data-view="salon" id="view-salon" hidden>
+  <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
+  <section class="card saas" id="salonDash"><h2 data-i18n="salonDashTitle"></h2><p class="hint" data-i18n="salonDashSub"></p>
+    <p class="hint" id="salonWho"></p>
+    <div class="dash-grid" id="salonSummary"></div><div class="chart-card"><h3 data-i18n="bookingGrowth"></h3><div id="salonChart" class="bar-chart" aria-label="Pool bookings chart"></div></div>
+    <p class="hint" data-i18n="demoCalcNote"></p>
+    <div id="salonFeeApproval"></div>
+    <h3 data-i18n="commitTitle"></h3><div id="salonCommit"></div>
+    <p class="hint" data-i18n="commitNote"></p>
+    <p class="hint" data-i18n="salonMoneyNote"></p>
+    <h3 data-i18n="paySimTitle"></h3><div id="salonPaySim"></div><p class="hint" data-i18n="paySimNote"></p>
+    <h3 data-i18n="poolStatusTitle"></h3><div id="salonPoolStatus"></div>
+    <h3 data-i18n="salonToday"></h3><div id="salonBookings"></div>
+    <h3 data-i18n="artistNextStep"></h3><div id="salonArtistStatus"></div>
+    <h3 data-i18n="salonNearby"></h3><div id="salonNearby"></div>
+    <div class="hero-cta"><button type="button" class="primary" data-go-add="1" data-i18n="salonCreate"></button><button type="button" data-go="pool" data-i18n="navPool"></button></div>
+    <h3 data-i18n="salonHistory"></h3><div id="salonHistory"></div>
+  </section>
+</section>
+<section data-view="artist" id="view-artist" hidden>
+  <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
+  <section class="card saas" id="artistDash"><h2 data-i18n="artistDashTitle"></h2><p class="hint" data-i18n="artistDashSub"></p>
+    <img class="dash-photo" src="assets/salon.webp" alt="Premium Indian beauty salon interior"><h3 data-i18n="artistRoutes"></h3>
+    <div id="artistOffer"></div>
+    <div class="hero-cta" id="artistDashActions" hidden>
+      <button type="button" class="primary" id="artistDashAccept" data-i18n="artistAccept"></button>
+      <button type="button" class="danger" id="artistDashReject" data-i18n="artistReject"></button>
+    </div>
+    <h3 data-i18n="commitments"></h3><div id="artistCommitments"></div>
+    <h3 data-i18n="backupStatusTitle"></h3><div id="artistBackupStatus"></div>
+    <p class="hint" data-i18n="artistBackupSub"></p>
+    <h3 data-i18n="availTitle"></h3><p class="hint" data-i18n="availSub"></p>
+    <div id="artistAvailability"></div>
+    <h3 data-i18n="artistDates"></h3><p class="hint" data-i18n="artistDatesSub"></p>
+  </section>
+</section>
+<section data-view="admin" id="view-admin" hidden>
+  <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
+  <section class="card saas" id="adminDash"><h2 data-i18n="adminDashTitle"></h2><p class="hint" data-i18n="adminDashSub"></p>
+    <div class="dash-grid" id="adminSummary"></div><div class="chart-card"><h3 data-i18n="platformGrowth"></h3><div id="adminChart" class="bar-chart" aria-label="Pool activity chart"></div></div>
+    <div id="adminFeeApproval"></div>
+    <h3 data-i18n="adminPools"></h3><div id="adminPools"></div>
+    <h3 data-i18n="adminVerify"></h3><div id="adminVerify"></div>
+    <div class="hero-cta"><button type="button" data-go="vendor" data-i18n="reviewVerification"></button><button type="button" id="adminActivityBtn" data-i18n="viewActivity"></button><button type="button" id="adminSeedBtn" data-i18n="seed"></button><button type="button" class="ghost" id="adminResetBtn" data-i18n="reset"></button></div>
+  </section>
+</section>
+<footer><p data-i18n="footerNote"></p></footer>
 </main>
-<div id="stickySummary" aria-hidden="true"></div>
+<button type="button" id="stickySummary" aria-label="Live pool status"></button>
+<nav class="bottomnav" aria-label="Mobile">
+  <button type="button" data-bottom="home" aria-pressed="true" data-i18n="bottomHome"></button>
+  <button type="button" data-bottom="pools" aria-pressed="false" data-i18n="bottomPools"></button>
+  <button type="button" data-bottom="bookings" aria-pressed="false" data-i18n="bottomBookings"></button>
+  <button type="button" data-bottom="profile" aria-pressed="false" data-i18n="bottomProfile"></button>
+</nav>
+<script src="config.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

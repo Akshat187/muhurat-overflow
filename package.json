@@ -1,1 +1,13 @@
-{"description":"Winter Hacks 2026 — peak wedding date booking pool. Rules decide money, AI only reads language.","name":"muhurat-overflow","private":true,"scripts":{"start":"node src/server.js","test":"node --test"},"type":"module","version":"0.1.0"}
+{
+  "description": "Winter Hacks 2026 \u2014 peak wedding date booking pool. Rules decide money, AI only reads language.",
+  "name": "muhurat-overflow",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "package:deploy": "bash scripts/make-deploy-package.sh",
+    "verify:deploy": "node scripts/verify-deploy-package.mjs ../deploy-package-2026-12-17"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

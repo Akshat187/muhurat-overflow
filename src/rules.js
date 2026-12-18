@@ -1,19 +1,26 @@
 // Muhurat Overflow Trimmed V2 — deterministic rules engine.
-// Rules decide money and assignment. AI (Bedrock, Day 2) only parses language.
+// Rules decide money and assignment. AI (Bedrock) only parses language.
+import { pushTrace } from "./trace.js";
+export const MAX_BOOKINGS_PER_POOL = 6;
+export const MAX_SALONS_PER_POOL = 3;
 export const CATEGORIES = {
-  "party-makeup": { label: "Party Makeup", threshold: 6, guaranteeFee: 4500, slotCapacity: 2, slots: ["10:00", "13:00", "16:00"], live: true },
+  "party-makeup": { label: "Party Makeup", threshold: MAX_BOOKINGS_PER_POOL, guaranteeFee: 4500, slotCapacity: 2, slots: ["10:00", "13:00", "16:00"], live: true },
   // Config-only proof of extensibility (not built end-to-end in hackathon):
   "mehndi": { label: "Mehndi", threshold: 8, guaranteeFee: 6000, slotCapacity: 3, slots: ["09:00", "13:00", "17:00"], live: false },
   "room-heaters": { label: "Room Heaters", threshold: 20, guaranteeFee: 8000, slotCapacity: 10, slots: ["12:00", "18:00"], live: false },
 };
 export const ARTISTS = [
-  { id: "priya", name: "Priya (demo artist)", area: "Sector 12" },
-  { id: "neha", name: "Neha (demo backup)", area: "Sector 12" },
+  { id: "priya", name: "Priya (demo artist)", area: "Sector 12", guaranteeFee: 4500 },
+  { id: "neha", name: "Neha (demo backup)", area: "Sector 12", guaranteeFee: 4800 },
 ];
+export const DEMO_SLOTS = ["10:00", "13:00", "16:00"];
+export function defaultAvailability() {
+  return { priya: { "2026-12-25": [...DEMO_SLOTS] }, neha: { "2026-12-25": [...DEMO_SLOTS] } };
+}
 export class RuleError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 
 export function createStore() {
-  return { pools: new Map(), idempotency: new Map(), trace: [], vendors: new Map(), vendorSeq: 0 };
+  return { pools: new Map(), idempotency: new Map(), trace: [], vendors: new Map(), vendorSeq: 0, availability: defaultAvailability() };
 }
 const key = (b) => `${b.date}|${b.area.trim().toLowerCase()}|${b.category}`;
 
@@ -23,13 +30,13 @@ const key = (b) => `${b.date}|${b.area.trim().toLowerCase()}|${b.category}`;
 // (or clearly-labelled demo) vendors can add bookings. Phone stays masked in
 // every public view; OTP/photo/location checks are real-launch steps, not claimed here.
 export const DEMO_VENDORS = [
-  { id: "demo-salon-a", shopName: "Salon A (demo)", area: "Sector 12", type: "salon" },
-  { id: "demo-salon-b", shopName: "Salon B (demo)", area: "Sector 12", type: "salon" },
-  { id: "demo-salon-c", shopName: "Salon C (demo)", area: "Sector 12", type: "salon" },
+  { id: "demo-salon-a", shopName: "Salon A (demo)", area: "Sector 12", type: "salon", dayRate: 9000 },
+  { id: "demo-salon-b", shopName: "Salon B (demo)", area: "Sector 12", type: "salon", dayRate: 11000 },
+  { id: "demo-salon-c", shopName: "Salon C (demo)", area: "Sector 12", type: "salon", dayRate: 14000 },
 ];
 export function seedDemoVendors(store) {
   for (const v of DEMO_VENDORS)
-    store.vendors.set(v.id, { ...v, ownerName: "Demo", phone: "", workType: "party-makeup", dayRate: 0, proofLink: "", status: "demo", demo: true });
+    store.vendors.set(v.id, { ...v, ownerName: "Demo", phone: "", workType: "party-makeup", dayRate: v.dayRate || 0, proofLink: "", status: "demo", demo: true });
   // One labelled sample application so the admin approve flow is demoable.
   store.vendors.set("sample-glow", { id: "sample-glow", shopName: "Glow Studio (sample application)", ownerName: "Sample Owner", area: "Sector 12", phone: "9800000001", type: "salon", workType: "party-makeup", dayRate: 6000, proofLink: "https://www.instagram.com/", status: "pending", demo: true });
   return store;
@@ -64,7 +71,7 @@ export function joinVendor(store, input) {
   const id = "vendor-" + (++store.vendorSeq);
   const vendor = { id, shopName, ownerName, area, phone, type, workType, dayRate, proofLink, status: "pending", demo: false };
   store.vendors.set(id, vendor);
-  store.trace.push({ at: new Date().toISOString(), event: "vendor_applied_pending", vendor: id });
+  pushTrace(store, "vendor_applied_pending", { vendor: id });
   return publicVendor(vendor);
 }
 export function reviewVendor(store, vendorId, approve) {
@@ -72,7 +79,7 @@ export function reviewVendor(store, vendorId, approve) {
   if (!v) throw new RuleError("NO_VENDOR", "Vendor not found");
   if (v.status !== "pending") throw new RuleError("ALREADY_REVIEWED", `Vendor is already ${v.status}`);
   v.status = approve ? "approved" : "rejected";
-  store.trace.push({ at: new Date().toISOString(), event: approve ? "vendor_approved_verified" : "vendor_rejected", vendor: vendorId });
+  pushTrace(store, approve ? "vendor_approved_verified" : "vendor_rejected", { vendor: vendorId });
   return publicVendor(v);
 }
 export function requireBookableVendor(store, vendorId) {
@@ -88,8 +95,9 @@ export function validateBooking(b, today = new Date().toISOString().slice(0, 10)
   if (!cfg) throw new RuleError("BAD_CATEGORY", "Unknown category");
   if (!cfg.live) throw new RuleError("CATEGORY_NOT_LIVE", `${cfg.label} is config-only in this demo`);
   if (!b.vendor?.trim()) throw new RuleError("BAD_VENDOR", "Vendor name required");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date || "") || b.date < today)
-    throw new RuleError("BAD_DATE", "Date must be today or later (YYYY-MM-DD)");
+  const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(b.date || "") ? new Date(b.date + "T00:00:00Z") : null;
+  if (!parsedDate || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== b.date || b.date < today)
+    throw new RuleError("BAD_DATE", "Date must be a real date, today or later (YYYY-MM-DD)");
   if (!b.area?.trim()) throw new RuleError("BAD_AREA", "Area required");
   if (!cfg.slots.includes(b.slot)) throw new RuleError("BAD_SLOT", `Slot must be one of ${cfg.slots.join(", ")}`);
   if (!Number.isInteger(b.count) || b.count < 1 || b.count > cfg.slotCapacity)
@@ -98,18 +106,31 @@ export function validateBooking(b, today = new Date().toISOString().slice(0, 10)
   return cfg;
 }
 
+const bookingFingerprint = (b) => JSON.stringify({
+  vendorId: b.vendorId || null, vendor: b.vendor || null, date: b.date, area: b.area,
+  category: b.category, slot: b.slot, count: b.count, pricePer: b.pricePer,
+});
 export function addBooking(store, b, idempotencyKey) {
-  if (idempotencyKey && store.idempotency.has(idempotencyKey))
-    return { ...store.idempotency.get(idempotencyKey), duplicate: true };
+  const fingerprint = bookingFingerprint(b);
+  if (idempotencyKey && store.idempotency.has(idempotencyKey)) {
+    const prior = store.idempotency.get(idempotencyKey);
+    // Backwards-compatible with any in-memory result saved by older code.
+    if (prior.fingerprint && prior.fingerprint !== fingerprint)
+      throw new RuleError("IDEMPOTENCY_CONFLICT", "Same idempotency key was used for a different booking");
+    return { ...(prior.result || prior), duplicate: true };
+  }
   if (b.vendorId) b = { ...b, vendor: requireBookableVendor(store, b.vendorId).shopName };
   const cfg = validateBooking(b, b._today);
   const k = key(b);
   let pool = store.pools.get(k);
   if (!pool) {
-    pool = { id: k, date: b.date, area: b.area.trim(), category: b.category, bookings: [], status: "open", assignment: null, triggerCount: 0 };
+    pool = { id: k, date: b.date, area: b.area.trim(), category: b.category, bookings: [], commitments: [], ledger: [], status: "open", assignment: null, triggerCount: 0 };
     store.pools.set(k, pool);
   }
   if (pool.status !== "open") throw new RuleError("POOL_CLOSED", `Pool is ${pool.status}`);
+  const salonIds = new Set(pool.bookings.map((x) => x.vendorId || x.vendor));
+  if (!salonIds.has(b.vendorId || b.vendor.trim()) && salonIds.size >= MAX_SALONS_PER_POOL)
+    throw new RuleError("POOL_SALON_LIMIT", `Only ${MAX_SALONS_PER_POOL} salons per pool — one artist route covers 3 nearby salons. Start a new pool for another area/date.`);
   const slotUsed = pool.bookings.filter(x => x.slot === b.slot).reduce((s, x) => s + x.count, 0);
   if (slotUsed + b.count > cfg.slotCapacity)
     throw new RuleError("SLOT_FULL", `${b.slot} slot full (${slotUsed}/${cfg.slotCapacity}). Pick another slot — one artist cannot be in two salons at once.`);
@@ -118,51 +139,215 @@ export function addBooking(store, b, idempotencyKey) {
     throw new RuleError("OVER_THRESHOLD", `Only ${cfg.threshold - total} places left in this pool`);
   pool.bookings.push({ vendor: b.vendor.trim(), vendorId: b.vendorId || null, slot: b.slot, count: b.count, pricePer: b.pricePer });
   const newTotal = total + b.count;
-  store.trace.push({ at: new Date().toISOString(), event: "booking_added", pool: k, counter: `${newTotal}/${cfg.threshold}` });
+  pushTrace(store, "booking_added", { pool: k, counter: `${newTotal}/${cfg.threshold}` });
   let triggered = false;
   if (newTotal === cfg.threshold && pool.triggerCount === 0) { // atomic trigger: exactly once (DynamoDB conditional write on Day 2)
     pool.triggerCount++; pool.status = "assigned"; triggered = true;
     pool.assignment = buildAssignment(pool, cfg, ARTISTS[0]);
-    store.trace.push({ at: new Date().toISOString(), event: "threshold_triggered_once", pool: k, artist: ARTISTS[0].id });
+    pushTrace(store, "threshold_triggered_once", { pool: k, artist: ARTISTS[0].id });
   }
   const result = { pool: publicPool(pool, cfg), triggered };
-  if (idempotencyKey) store.idempotency.set(idempotencyKey, result);
+  if (idempotencyKey) store.idempotency.set(idempotencyKey, { fingerprint, result });
   return result;
 }
 
-export function buildAssignment(pool, cfg, artist) {
-  const route = [...pool.bookings].sort((a, b) => a.slot.localeCompare(b.slot))
-    .map(x => ({ slot: x.slot, vendor: x.vendor, count: x.count }));
-  let assigned = 0;
-  const split = pool.bookings.map((x, i) => {
-    const revenue = x.count * x.pricePer;
-    const feeShare = i === pool.bookings.length - 1
-      ? cfg.guaranteeFee - assigned
-      : Math.round(cfg.guaranteeFee * x.count / cfg.threshold);
-    assigned += feeShare;
-    return { vendor: x.vendor, slot: x.slot, count: x.count, revenue, feeShare, keeps: revenue - feeShare };
-  });
-  return { artist, status: "awaiting_accept", route, split, guaranteeFee: cfg.guaranteeFee, rejectedBy: [] };
+// Fee split by number of bookings, not equally by salon and not by revenue:
+// ₹4,500 / 6 bookings = ₹750 per booking, so 2 bookings pay ₹1,500.
+// Largest-remainder rounding (ties: earlier salon first) makes shares sum
+// exactly to the fee, e.g. ₹4,700 over 2+2+2 -> 1567 / 1567 / 1566.
+// Works for a partial pool too: 5 bookings -> ₹900 each, 2+2+1 -> 1800/1800/900.
+export function splitFee(bookings, guaranteeFee) {
+  const total = bookings.reduce((s, x) => s + x.count, 0);
+  if (!total) return bookings.map(() => 0);
+  const exact = bookings.map((x) => guaranteeFee * x.count / total);
+  const shares = exact.map(Math.floor);
+  let remainder = guaranteeFee - shares.reduce((s, n) => s + n, 0);
+  const order = bookings.map((_, i) => i)
+    .sort((a, b) => (exact[b] - shares[b]) - (exact[a] - shares[a]) || a - b);
+  for (const i of order) { if (remainder <= 0) break; shares[i]++; remainder--; }
+  return shares;
 }
 
+export function buildAssignment(pool, cfg, artist, previous = null) {
+  const route = [...pool.bookings].sort((a, b) => a.slot.localeCompare(b.slot))
+    .map(x => ({ slot: x.slot, vendor: x.vendor, vendorId: x.vendorId || null, count: x.count }));
+  const guaranteeFee = artist.guaranteeFee || cfg.guaranteeFee;
+  const shares = splitFee(pool.bookings, guaranteeFee);
+  // Split is frozen at lock: a later cancel is blocked (POOL_CLOSED) and the
+  // committed share stays owed unless the waitlist refills the seat.
+  const split = Object.freeze(pool.bookings.map((x, i) => {
+    const revenue = x.count * x.pricePer;
+    return Object.freeze({ vendor: x.vendor, vendorId: x.vendorId || null, slot: x.slot, count: x.count, revenue, feeShare: shares[i], keeps: revenue - shares[i], lowMargin: revenue - shares[i] <= 0 });
+  }));
+  // Backup artist may cost more (Priya ₹4,500 -> Neha ₹4,800). Salons agreed
+  // the old share, so a higher fee needs their explicit approval before the
+  // assignment can be CONFIRMED. Artist accept alone is not enough.
+  const previousFee = previous ? previous.guaranteeFee : null;
+  const feeApprovalRequired = previousFee !== null && guaranteeFee > previousFee;
+  return { artist, status: "awaiting_accept", phase: "INVITED", route, split, splitFrozen: true, guaranteeFee, rejectedBy: [],
+    // TEST payment simulation only: no real money, no gateway, no settlement.
+    payments: split.map((x) => ({ vendor: x.vendor, vendorId: x.vendorId, amount: x.feeShare, status: "PENDING_SIMULATION", simulation: true })),
+    feeApprovalRequired,
+    feeApproval: { required: feeApprovalRequired, approved: !feeApprovalRequired,
+      previousFee, newFee: guaranteeFee,
+      previousSplit: previous ? previous.split.map((x) => ({ vendor: x.vendor, vendorId: x.vendorId || null, feeShare: x.feeShare, keeps: x.keeps })) : [],
+      approvedBy: [] } };
+}
+
+// Salon commitment tap, before lock: "I commit my share." A real recorded
+// action, not a payment — payment is not handled in this prototype.
+export function commitShare(store, poolId, vendorId) {
+  const pool = store.pools.get(poolId);
+  if (!pool) throw new RuleError("NO_POOL", "Pool not found");
+  if (pool.status !== "open") throw new RuleError("POOL_CLOSED", "Pool already locked — commitment is taken before lock");
+  if (!pool.bookings.some((x) => (x.vendorId || x.vendor) === vendorId))
+    throw new RuleError("NOT_IN_POOL", "Only a salon in this pool can commit its share");
+  pool.commitments = pool.commitments || [];
+  if (!pool.commitments.includes(vendorId)) {
+    pool.commitments.push(vendorId);
+    pushTrace(store, "salon_committed_share", { pool: poolId, vendor: vendorId });
+  }
+  return publicPool(pool, CATEGORIES[pool.category]);
+}
+
+// A salon can leave while the pool is still open (before 6/6). After the
+// artist is assigned, leaving would break the route, so it is blocked.
+export function cancelBooking(store, poolId, vendorId) {
+  const pool = store.pools.get(poolId);
+  if (!pool) throw new RuleError("NO_POOL", "Pool not found");
+  if (pool.status !== "open") throw new RuleError("POOL_CLOSED", "Pool already reached 6/6 — bookings cannot be removed now");
+  const i = pool.bookings.findIndex((x) => x.vendorId === vendorId);
+  if (i < 0) throw new RuleError("NO_BOOKING", "No booking from this vendor in the pool");
+  const [removed] = pool.bookings.splice(i, 1);
+  pushTrace(store, "booking_removed", { pool: poolId, vendor: vendorId, count: removed.count });
+  return publicPool(pool, CATEGORIES[pool.category]);
+}
+
+// INVITED -> ACCEPTED -> CONFIRMED. Invitation is never confirmation.
+// With a costlier backup, ACCEPTED waits for salon fee approval, then CONFIRMED.
 export function respondAssignment(store, poolId, artistId, accept) {
   const pool = store.pools.get(poolId);
   if (!pool?.assignment) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
   if (pool.assignment.artist.id !== artistId) throw new RuleError("WRONG_ARTIST", "Only the assigned artist can respond");
-  if (pool.assignment.status !== "awaiting_accept") throw new RuleError("ALREADY_DECIDED", "Assignment already decided");
-  if (accept) { pool.assignment.status = "accepted"; pool.status = "confirmed"; }
-  else {
-    pool.assignment.rejectedBy.push(artistId);
-    const backup = ARTISTS.find(a => !pool.assignment.rejectedBy.includes(a.id));
+  const a = pool.assignment;
+  if (accept && (a.status === "accepted" || a.status === "accepted_pending_fee_approval"))
+    return publicPool(pool, CATEGORIES[pool.category]); // duplicate accept: idempotent, no second assignment
+  if (a.status !== "awaiting_accept") throw new RuleError("ALREADY_DECIDED", "Assignment already decided");
+  if (accept) {
+    assertArtistCanAccept(store, pool, artistId);
+    pushTrace(store, "artist_accepted", { pool: poolId, artist: artistId });
+    if (a.feeApprovalRequired && !a.feeApproval.approved) {
+      a.status = "accepted_pending_fee_approval"; a.phase = "ACCEPTED"; pool.status = "assigned";
+      pushTrace(store, "accepted_pending_fee_approval", { pool: poolId, artist: artistId });
+    } else {
+      a.status = "accepted"; a.phase = "CONFIRMED"; pool.status = "confirmed";
+      pushTrace(store, "assignment_confirmed", { pool: poolId, artist: artistId });
+    }
+  } else {
+    a.rejectedBy.push(artistId); pushTrace(store, "artist_rejected", { pool: poolId, artist: artistId });
+    const backup = ARTISTS.find(x => !a.rejectedBy.includes(x.id));
     if (backup) {
       const cfg = CATEGORIES[pool.category];
-      const rejectedBy = pool.assignment.rejectedBy;
-      pool.assignment = buildAssignment(pool, cfg, backup);
+      const rejectedBy = a.rejectedBy;
+      pool.assignment = buildAssignment(pool, cfg, backup, a);
       pool.assignment.rejectedBy = rejectedBy;
-      store.trace.push({ at: new Date().toISOString(), event: "backup_reassigned", pool: poolId, artist: backup.id });
-    } else { pool.assignment.status = "unfilled"; pool.status = "unfilled"; }
+      pushTrace(store, "backup_reassigned", { pool: poolId, artist: backup.id });
+      if (pool.assignment.feeApprovalRequired)
+        pushTrace(store, "fee_approval_required", { pool: poolId, artist: backup.id });
+    } else { a.status = "unfilled"; a.phase = "UNFILLED"; pool.status = "unfilled"; }
   }
   return publicPool(pool, CATEGORIES[pool.category]);
+}
+
+// Salons approve the revised (higher) backup fee. No vendorId = approve for
+// all pool salons (demo/admin action); with vendorId, that salon only, and
+// approval completes when every pool salon has approved. Idempotent.
+export function approveRevisedFee(store, poolId, vendorId = null) {
+  const pool = store.pools.get(poolId);
+  if (!pool?.assignment) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
+  const a = pool.assignment;
+  if (!a.feeApprovalRequired) throw new RuleError("NO_FEE_APPROVAL", "No revised fee approval is needed for this assignment");
+  if (a.feeApproval.approved) return publicPool(pool, CATEGORIES[pool.category]);
+  const salonIds = [...new Set(pool.bookings.map((x) => x.vendorId || x.vendor))];
+  if (vendorId && !salonIds.includes(vendorId))
+    throw new RuleError("NOT_IN_POOL", "Only a salon in this pool can approve the revised fee");
+  for (const id of vendorId ? [vendorId] : salonIds)
+    if (!a.feeApproval.approvedBy.includes(id)) a.feeApproval.approvedBy.push(id);
+  if (salonIds.every((id) => a.feeApproval.approvedBy.includes(id))) {
+    a.feeApproval.approved = true;
+    pushTrace(store, "revised_fee_approved", { pool: poolId, artist: a.artist.id });
+    if (a.status === "accepted_pending_fee_approval") {
+      a.status = "accepted"; a.phase = "CONFIRMED"; pool.status = "confirmed";
+      pushTrace(store, "assignment_confirmed", { pool: poolId, artist: a.artist.id });
+    }
+  }
+  return publicPool(pool, CATEGORIES[pool.category]);
+}
+
+// ---- Judge demo: availability, payment simulation, calculators ----
+// Availability calendar (demo): artist toggles date/slots. Accept is blocked
+// if a route slot is unavailable or artist already CONFIRMED same date.
+export function setAvailability(store, artistId, date, slots) {
+  if (!ARTISTS.some((a) => a.id === artistId)) throw new RuleError("NO_ARTIST", "Artist not found");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "")) throw new RuleError("BAD_DATE", "Date must be YYYY-MM-DD");
+  if (!Array.isArray(slots) || slots.some((x) => !DEMO_SLOTS.includes(x)))
+    throw new RuleError("BAD_SLOT", `Slots must be from ${DEMO_SLOTS.join(", ")}`);
+  store.availability = store.availability || defaultAvailability();
+  store.availability[artistId] = store.availability[artistId] || {};
+  store.availability[artistId][date] = [...new Set(slots)].sort();
+  pushTrace(store, "artist_availability_updated", { artist: artistId });
+  return { artistId, date, slots: store.availability[artistId][date] };
+}
+export function assertArtistCanAccept(store, pool, artistId) {
+  const avail = store.availability?.[artistId]?.[pool.date];
+  if (avail) {
+    const missing = pool.assignment.route.map((r) => r.slot).filter((slot) => !avail.includes(slot));
+    if (missing.length) throw new RuleError("ARTIST_UNAVAILABLE", `Artist unavailable at ${missing.join(", ")} on ${pool.date} — reject to invite backup`);
+  }
+  for (const other of store.pools.values()) {
+    if (other.id !== pool.id && other.date === pool.date && other.status === "confirmed" && other.assignment?.artist?.id === artistId)
+      throw new RuleError("ARTIST_DOUBLE_BOOKED", "Artist already CONFIRMED for another pool on this date — double-booking blocked");
+  }
+}
+// TEST payment simulation: records a ledger entry only. No gateway, no real
+// money, no settlement. Idempotent per salon.
+export function payShareSimulation(store, poolId, vendorId) {
+  const pool = store.pools.get(poolId);
+  if (!pool?.assignment) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
+  if (pool.status !== "confirmed" || pool.assignment.phase !== "CONFIRMED")
+    throw new RuleError("NOT_CONFIRMED", "Payment simulation opens only after assignment is CONFIRMED");
+  const payment = (pool.assignment.payments || []).find((x) => x.vendorId === vendorId);
+  if (!payment) throw new RuleError("NOT_IN_POOL", "Only a salon in this pool can pay its share (simulation)");
+  if (payment.status === "PAID_SIMULATION") return publicPool(pool, CATEGORIES[pool.category]);
+  payment.status = "PAID_SIMULATION"; payment.paidAt = new Date().toISOString();
+  pool.ledger = pool.ledger || [];
+  pool.ledger.push({ id: `sim-${pool.ledger.length + 1}`, type: "payment_simulation", simulation: true,
+    vendorId, vendor: payment.vendor, amount: payment.amount, status: "PAID_SIMULATION", at: payment.paidAt });
+  pushTrace(store, "payment_simulation_paid", { pool: poolId, vendor: vendorId });
+  return publicPool(pool, CATEGORIES[pool.category]);
+}
+// Route feasibility with MANUAL estimates only (no maps): work + travel + buffer vs slot gap.
+export function routeFeasibility({ counts = [2, 2, 2], durationMins = 60, distancesKm = [3, 3], speedKmh = 25, bufferMins = 15, gapMins = 180 } = {}) {
+  const nums = [...counts, durationMins, ...distancesKm, speedKmh, bufferMins, gapMins];
+  if (nums.some((n) => !(Number(n) >= 0)) || !(speedKmh > 0) || !(durationMins > 0))
+    throw new RuleError("BAD_ROUTE_INPUT", "Route inputs must be positive numbers");
+  const legs = distancesKm.map((km, i) => {
+    const workMins = counts[i] * durationMins;
+    const travelMins = Math.ceil(km / speedKmh * 60);
+    const slackMins = gapMins - workMins - travelMins - bufferMins;
+    return { from: DEMO_SLOTS[i], to: DEMO_SLOTS[i + 1], workMins, travelMins, bufferMins, gapMins, slackMins, feasible: slackMins >= 0 };
+  });
+  return { feasible: legs.every((l) => l.feasible), legs, manualEstimate: true };
+}
+// Savings calculator: alone (full fee / reject) vs pool share.
+export function savingsCalculator({ bookings = 2, pricePer = 5000, artistFeeAlone = 4500, poolFee = 4500, poolBookings = 6 } = {}) {
+  if ([bookings, pricePer, artistFeeAlone, poolFee, poolBookings].some((n) => !(Number(n) > 0)) || bookings > poolBookings)
+    throw new RuleError("BAD_CALC_INPUT", "Calculator inputs must be positive and bookings within pool");
+  const revenue = bookings * pricePer;
+  const poolShare = Math.round(poolFee * bookings / poolBookings);
+  return { revenue, aloneFee: artistFeeAlone, aloneAfterFee: revenue - artistFeeAlone,
+    rejectAfter: 0, poolShare, poolAfterFee: revenue - poolShare,
+    savingVsAlone: (revenue - poolShare) - (revenue - artistFeeAlone) };
 }
 
 // EventBridge Scheduler job on Day 2; pure function here for tests.
@@ -176,10 +361,36 @@ export function checkCutoff(store, now = new Date()) {
   return released;
 }
 
+// EventBridge Scheduler calls this on AWS; /api/jobs/run calls it locally.
+// 48h: release an incomplete pool. 24h: one reminder for an assigned/confirmed
+// route. Reminder is logged in-app only; no SMS/WhatsApp is claimed.
+export function runScheduledJobs(store, now = new Date()) {
+  const jobs = [];
+  for (const pool of store.pools.values()) {
+    const eventAt = new Date(pool.date + "T00:00:00Z");
+    const cutoffAt = new Date(eventAt.getTime() - 48 * 3600e3);
+    const reminderAt = new Date(eventAt.getTime() - 24 * 3600e3);
+    if (pool.status === "open" && now >= cutoffAt) {
+      pool.status = "released";
+      const job = { type: "pool_released_48h", pool: pool.id, at: now.toISOString() };
+      jobs.push(job); pushTrace(store, job.type, { pool: job.pool, ...(job.artist ? { artist: job.artist } : {}) });
+    } else if ((pool.status === "assigned" || pool.status === "confirmed") && now >= reminderAt && !pool.reminderSentAt) {
+      pool.reminderSentAt = now.toISOString();
+      const job = { type: "route_reminder_24h", pool: pool.id, artist: pool.assignment?.artist?.id || null, at: now.toISOString() };
+      jobs.push(job); pushTrace(store, job.type, { pool: job.pool, ...(job.artist ? { artist: job.artist } : {}) });
+    }
+  }
+  return jobs;
+}
+
 export function publicPool(pool, cfg = CATEGORIES[pool.category]) {
   const total = pool.bookings.reduce((s, x) => s + x.count, 0);
+  const cutoff = new Date(pool.date + "T00:00:00Z"); cutoff.setUTCHours(cutoff.getUTCHours() - 48);
+  const openSlots = cfg.slots.filter((s) => pool.bookings.filter((x) => x.slot === s).reduce((n, x) => n + x.count, 0) < cfg.slotCapacity);
   return { id: pool.id, date: pool.date, area: pool.area, category: pool.category, status: pool.status,
-    counter: total, threshold: cfg.threshold, bookings: pool.bookings, assignment: pool.assignment, triggerCount: pool.triggerCount };
+    counter: total, threshold: cfg.threshold, bookings: pool.bookings, commitments: pool.commitments || [], ledger: pool.ledger || [], assignment: pool.assignment, triggerCount: pool.triggerCount,
+    seatsLeft: Math.max(0, cfg.threshold - total), openSlots, cutoffAt: cutoff.toISOString(),
+    timeline: ["open", "assigned", "confirmed"] };
 }
 
 // Local Hinglish parser (Day 1). Day 2: Bedrock Nova Micro returns same JSON shape; form is fallback.
@@ -203,4 +414,17 @@ export function parseChat(text, year = new Date().getFullYear()) {
     area: area ? area[0].replace(/\s+/g, " ").replace(/sector/i, "Sector") : null,
     pricePer: price ? Number(price[1]) : null,
   };
+}
+
+// ---- Find a vendor (support page, pool stays the hero) ----
+// Only verified or clearly-labelled demo vendors, inside budget, cheapest first.
+// Pending/rejected never appear. No phone number is exposed here.
+export function findVendors(vendors, { budget = 0, area = "" } = {}) {
+  const want = String(area || "").trim().toLowerCase();
+  return vendors
+    .filter((v) => v.status === "approved" || v.status === "demo")
+    .filter((v) => v.dayRate > 0 && (!budget || v.dayRate <= budget))
+    .filter((v) => !want || v.area.toLowerCase().includes(want) || want.includes(v.area.toLowerCase()))
+    .sort((a, b) => a.dayRate - b.dayRate)
+    .map(publicVendor);
 }

@@ -1,4 +1,5 @@
 import { STRINGS } from "./i18n.js";
+import { createDemoApi, backendLooksUnreachable } from "./demo-engine.js";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let pool = null, role = "demo-salon-c", lastState = null;
@@ -23,7 +24,7 @@ function renderRoles() {
   document.querySelectorAll("[data-role]").forEach((b) => b.onclick = () => {
     role = b.dataset.role; renderRoles();
     if (role.startsWith("demo-")) $("#vendorSelect").value = role;
-    if (lastState) renderVendors(lastState.vendors || []);
+    if (lastState) { renderVendors(lastState.vendors || []); renderDashboards(lastState); }
   });
 }
 function applyLang(next) {
@@ -35,13 +36,45 @@ function applyLang(next) {
   document.querySelectorAll("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
   updateDateHint(); renderRoles();
   if (lastState) render(lastState);
+  if (lastFind) renderFind(lastFind);
 }
 document.querySelectorAll("[data-lang]").forEach((b) => b.onclick = () => applyLang(b.dataset.lang));
+const urlParams = new URLSearchParams(location.search);
+const validSession = (v) => /^[0-9a-f-]{36}$/i.test(v || "") ? v.toLowerCase() : null;
+let demoSession = validSession(urlParams.get("session")) || validSession(sessionStorage.getItem("muhurat-demo-session"));
+if (!demoSession) demoSession = crypto.randomUUID ? crypto.randomUUID() : "00000000-4000-8000-000000000001".replace(/0/g, () => Math.floor(Math.random()*16).toString(16));
+sessionStorage.setItem("muhurat-demo-session", demoSession);
+const API_BASE = String(window.MUHURAT_API_BASE || "").replace(/\/$/, "");
+// Backend first; if it is unreachable (static Amplify hosting), fall back to
+// the in-browser demo engine so judges can always complete 4/6 -> 6/6.
+// The mode is labelled honestly in the Pool activity panel.
+let demoApi = null;
+const demoCall = (p, body) => {
+  demoApi = demoApi || createDemoApi();
+  const r = demoApi.handle(body ? "POST" : "GET", p, body || {});
+  if (r.status >= 400) throw new Error(r.body.message || r.body.error || "Request failed");
+  return r.body;
+};
 const api = async (p, body) => {
-  const r = await fetch(p, { method: body ? "POST" : "GET", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.message || d.error || "Request failed");
-  return d;
+  if (demoApi) return demoCall(p, body);
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 4000);
+    let r;
+    try {
+      r = await fetch(API_BASE + p, { method: body ? "POST" : "GET", headers: body ? { "content-type": "application/json", "x-demo-session": demoSession } : { "x-demo-session": demoSession }, body: body ? JSON.stringify(body) : undefined, signal: ctl.signal });
+    } finally { clearTimeout(timer); }
+    const d = await r.json().catch(() => null);
+    // Static hosting (Amplify zip, no backend yet): /api/* is 403/404/405,
+    // or 200 with index.html. Switch once to the labelled demo engine and
+    // replay THIS request so the first click also works, not only refresh.
+    if (backendLooksUnreachable(p, r.status, d)) return demoCall(p, body);
+    if (!r.ok) throw new Error(d?.message || d?.error || "Request failed");
+    return d;
+  } catch (e) {
+    if (e.name === "AbortError" || e instanceof TypeError) return demoCall(p, body);
+    throw e;
+  }
 };
 const setMsg = (m) => { $("#msg").textContent = m || ""; };
 async function withBusy(btn, busyLabel, fn) {
@@ -54,6 +87,17 @@ function badgeFor(v) {
   if (v.status === "rejected") return `<span class="vbadge rejected">${t().badgeRejected}</span>`;
   return `<span class="vbadge demo">${t().badgeDemo}</span>`;
 }
+const humanEvent = (x) => t().eventLabels?.[x.event] || x.event;
+function artistStatusText(p) {
+  if (!p) return t().collectingNext;
+  const a = p.assignment;
+  if (!a) return t().collectingNext;
+  if (a.status === "accepted") return `${a.artist.name} — ${t().phaseConfirmed}. ${t().artistConfirmedNext}`;
+  if (a.status === "accepted_pending_fee_approval") return `${a.artist.name} — ${t().acceptedPendingFee}`;
+  if (a.status === "unfilled") return t().noArtistNext;
+  if ((a.rejectedBy || []).length) return `${t().backupArtist}: ${a.artist.name} — ${t().phaseInvited}. ${t().backupPendingNext}${a.feeApprovalRequired && !a.feeApproval?.approved ? " " + t().backupFeeNote(inr(a.guaranteeFee)) : ""}`;
+  return `${t().primaryArtist}: ${a.artist.name} — ${t().phaseInvited}. ${t().artistPendingNext} ${t().backupArtist}: ${t().notAssigned}.`;
+}
 function renderVendors(vendors) {
   const bookable = vendors.filter((v) => v.status === "approved" || v.status === "demo");
   const sel = $("#vendorSelect"), keep = sel.value;
@@ -63,7 +107,7 @@ function renderVendors(vendors) {
   else if (bookable.some((v) => v.id === role)) sel.value = role;
   $("#adminHint").hidden = role === "admin";
   $("#vendorList").innerHTML = vendors.map((v) => `
-    <li>
+    <li class="salon-card"><img class="salon-photo" src="assets/salon.webp" alt="Beauty salon interior">
       <div class="vhead"><b>${esc(v.shopName)}</b>${badgeFor(v)}</div>
       <div class="vmeta">${esc(v.area)} · ${esc(v.type)} · ${esc(v.workType)}${v.dayRate ? ` · ${inr(v.dayRate)}${t().perDay}` : ""} · ${t().phoneMasked}: ${esc(v.phoneMasked)}
       ${v.proofLink ? ` · <a href="${esc(v.proofLink)}" target="_blank" rel="noopener noreferrer">Maps/Instagram</a>` : ""}</div>
@@ -81,18 +125,156 @@ async function review(id, approve, btn) {
     setMsg(approve ? `${r.vendor.shopName}: ${t().badgeVerified}` : `${r.vendor.shopName}: ${t().badgeRejected}`);
   } catch (e) { setMsg("⚠ " + e.message); }
 }
+
+function feeApprovalBanner(p) {
+  const a = p?.assignment;
+  if (!a?.feeApprovalRequired) return "";
+  if (a.feeApproval?.approved) return `<p class="hint">✓ ${esc(t().feeApprovedNote)} (${inr(a.feeApproval.previousFee)} → ${inr(a.guaranteeFee)})</p>`;
+  const oldShare = a.feeApproval.previousSplit?.[0] || { feeShare: 1500, keeps: 8500 };
+  const newShare = a.split?.[0] || { feeShare: 1600, keeps: 8400 };
+  return `<div class="fee-approval" role="alert"><b>⚠ ${esc(t().feeApprovalTitle)}</b>
+    <p>${esc(t().feeApprovalText(inr(a.feeApproval.previousFee), inr(a.guaranteeFee), inr(oldShare.feeShare), inr(newShare.feeShare), inr(oldShare.keeps), inr(newShare.keeps)))}</p>
+    <button type="button" class="primary" data-approve-fee="1">${esc(t().approveFeeBtn)}</button></div>`;
+}
+function bindFeeApproval() {
+  document.querySelectorAll("[data-approve-fee]").forEach((b) => b.onclick = async () => {
+    try {
+      await withBusy(b, "…", () => api("/api/approve-fee", { poolId: pool.id }));
+      setMsg(t().feeApprovedMsg); await refresh();
+    } catch (e) { setMsg("⚠ " + e.message); }
+  });
+}
+function renderDashboards(state) {
+  const pools = state.pools || [], vendors = state.vendors || [], trace = state.trace || [];
+  const p = pools[0] || null;
+  const card = (v, label) => `<div class="dash-card"><b>${esc(v)}</b><span>${esc(label)}</span></div>`;
+  // Salon: show the selected demo salon, else first salon with bookings (real state).
+  const salonId = p && p.bookings.some((x) => x.vendorId === role) ? role : (p?.bookings[0]?.vendorId || role);
+  const mine = p ? p.bookings.filter((x) => x.vendorId === salonId) : [];
+  const myCount = mine.reduce((n, x) => n + x.count, 0);
+  const myGross = mine.reduce((n, x) => n + x.count * x.pricePer, 0);
+  const mySplit = p?.assignment?.split?.find((x) => x.vendorId === salonId);
+  const totalGross = p ? p.bookings.reduce((n, x) => n + x.count * x.pricePer, 0) : 0;
+  const fee = p?.assignment?.guaranteeFee ?? 4500;
+  const myShare = mySplit ? mySplit.feeShare : (totalGross ? Math.round(fee * myGross / Math.max(p.counter ? totalGross / p.counter * p.threshold : totalGross, myGross, 1)) : 0);
+  const myKeeps = mySplit ? mySplit.keeps : myGross - myShare;
+  $("#salonWho").textContent = mine.length ? t().salonWho(mine[0].vendor) : "";
+  $("#salonSummary").innerHTML =
+    card(inr(myGross), t().salonGross) + card(inr(myShare), t().salonShare) +
+    card(inr(myKeeps), t().salonBalance) + card(myCount, t().salonPooled) +
+    card(t().paymentNotCollected, t().paymentStatus);
+  $("#salonFeeApproval").innerHTML = feeApprovalBanner(p);
+  $("#adminFeeApproval").innerHTML = feeApprovalBanner(p);
+  const poolBanner = $("#poolFeeApproval"); if (poolBanner) poolBanner.innerHTML = feeApprovalBanner(p);
+  bindFeeApproval();
+  const committed = p?.commitments || [];
+  $("#salonCommit").innerHTML = p
+    ? `<p class="hint">${esc(t().commitmentsLabel)}: ${committed.length}/3</p>` +
+      (committed.includes(salonId)
+        ? `<p class="hint">✓ ${esc(t().committedNote)}</p>`
+        : p.status === "open" && mine.length
+          ? `<button type="button" class="primary" data-commit-share="${esc(salonId)}">${esc(t().commitBtn)}</button>`
+          : "")
+    : "";
+  document.querySelectorAll("[data-commit-share]").forEach((b) => b.onclick = async () => {
+    try { await withBusy(b, "…", () => api("/api/commit-share", { poolId: pool.id, vendorId: b.dataset.commitShare })); await refresh(); }
+    catch (e) { setMsg("⚠ " + e.message); }
+  });
+  $("#salonPoolStatus").innerHTML = p
+    ? `<ul class="dash-list"><li><b>${esc(fmtDate(p.date))}</b> · ${esc(p.area)} · ${p.counter}/${p.threshold} · ${esc(t().contributed)}: ${myCount} · ${esc(t().seatsLeftLabel)}: ${Math.max(0, p.threshold - p.counter)} · ${esc(t().poolStatusMap[p.status] || p.status)}</li></ul>`
+    : `<p class="hint">${esc(t().poolEmpty)}</p>`;
+  $("#salonBookings").innerHTML = mine.length
+    ? `<div class="table-wrap"><table><thead><tr><th scope="col">${t().slot}</th><th scope="col">${t().extraBookings}</th><th scope="col">${t().revenue} (${t().grossLabel})</th></tr></thead><tbody>${mine.map((x) => `<tr><td data-label="${t().slot}"><span>${esc(x.slot)}</span></td><td data-label="${t().extraBookings}">${esc(t().partyMakeups(x.count))}</td><td data-label="${t().revenue}">${inr(x.count * x.pricePer)}</td></tr>`).join("")}</tbody></table></div>`
+    : `<p class="hint">${esc(t().salonNone)}</p>`;
+  $("#salonArtistStatus").innerHTML = `<ul class="dash-list"><li>${esc(artistStatusText(p))}</li></ul>`;
+  $("#salonNearby").innerHTML = p
+    ? `<ul class="dash-list"><li><b>${esc(p.area)}</b> · ${esc(fmtDate(p.date))} · ${p.counter}/${p.threshold} · ${esc(t().poolStatusMap[p.status] || p.status)}</li></ul>`
+    : `<p class="hint">${esc(t().poolEmpty)}</p>`;
+  $("#salonHistory").innerHTML = trace.length
+    ? `<ul class="dash-list">${trace.slice(-5).map((x) => `<li>${esc(humanEvent(x))}</li>`).join("")}</ul>`
+    : `<p class="hint">${esc(t().noEvents)}</p>`;
+  const a = p?.assignment;
+  const routeCount = a ? a.route.reduce((n, r) => n + r.count, 0) : 0;
+  $("#artistOffer").innerHTML = a
+    ? `<p><b>${esc(t().artistOfferSummary(routeCount, a.route.length))}</b> · ${esc(fmtDate(p.date))} · ${esc(p.area)}</p>
+       <div class="dash-grid">${card(inr(a.guaranteeFee), t().fullDayGuarantee)}${card(routeCount, t().makeupsLabel)}${card(a.route.length, t().locationsLabel)}${card(a.artist.name, t().artist)}${card(t().assignStatus[a.status] || a.status, t().status)}${card(fmtDate(p.date), t().date)}</div>
+       <ol class="route">${a.route.map((r) => `<li><b>${esc(r.slot)}</b><span>${esc(r.vendor)} ×${r.count}</span></li>`).join("")}</ol>
+       <p class="hint">${esc(t().artistTravel)}</p>
+       ${a.feeApprovalRequired && !a.feeApproval?.approved ? `<p class="hint">⚠ ${esc(t().backupFeeNote(inr(a.guaranteeFee)))}</p>` : ""}`
+    : `<p class="hint">${esc(t().artistWaiting)}${p ? ` (${p.counter}/${p.threshold})` : ""}</p>`;
+  $("#artistDashActions").hidden = !(a && a.status === "awaiting_accept");
+  $("#artistCommitments").innerHTML = a && a.status === "accepted"
+    ? `<ul class="dash-list"><li>${esc(t().phaseConfirmed)} — ${esc(t().commitmentsYes(a.artist.name, inr(a.guaranteeFee)))}</li></ul>`
+    : a && a.status === "accepted_pending_fee_approval"
+      ? `<ul class="dash-list"><li>${esc(t().acceptedPendingFee)}</li></ul>`
+      : `<p class="hint">${esc(t().commitmentsNone)}</p>`;
+  $("#artistBackupStatus").innerHTML = `<ul class="dash-list"><li>${esc(artistStatusText(p))}</li></ul>`;
+  // TEST payment simulation (no real money): opens only after CONFIRMED.
+  const myPayment = p?.assignment?.payments?.find((x) => x.vendorId === salonId);
+  $("#salonPaySim").innerHTML = !p?.assignment || p.status !== "confirmed"
+    ? `<p class="hint">${esc(t().paySimPending)} · ${esc(t().paySimNote)}</p>`
+    : myPayment?.status === "PAID_SIMULATION"
+      ? `<p class="hint">✓ ${esc(t().paySimPaid)} (${inr(myPayment.amount)})</p>`
+      : myPayment ? `<button type="button" class="primary" data-pay-sim="${esc(salonId)}">${esc(t().paySimBtn(inr(myPayment.amount)))}</button>`
+      : `<p class="hint">${esc(t().paySimPending)}</p>`;
+  document.querySelectorAll("[data-pay-sim]").forEach((b) => b.onclick = async () => {
+    try { await withBusy(b, "…", () => api("/api/pay-simulation", { poolId: pool.id, vendorId: b.dataset.paySim })); setMsg(t().paySimPaid); await refresh(); }
+    catch (e) { setMsg("⚠ " + e.message); }
+  });
+  // Artist availability calendar (demo toggles, 25 Dec).
+  const avail = state.availability || {};
+  $("#artistAvailability").innerHTML = (state.artists || [{ id: "priya", name: "Priya (demo artist)" }, { id: "neha", name: "Neha (demo backup)" }]).map((artist) => {
+    const slots = avail[artist.id]?.["2026-12-25"] || ["10:00", "13:00", "16:00"];
+    return `<div class="avail-row"><b>${esc(artist.name)}</b><div class="avail-slots">${["10:00", "13:00", "16:00"].map((slot) =>
+      `<label class="check"><input type="checkbox" data-avail-artist="${esc(artist.id)}" value="${slot}" ${slots.includes(slot) ? "checked" : ""}> ${slot}</label>`).join("")}</div>
+      <button type="button" data-avail-save="${esc(artist.id)}">${esc(t().availSave)}</button></div>`;
+  }).join("");
+  document.querySelectorAll("[data-avail-save]").forEach((b) => b.onclick = async () => {
+    const slots = [...document.querySelectorAll(`[data-avail-artist="${b.dataset.availSave}"]:checked`)].map((x) => x.value);
+    try { await withBusy(b, "…", () => api("/api/availability", { artistId: b.dataset.availSave, date: "2026-12-25", slots })); setMsg(t().availSaved); await refresh(); }
+    catch (e) { setMsg("⚠ " + e.message); }
+  });
+  const pending = vendors.filter((v) => v.status === "pending");
+  const failed = pools.filter((x) => x.status === "unfilled" || x.assignment?.status === "unfilled").length;
+  const active = pools.filter((x) => ["open", "assigned", "confirmed"].includes(x.status)).length;
+  $("#adminSummary").innerHTML =
+    card(active, t().adminActivePools) + card(p ? `${p.counter}/${p.threshold}` : "—", t().adminCurrentPool) +
+    card(pending.length, t().adminPending) + card(failed, t().adminFailed);
+  const bars=(vals)=>vals.map((v,i)=>`<div class="bar-col"><span style="height:${Math.max(10,Math.min(120,v*1.2))}px"></span><small>${["10 AM","1 PM","4 PM","Pool","Fee","After"][i]||""}</small><b>${esc(v)}</b></div>`).join("");
+  const sc=$("#salonChart"); if(sc) sc.innerHTML=bars([myCount*33,myCount*33,myCount*33,(p?.counter||0)*17,Math.round(myShare/100),Math.round(myKeeps/100)]);
+  const ac=$("#adminChart"); if(ac) ac.innerHTML=bars([active*40,(p?.counter||0)*17,pending.length*30,failed*30,trace.length*8,100]);
+  $("#adminPools").innerHTML = pools.length
+    ? `<ul class="dash-list">${pools.map((x) => `<li><b>${esc(x.area)}</b> · ${esc(fmtDate(x.date))} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.status] || x.status)}<br>${esc(t().primaryArtist)}: ${x.assignment ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().backupArtist)}: ${(x.assignment?.rejectedBy || []).length ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().adminGuarantee)}: ${inr(x.assignment?.guaranteeFee ?? 4500)}</li>`).join("")}</ul>`
+    : `<p class="hint">${esc(t().poolEmpty)}</p>`;
+  $("#adminVerify").innerHTML = pending.length
+    ? `<ul class="dash-list">${pending.map((v) => `<li><b>${esc(v.shopName)}</b> · ${esc(v.area)} · ${esc(t().badgePending)}</li>`).join("")}</ul>`
+    : `<p class="hint">${esc(t().noEvents)}</p>`;
+}
 function render(state) {
-  lastState = state; pool = state.pools[0] || null;
-  $("#trace").textContent = state.trace.map((x) => JSON.stringify(x)).join("\n") || t().noEvents;
+  state = { pools: [], vendors: [], trace: [], ...state }; lastState = state; pool = state.pools[0] || null;
+  const mode = state.backend?.mode || (demoApi ? "demo-browser" : "local");
+  $("#backendMode").textContent = mode === "aws" || mode === "aws-lambda-memory" ? "🟢 " + t().backendLive
+    : mode === "demo-browser" ? "🟡 " + t().backendDemo : "⚪ " + t().backendLocal;
+  $("#traceList").innerHTML = state.trace.length ? state.trace.map((x) =>
+    `<li><span class="trace-seq">#${esc(x.seq ?? "")}</span><div><b>${esc(humanEvent(x))}</b> <span class="trace-tag">${esc((x.tag || (x.event === "chat_parsed" ? "ai-language" : "rules")) === "ai-language" ? t().traceAi : t().traceRules)}</span>
+     <small>${esc(x.service || "")}${x.counter ? ` · ${esc(x.counter)}` : ""}${x.artist ? ` · ${esc(x.artist)}` : ""}${x.vendor ? ` · ${esc(x.vendor)}` : ""}</small>
+     <small>${esc(x.at || "")}</small></div></li>`).join("")
+    : `<li>${esc(t().noEvents)}</li>`;
   renderVendors(state.vendors || []);
+  renderDashboards(state);
   if (!pool) {
-    $("#counterNum").textContent = "0/6"; $("#barFill").style.width = "0";
+    $("#seatStamp").textContent = t().seatsLeft(6);
+    $("#seats").innerHTML = ["A", "B", "C"].flatMap((L) => [1, 2].map((n) => `<div class="seat empty">${L}·${n}</div>`)).join("");
+    $("#counterNum").textContent = "0/6"; $("#barFill").style.width = "0"; $("#poolRing").style.setProperty("--pct", 0);
     $("#bar").setAttribute("aria-valuenow", "0"); $("#bar").setAttribute("aria-label", t().progressLabel(0, 6));
     $("#counterText").textContent = t().poolEmpty; $("#slots").innerHTML = "";
+    $("#seatsLeftBig").textContent = t().seatsLeft(6); $("#poolMeta").textContent = ""; $("#moreNeeded").textContent = t().moreNeeded(6);
+    $("#artistStatus").textContent = t().collectingNext; $("#totalsNote").textContent = t().totalsNote(inr(30000), inr(4500), inr(25500));
     $("#assignCard").hidden = true; $("#stickySummary").textContent = "0/6"; return;
   }
   $("#counterNum").textContent = `${pool.counter}/${pool.threshold}`;
   $("#barFill").style.width = (pool.counter / pool.threshold * 100) + "%";
+  $("#poolRing").style.setProperty("--pct", pool.counter / pool.threshold * 100);
   $("#bar").setAttribute("aria-valuemax", pool.threshold);
   $("#bar").setAttribute("aria-valuenow", pool.counter);
   $("#bar").setAttribute("aria-label", t().progressLabel(pool.counter, pool.threshold));
@@ -100,15 +282,47 @@ function render(state) {
     ? t().needMore(pool.threshold - pool.counter, pool.area, fmtDate(pool.date), inr(4500))
     : t().poolStatusMap[pool.status] || pool.status;
   $("#stickySummary").textContent = `${pool.counter}/${pool.threshold} · ${t().poolStatusMap[pool.status] || pool.status}`;
+  $("#seatsLeftBig").textContent = t().seatsLeft(Math.max(0, pool.threshold - pool.counter));
+  $("#poolMeta").textContent = t().poolMeta(fmtDate(pool.date), pool.area);
+  $("#moreNeeded").textContent = t().moreNeeded(Math.max(0, pool.threshold - pool.counter));
+  $("#artistStatus").textContent = artistStatusText(pool);
+  const stage = pool.status === "confirmed" ? 3 : pool.assignment ? 2 : pool.counter >= pool.threshold ? 2 : 1;
+  $("#timeline").innerHTML = [t().stepPoolCreated, t().stepSixBookings, t().stepArtistInvited, t().stepConfirmation, t().stepCompleted]
+    .map((label, i) => `<li class="${i < stage ? "done" : i === stage ? "now" : ""}" ${i === stage ? 'aria-current="step"' : ""}>${i < stage ? "✓ " : ""}${label}</li>`).join("");
+  $("#cutoffNote").textContent = pool.cutoffAt ? t().cutoffNote(fmtDate(pool.cutoffAt.slice(0, 10))) : "";
+  $("#shareBtn").hidden = pool.status !== "open";
+  $("#leaveBtn").hidden = !(pool.status === "open" && pool.bookings.some((x) => x.vendorId === role));
+  $("#seatStamp").textContent = t().seatsLeft(Math.max(0, pool.threshold - pool.counter));
+  $("#seats").innerHTML = ["10:00", "13:00", "16:00"].flatMap((slot, i) => {
+    const taken = pool.bookings.filter((x) => x.slot === slot).reduce((n, x) => n + x.count, 0);
+    const letter = "ABC"[i];
+    return [1, 2].map((n) => n <= taken
+      ? `<div class="seat">${letter}·${n} ✓</div>`
+      : `<div class="seat empty">${letter}·${n}</div>`);
+  }).join("");
   $("#slots").innerHTML = ["10:00", "13:00", "16:00"].map((s) => {
     const b = pool.bookings.filter((x) => x.slot === s);
-    return `<div class="slot"><b>${s}</b><span>${b.map((x) => `${esc(x.vendor)} ×${x.count}`).join(", ") || t().empty}</span></div>`;
+    if (!b.length) return `<div class="stop open"><span class="time">${s}</span><span class="dot"></span><div><b>${t().yourSalon}</b><small>${t().addTwo}</small></div><span class="price">${inr(10000)}<small>${t().projectedGross}</small></span></div>`;
+    return b.map((x) => `<div class="stop"><span class="time">${s}</span><span class="dot"></span><div><b>${esc(x.vendor)}</b><small>${t().partyMakeups(x.count)}</small></div><span class="price">${inr(x.count * x.pricePer)}<small>${t().grossLabel}</small></span></div>`).join("");
   }).join("");
+  const fee = pool.assignment ? pool.assignment.guaranteeFee : 4500;
+  const share = pool.assignment && pool.assignment.split[0] ? pool.assignment.split[0] : { feeShare: 1500, keeps: 8500 };
+  $("#moneyGross").textContent = inr(pool.assignment?.split?.[0]?.revenue ?? 10000);
+  $("#moneyArtist").textContent = inr(fee);
+  $("#totalsNote").textContent = pool.assignment
+    ? t().totalsNote(inr(pool.assignment.split.reduce((n, x) => n + x.revenue, 0)), inr(fee), inr(pool.assignment.split.reduce((n, x) => n + x.keeps, 0)))
+    : t().totalsNote(inr(30000), inr(4500), inr(25500));
+  $("#moneyPays").textContent = inr(share.feeShare);
+  $("#moneyKeeps").textContent = inr(share.keeps);
+  $("#poolReceipt").innerHTML = `<h3>${esc(t().receiptTitle)}</h3><p>${esc(pool.area)} · ${esc(fmtDate(pool.date))} · ${pool.counter}/${pool.threshold}</p>` +
+    (pool.assignment ? pool.assignment.split.map((x) => `<p>${esc(x.vendor)}: ${inr(x.revenue)} − ${inr(x.feeShare)} = <b>${inr(x.keeps)}</b> ${esc(t().moneyKeeps)}</p>`).join("")
+      : `<p>${inr(10000)} − ${inr(1500)} = <b>${inr(8500)}</b> ${esc(t().moneyKeeps)} (projected)</p>`);
   const a = pool.assignment;
   $("#assignCard").hidden = !a; if (!a) return;
   const totals = a.split.reduce((s, x) => ({ revenue: s.revenue + x.revenue, feeShare: s.feeShare + x.feeShare, keeps: s.keeps + x.keeps }), { revenue: 0, feeShare: 0, keeps: 0 });
   $("#assign").innerHTML = `
     <p><b>${esc(a.artist.name)}</b> · ${t().status}: <b>${esc(t().assignStatus[a.status] || a.status)}</b> · ${t().fullDayGuarantee} ${inr(a.guaranteeFee)}</p>
+    ${feeApprovalBanner(pool)}
     <p><b>${t().route}</b></p>
     <ol class="route">${a.route.map((r) => `<li><b>${esc(r.slot)}</b><span>${esc(r.vendor)} ×${r.count}</span></li>`).join("")}</ol>
     <div class="table-wrap"><table>
@@ -117,7 +331,7 @@ function render(state) {
         <td data-label="${t().vendorShort}"><span>${esc(s.vendor)}<small>${esc(s.slot)} · ×${s.count}</small></span></td>
         <td data-label="${t().revenue}">${inr(s.revenue)}</td>
         <td data-label="${t().feeShare}">${inr(s.feeShare)}</td>
-        <td data-label="${t().keeps}"><b>${inr(s.keeps)}</b></td></tr>`).join("")}</tbody>
+        <td data-label="${t().keeps}"><b>${inr(s.keeps)}</b>${s.lowMargin ? `<small>${t().lowMargin}</small>` : ""}</td></tr>`).join("")}</tbody>
       <tfoot><tr>
         <td data-label="${t().total}"><span class="total-label">${t().total}</span></td>
         <td data-label="${t().revenue}">${inr(totals.revenue)}</td>
@@ -125,11 +339,32 @@ function render(state) {
         <td data-label="${t().keeps}">${inr(totals.keeps)}</td></tr></tfoot>
     </table></div>`;
   $("#artistActions").style.display = a.status === "awaiting_accept" ? "flex" : "none";
+  bindFeeApproval();
 }
 async function refresh() { render(await api("/api/state")); }
 async function seed() { render(await api("/api/seed", {})); setMsg(t().seeded); }
 $("#seedBtn").onclick = () => seed().catch((e) => setMsg("⚠ " + e.message));
 $("#resetBtn").onclick = async () => { render(await api("/api/reset", {})); setMsg(""); };
+$("#shareBtn").onclick = async () => {
+  if (!pool) return;
+  const text = t().inviteText(pool.seatsLeft, pool.area, fmtDate(pool.date), (pool.openSlots || []).join(", ") || "—");
+  try { await navigator.clipboard.writeText(text); setMsg(t().shareCopied); }
+  catch { setMsg(text); }
+};
+const poolLink = () => {
+  const u = new URL(location.href);
+  u.search = new URLSearchParams({ area: (pool?.area || "Sector 12").replace(/\s+/g, "-"), date: pool?.date || "2026-12-25", session: demoSession }).toString();
+  return u.toString();
+};
+$("#copyPoolLinkBtn").onclick = async () => {
+  try { await navigator.clipboard.writeText(poolLink()); setMsg(t().poolLinkCopied); }
+  catch { setMsg(poolLink()); }
+};
+$("#printReceiptBtn").onclick = () => window.print();
+$("#leaveBtn").onclick = async () => {
+  try { const r = await api("/api/bookings/cancel", { poolId: pool.id, vendorId: role }); render(r.state); setMsg(t().leftPool); }
+  catch (e) { setMsg("⚠ " + e.message); }
+};
 $("#parseBtn").onclick = async (e) => {
   try {
     const d = await withBusy(e.currentTarget, t().reading, () => api("/api/parse", { text: $("#chat").value }));
@@ -162,12 +397,140 @@ $("#joinForm").onsubmit = async (e) => {
 const respond = async (ok, btn) => {
   try {
     await withBusy(btn, "…", () => api(ok ? "/api/accept" : "/api/reject", { poolId: pool.id, artistId: pool.assignment.artist.id }));
-    setMsg(ok ? t().accepted : t().rejected); await refresh();
+    await refresh();
+    setMsg(!ok ? t().rejected : pool?.assignment?.status === "accepted_pending_fee_approval" ? t().acceptedPendingFee : t().accepted);
   } catch (e) { setMsg("⚠ " + e.message); }
 };
 $("#acceptBtn").onclick = (e) => respond(true, e.currentTarget);
 $("#rejectBtn").onclick = (e) => respond(false, e.currentTarget);
+$("#artistDashAccept").onclick = (e) => respond(true, e.currentTarget);
+$("#artistDashReject").onclick = (e) => respond(false, e.currentTarget);
 function updateDateHint() { $("#dateHint").textContent = fmtDate($("#dateInput").value); }
 $("#dateInput").addEventListener("change", updateDateHint);
+// ---- Pool-first views: pool is home; vendor + find are separate pages ----
+let view = "pool", budget = 15000, lastFind = null;
+function showView(name, push = true) {
+  view = ["pool", "vendor", "find", "how", "salon", "artist", "admin"].includes(name) ? name : "pool";
+  document.body.dataset.view = view;
+  document.querySelectorAll("[data-view]").forEach((el) => { el.hidden = el.dataset.view !== view; });
+  document.querySelectorAll("[data-view-link]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.viewLink === view)));
+  if (push && location.hash !== "#" + view) history.pushState(null, "", "#" + view);
+  window.scrollTo({ top: 0 });
+  if (view === "find" && !lastFind) runFind().catch(() => {});
+}
+document.querySelectorAll("[data-view-link]").forEach((b) => b.onclick = () => showView(b.dataset.viewLink));
+document.querySelectorAll("[data-go]").forEach((b) => b.onclick = () => showView(b.dataset.go));
+window.addEventListener("hashchange", () => showView(location.hash.slice(1) || "pool", false));
+document.querySelectorAll("[data-go-add]").forEach((b) => b.onclick = () => { showView("pool"); $("#addCard").scrollIntoView({ behavior: "smooth" }); });
+document.querySelectorAll("[data-bottom]").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("[data-bottom]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  const k = b.dataset.bottom;
+  if (k === "profile") showView("salon");
+  else if (k === "bookings") { showView("pool"); $("#addCard").scrollIntoView({ behavior: "smooth" }); }
+  else if (k === "pools") { showView("pool"); $("#poolCard").scrollIntoView({ behavior: "smooth" }); }
+  else showView("pool");
+});
+$("#heroCta").onclick = () => { showView("pool"); $("#addCard").scrollIntoView({ behavior: "smooth" }); $("#chat").focus({ preventScroll: true }); };
+// ---- Find a vendor: location + budget -> sample/verified cards, call is honest ----
+document.querySelectorAll("[data-budget]").forEach((b) => b.onclick = () => {
+  budget = Number(b.dataset.budget);
+  document.querySelectorAll("[data-budget]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  runFind().catch(() => {});
+});
+$("#locBtn").onclick = () => {
+  if (!navigator.geolocation) { $("#locStatus").textContent = t().locationOff; return; }
+  navigator.geolocation.getCurrentPosition(
+    () => { $("#locStatus").textContent = t().locationOn; },
+    () => { $("#locStatus").textContent = t().locationOff; },
+    { timeout: 8000 });
+};
+let shortlist = [];
+function renderCompare() {
+  const picked = shortlist.map((id) => (lastFind || []).find((v) => v.id === id)).filter(Boolean);
+  $("#shareShortlistBtn").hidden = !picked.length;
+  $("#compareBox").innerHTML = picked.length
+    ? `<div class="table-wrap"><table><thead><tr><th scope="col">${t().vendorShort}</th><th scope="col">${t().area}</th><th scope="col">${t().dayRate}</th></tr></thead><tbody>${picked.map((v) => `<tr><td data-label="${t().vendorShort}"><span>${esc(v.shopName)}</span></td><td data-label="${t().area}">${esc(v.area)}</td><td data-label="${t().dayRate}"><b>${inr(v.dayRate)}</b>${t().perDay}</td></tr>`).join("")}</tbody></table></div>`
+    : `<p class="hint">${t().compareEmpty}</p>`;
+}
+$("#shareShortlistBtn").onclick = async () => {
+  const picked = shortlist.map((id) => (lastFind || []).find((v) => v.id === id)).filter(Boolean);
+  const text = picked.map((v) => `${v.shopName} — ${v.area} — ${inr(v.dayRate)}${t().perDay}`).join("\n");
+  try { await navigator.clipboard.writeText(text); $("#findMsg").textContent = t().shortlistCopied; }
+  catch { $("#findMsg").textContent = text; }
+};
+function renderFind(vendors) {
+  lastFind = vendors;
+  const svc = $("#findService")?.value || "party-makeup";
+  const shown = vendors.filter((v) => (v.workType || "party-makeup") === svc && (!$("#verifiedOnly")?.checked || v.status === "approved"));
+  $("#findResults").innerHTML = shown.length ? shown.map((v) => `
+    <li class="salon-card"><img class="salon-photo" src="assets/salon.webp" alt="Beauty salon interior">
+      <div class="vhead"><b>${esc(v.shopName)}</b>${badgeFor(v)}</div>
+      <div class="price">${inr(v.dayRate)}${t().perDay}</div>
+      <div class="vmeta">${esc(v.area)} · ${esc(v.type)} · ${esc(v.workType)}<br>${esc(t().noReviews)}${pool && pool.area === v.area ? `<br>${esc(t().poolAvail(pool.counter, pool.threshold))}` : ""}</div>
+      <div class="vactions">
+        <button type="button" class="primary" data-choose="${esc(v.id)}" data-name="${esc(v.shopName)}">${t().chooseVendor}</button>
+        <button type="button" data-call="1">${t().callVendor}</button>
+        <button type="button" data-call="1">${t().whatsappVendor}</button>
+        <button type="button" data-shortlist="${esc(v.id)}" aria-pressed="${shortlist.includes(v.id)}">${shortlist.includes(v.id) ? t().shortlisted : t().shortlist}</button>
+      </div>
+    </li>`).join("") : `<li>${t().noVendors}</li>`;
+  document.querySelectorAll("[data-choose]").forEach((b) => b.onclick = () => {
+    showView("pool");
+    if ([...$("#vendorSelect").options].some((o) => o.value === b.dataset.choose)) $("#vendorSelect").value = b.dataset.choose;
+    setMsg(t().chosen(b.dataset.name));
+    $("#addCard").scrollIntoView({ behavior: "smooth" });
+  });
+  document.querySelectorAll("[data-call]").forEach((b) => b.onclick = () => { $("#findMsg").textContent = t().sampleCallNote; });
+  document.querySelectorAll("[data-shortlist]").forEach((b) => b.onclick = () => {
+    const id = b.dataset.shortlist;
+    shortlist = shortlist.includes(id) ? shortlist.filter((x) => x !== id) : [...shortlist, id].slice(-3);
+    renderFind(lastFind);
+  });
+  renderCompare();
+}
+async function runFind() {
+  const d = await withBusy($("#findBtn"), t().finding, () => api("/api/vendors/find", { budget, area: $("#findArea").value }));
+  renderFind(d.vendors || []);
+}
+$("#verifiedOnly").onchange = () => { if (lastFind) renderFind(lastFind); };
+$("#findService").onchange = () => { if (lastFind) renderFind(lastFind); };
+$("#findBtn").onclick = () => runFind().catch((e) => { $("#findMsg").textContent = "⚠ " + e.message; });
+$("#stickySummary").onclick = () => { showView("pool"); $("#poolCard").scrollIntoView({ behavior: "smooth" }); };
+$("#adminSeedBtn").onclick = () => seed().catch((e) => setMsg("⚠ " + e.message));
+$("#adminResetBtn").onclick = async () => { render(await api("/api/reset", {})); setMsg(""); };
+$("#adminActivityBtn").onclick = () => { showView("pool"); $("#traceCard").scrollIntoView({ behavior: "smooth" }); };
+if ("IntersectionObserver" in window) {
+  new IntersectionObserver(([e]) => { $("#stickySummary").classList.toggle("hide", e.isIntersecting); }, { threshold: 0.25 }).observe($("#poolCard"));
+}
+$("#copyTraceBtn").onclick = async () => {
+  const text = (lastState?.trace || []).map((x) => `#${x.seq} ${humanEvent(x)} — ${x.service || ""} ${x.counter || ""} ${x.at || ""}`).join("\n");
+  try { await navigator.clipboard.writeText(text); setMsg(t().traceCopied); } catch { setMsg(text); }
+};
+document.querySelectorAll("[data-pool-mode]").forEach((b) => b.onclick = () => {
+  const without = b.dataset.poolMode === "without";
+  document.querySelectorAll("[data-pool-mode]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  $("#withoutPoolPanel").hidden = !without;
+  $("#withPoolText").hidden = without;
+});
+// Shareable pool link prefill: ?area=Sector-12&date=2026-12-25&session=<uuid>
+if (urlParams.get("area")) $("#form").elements.area.value = urlParams.get("area").replace(/-/g, " ");
+if (/^\d{4}-\d{2}-\d{2}$/.test(urlParams.get("date") || "")) $("#form").elements.date.value = urlParams.get("date");
+// Savings + route calculators: same formulas as src/rules.js pure functions.
+$("#calcBtn").onclick = () => {
+  const bookings = Number($("#calcBookings").value), price = Number($("#calcPrice").value);
+  const feeAlone = Number($("#calcFeeAlone").value), poolFee = Number($("#calcPoolFee").value);
+  const revenue = bookings * price, share = Math.round(poolFee * bookings / 6);
+  $("#calcResult").textContent = t().savingsResult(inr(revenue), inr(feeAlone), inr(revenue - feeAlone), inr(share), inr(revenue - share), inr((revenue - share) - (revenue - feeAlone)));
+};
+$("#routeBtn").onclick = () => {
+  const dist = Number($("#routeDist").value), dur = Number($("#routeDuration").value);
+  const legs = [["10:00", "13:00"], ["13:00", "16:00"]].map(([from, to]) => {
+    const work = 2 * dur, travel = Math.ceil(dist / 25 * 60), slack = 180 - work - travel - 15;
+    return { from, to, work, travel, slack, ok: slack >= 0 };
+  });
+  $("#routeResult").innerHTML = `<p><b>${legs.every((l) => l.ok) ? t().routeOk : t().routeBad}</b></p>` +
+    legs.map((l) => `<p class="hint">${esc(t().routeLeg(l.from, l.to, l.work, l.travel, l.slack))}</p>`).join("");
+};
 applyLang(lang);
+showView(location.hash.slice(1) || "pool", false);
 refresh().catch((e) => setMsg("⚠ " + e.message));

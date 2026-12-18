@@ -1,0 +1,83 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Muhurat Overflow Winter Hacks P0 stack. DO NOT DEPLOY without Akshat's
+  explicit approval of the under-$1 demo cost sheet. Region: ap-south-1.
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Timeout: 15
+    MemorySize: 256
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref MuhuratTable
+        BEDROCK_MODEL_ID: amazon.nova-micro-v1:0
+        USE_BEDROCK: '1'
+
+Resources:
+  MuhuratTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: MuhuratOverflow
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  MuhuratApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ['*']
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [content-type, idempotency-key]
+        MaxAge: 300
+
+  MuhuratFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../
+      Handler: src/lambda.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref MuhuratTable
+        - Statement:
+            - Sid: BedrockParseOnly
+              Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource: !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/amazon.nova-micro-v1:0
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref MuhuratApi
+            Path: /{proxy+}
+            Method: ANY
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref MuhuratApi
+            Path: /healthz
+            Method: GET
+        SchedulerTick:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(1 hour)
+            Input: '{"source":"muhurat.scheduler","job":"tick"}'
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway base URL (frontend goes to Amplify after approval)
+    Value: !Sub https://${MuhuratApi}.execute-api.${AWS::Region}.amazonaws.com
+  TableName:
+    Value: !Ref MuhuratTable
