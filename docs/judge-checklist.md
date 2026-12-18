@@ -5,7 +5,7 @@ Last live verification: **18 Dec 2026**.
 
 ## Must be true before submitting
 - [x] Live URL opens without login: https://muhurat.amplify.app/
-      (verified 18 Dec 2026; Amplify Sydney, deployment `25xyr3th7u (cinematic UI deployment pending)`)
+      (verified 18 Dec 2026; Amplify Sydney, deployment `rx380yphj8`)
 - [x] Seeded 4/6 on first load; Salon C 2 @ 16:00 reaches 6/6 in one tap flow
       (verified live 18 Dec 2026, then reseeded to 4/6 for judges)
 - [x] Route 10:00 → 13:00 → 16:00 + split ₹1,500, ₹8,500 after artist fee visible
@@ -22,7 +22,7 @@ Last live verification: **18 Dec 2026**.
       (covered by tests; do one live click-through before submitting)
 - [x] English + Hindi toggle switches labels (covered by tests, 18 Dec 2026)
 - [ ] Repo public with latest code pushed — README is current (81/81,
-      deployment 25xyr3th7u (cinematic UI deployment pending)); GitHub pushed Akshat187/muhurat-overflow
+      deployment rx380yphj8); GitHub pushed Akshat187/muhurat-overflow
 - [x] Tests green: `npm test` 81/81 (commit `667c106`, 18 Dec 2026)
 - [ ] Demo video upload + incognito test — video made (2:21, 1080p,
       captions, workspace/your_files/muhurat-overflow-demo/) BEFORE the
@@ -41,7 +41,7 @@ Last live verification: **18 Dec 2026**.
       live parse is verified showing `bedrock` as the source.
 
 ## AWS proof to show (console, read-only)
-Amplify app `muhurat` (Sydney, deployment `25xyr3th7u (cinematic UI deployment pending)`, spend limit kept) ·
+Amplify app `muhurat` (Sydney, deployment `rx380yphj8`, spend limit kept) ·
 API Gateway https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com
 (health: `/healthz`) · Lambda function `muhurat-overflow-api` + logs ·
 DynamoDB table `MuhuratOverflow` item after a 6/6 · EventBridge hourly rule.
@@ -58,3 +58,6 @@ sending, real vendor counts/ratings, Mehndi/DJ/etc. as live (they are
       CONFIRMED, refresh persisted, reseeded 4/6 (18 Dec 2026)
 - [x] Backup fee approval + INVITED/ACCEPTED/CONFIRMED + 3-salon cap +
       concurrent last-seat + duplicate accept covered by tests (81/81)
+
+
+After hackathon: Hyderabad pilot with 5-10 salons, manual settlement first, then real auth/payments. Demo data labelled, Bedrock OFF, payment simulation only.

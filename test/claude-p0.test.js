@@ -103,6 +103,6 @@ test("P0 Lambda handler runs the same booking flow and scheduler event", async (
 test("P0 SAM template is approval-gated and contains the five AWS services", () => {
   const yml = readFileSync(new URL("../infra/template.yaml", import.meta.url), "utf8");
   for (const needle of ["AWS::DynamoDB::Table", "AWS::Serverless::HttpApi", "AWS::Serverless::Function",
-    "bedrock:InvokeModel", "amazon.nova-micro-v1:0", "ScheduleV2", "ap-south-1", "DO NOT DEPLOY"])
+    "bedrock:InvokeModel", "amazon.nova-micro-v1:0", "ScheduleV2", "ap-southeast-2", "DO NOT DEPLOY"])
     assert.ok(yml.includes(needle), needle);
 });

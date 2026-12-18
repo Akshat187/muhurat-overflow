@@ -2,18 +2,18 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >-
   Muhurat Overflow Winter Hacks P0 stack. DO NOT DEPLOY without Akshat's
-  explicit approval of the under-$1 demo cost sheet. Region: ap-south-1.
+  explicit approval of the under-$1 demo cost sheet. Region: ap-southeast-2.
 
 Globals:
   Function:
-    Runtime: nodejs20.x
+    Runtime: nodejs22.x
     Timeout: 15
     MemorySize: 256
     Environment:
       Variables:
         TABLE_NAME: !Ref MuhuratTable
         BEDROCK_MODEL_ID: amazon.nova-micro-v1:0
-        USE_BEDROCK: '1'
+        USE_BEDROCK: '0'
 
 Resources:
   MuhuratTable:

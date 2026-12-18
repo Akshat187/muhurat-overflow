@@ -650,3 +650,6 @@ header .topnav button[aria-pressed="true"]{background:transparent;color:var(--ch
  .story-money{bottom:8%}
  .story-route{bottom:25%}
 }
+/* Back must clear any dashboard sidebar treatment and sticky chrome */
+section[data-view]>.back{position:relative;z-index:20;margin:18px 0 16px 0;clear:both}
+@media(min-width:1024px){section[data-view]>.back{margin-left:24px}}

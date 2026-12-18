@@ -37,7 +37,7 @@ WedMeGood, WedEazzy, Wedzi and Wedvue are vendor-listing marketplaces: a custome
 
 ```
 All backend resources are in Sydney (ap-southeast-2), spend limit kept.
-- AWS Amplify — live website https://muhurat.amplify.app/ (deployment 25xyr3th7u (cinematic UI deployment pending)). The site labels itself "Live AWS backend — API Gateway + Lambda + DynamoDB" and the demo data is labelled.
+- AWS Amplify — live website https://muhurat.amplify.app/ (deployment rx380yphj8). The site labels itself "Live AWS backend — API Gateway + Lambda + DynamoDB" and the demo data is labelled.
 - Amazon API Gateway — public API https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com (health check: /healthz).
 - AWS Lambda — function muhurat-overflow-api runs the deterministic rules engine: slot-clash check, proportional fee split, idempotency keys, backup reassignment, vendor gate.
 - Amazon DynamoDB — table MuhuratOverflow stores the versioned pool state with conditional writes, so the 6/6 trigger fires exactly once even under duplicate taps. Verified live 18 Dec 2026: 6/6 split (per salon ₹10,000 / ₹1,500 / ₹8,500; totals ₹30,000 / ₹4,500 / ₹25,500) stayed after page refresh, artist Reject invited backup Neha at ₹4,800 and also stayed after refresh, then the pool was reseeded to 4/6.
@@ -170,4 +170,7 @@ $0 was spent before the backend deploy; the account spend limit is $0 of $20 use
 Judge demo update: TEST payment simulation (no real money), availability
 calendar with double-booking block, manual route feasibility, savings
 calculator, wow strip, maroon-sidebar/cream-card design. Tests 81/81, deployed and live-verified 18 Dec 2026
-(Amplify deployment 25xyr3th7u (cinematic UI deployment pending)), reseeded to 4/6.
+(Amplify deployment rx380yphj8), reseeded to 4/6.
+
+
+After hackathon: Hyderabad pilot with 5-10 salons, manual settlement first, then real auth/payments. Demo data labelled, Bedrock OFF, payment simulation only.

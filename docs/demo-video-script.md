@@ -4,7 +4,7 @@ Record the real screen (phone or desktop browser), English voiceover, simple
 words. Show AWS on camera — features not visible in the video may not count.
 
 **True live state (verified 18 Dec 2026):** https://muhurat.amplify.app/
-(Amplify, Sydney, deployment `gtcqzzg07w`) labelled
+(Amplify, Sydney, deployment `rx380yphj8`) labelled
 "Live AWS backend — API Gateway + Lambda + DynamoDB", demo data labelled,
 seeded 4/6. Backend: API Gateway
 https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com , Lambda
@@ -40,7 +40,7 @@ Priya rejects → Neha INVITED ₹4,800 → Neha accepts (ACCEPTED, not confirme
 → salons approve revised fee (+₹100 each) → CONFIRMED. Do not show confirmed
 before both steps. Existing 2:21 video shows reject → Neha invited only.
 
-Note (18 Dec night judge-UI deploy, gtcqzzg07w): the existing 2:21 video was
+Note (18 Dec night judge-UI deploy, rx380yphj8): the existing 2:21 video was
 made before this deploy, so it shows the older design and none of the
 savings calculator, route checker, availability calendar, or TEST payment
 simulation. The script above now shows the new hero, savings, and route
@@ -48,10 +48,15 @@ checker inside the same 2:30. If remaking, also flash the salon dashboard
 PAID (simulation) ledger for 3 seconds after a Priya-confirm run — never
 call it a real payment.
 
-Video v2 remade 18 Dec 2026 with final UI (deployment gtcqzzg07w): 10 captioned
+Video v2 remade 18 Dec 2026 with final UI (deployment rx380yphj8): 10 captioned
 scenes, 1080p, under 3 minutes — problem without pool, bride hero, 4/6 to 6/6
 money, savings calculator, route checker, Priya reject to Neha fee approval
 CONFIRMED, payment simulation, verified vendor flow, AWS architecture, honest
 Bedrock OFF local parser, live URL. Screenshot-based, not a screen recording.
 File: workspace/your_files/muhurat-overflow-demo-v2/muhurat-overflow-demo-v2.mp4
 Upload link pending; not uploaded yet.
+
+
+After hackathon: Hyderabad pilot with 5-10 salons, manual settlement first, then real auth/payments. Demo data labelled, Bedrock OFF, payment simulation only.
+
+Video v3 cinematic remade: 143s, deployment rx380yphj8, file workspace/your_files/muhurat-overflow-demo-v3/muhurat-overflow-demo-v3.mp4, upload pending.

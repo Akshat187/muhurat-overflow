@@ -67,7 +67,7 @@ Reviewed plan: `~/workspace/your_files/muhurat-overflow-plan/muhurat-overflow-pl
 
 ## Claude P0 execution pass (17 Dec, local only)
 Shared API core for local server + Lambda (`src/api.js`, `src/lambda.js`);
-SAM template for ap-south-1 (`infra/template.yaml`, approval-gated, not
+SAM template for ap-southeast-2 (`infra/template.yaml`, approval-gated, not
 deployed); DynamoDB single-table keys + conditional 6/6 transaction builder;
 strict Bedrock JSON contract with local-parser fallback; EventBridge-style
 48h release / 24h reminder jobs; backup artist Neha guarantee ₹4,800
@@ -115,7 +115,7 @@ artist/admin changes are structural verification.
 ## Live AWS backend (18 Dec 2026, Sydney, verified)
 Live: https://muhurat.amplify.app/ — label "Live AWS backend — API Gateway +
 Lambda + DynamoDB". Latest design + fee-approval pass deployed
-(Amplify deployment 25xyr3th7u (cinematic UI deployment pending), live-verified 18 Dec 2026). Backend Sydney ap-southeast-2: DynamoDB MuhuratOverflow
+(Amplify deployment rx380yphj8, live-verified 18 Dec 2026). Backend Sydney ap-southeast-2: DynamoDB MuhuratOverflow
 (on-demand, versioned snapshot, conditional writes), Lambda
 muhurat-overflow-api (Node 22), HTTP API
 https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com, EventBridge
@@ -154,10 +154,13 @@ savings calculator, wow strip, maroon sidebar/cream cards/lotus logo,
 payments/login/ratings/maps. Tests 81/81.
 
 ## Final hackathon state (18 Dec 2026)
-Live https://muhurat.amplify.app/ deployment 25xyr3th7u (cinematic UI deployment pending), Sydney, tests 81/81,
+Live https://muhurat.amplify.app/ deployment rx380yphj8, Sydney, tests 81/81,
 CI in .github/workflows/ci.yml (npm test on push/PR). Demo session isolation,
 honest demo banner, payment simulation labelled TEST, artist availability,
 route checker, savings calculator. Bedrock OFF (Operation not allowed),
 local parser labelled. API Gateway throttling rate 10 burst 20 configured
 in console; CloudWatch log retention 7 days, budget alert verification and
 resource tags are console checks before submission. No login/payments real.
+
+
+After hackathon: Hyderabad pilot with 5-10 salons, manual settlement first, then real auth/payments. Demo data labelled, Bedrock OFF, payment simulation only.

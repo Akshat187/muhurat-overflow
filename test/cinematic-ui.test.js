@@ -19,6 +19,8 @@ test("dashboards alive without obscuring sidebar", () => {
   for (const x of ["livePanel", "animateCounters", "calendar-grid", "fee-track", "assign-flow"]) assert.ok(js.includes(x) || css.includes(x), x);
   assert.ok(css.includes('content:none!important'));
   assert.ok(css.includes("prefers-reduced-motion"));
+  assert.ok(css.includes("section[data-view]>.back"));
+  assert.ok(css.includes("margin-left:24px"));
 });
 test("reference crops differ by section", () => {
   for (const x of ["bride-hero.webp", "bride-story.webp", "salon-artist.webp", "artist-close.webp", "salon-room.webp", "bride-detail.webp"]) assert.ok(html.includes(x) || js.includes(x), x);

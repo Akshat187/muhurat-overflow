@@ -40,7 +40,7 @@ across India** — one pool per date, area and service.
 
 ## Verified live on 18 Dec 2026
 - Live site https://muhurat.amplify.app/ (AWS Amplify, Sydney,
-  deployment `25xyr3th7u (cinematic UI deployment pending)`), labelled
+  deployment `rx380yphj8`), labelled
   "Live AWS backend — API Gateway + Lambda + DynamoDB", demo data labelled,
   seeded 4/6.
 - Adding Salon C reached 6/6. Per salon: ₹10,000 bookings − ₹1,500 fee share
@@ -57,7 +57,7 @@ All backend resources are in Sydney (ap-southeast-2), with the account spend
 limit kept.
 
 - **Amplify** — live public website (https://muhurat.amplify.app/,
-  deployment `25xyr3th7u (cinematic UI deployment pending)`).
+  deployment `rx380yphj8`).
 - **API Gateway** — public API at
   https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com
   (health check: `/healthz`).
@@ -180,8 +180,11 @@ savings calculator (alone vs pool), judge wow strip (3 salons → 6 bookings →
 sidebar on desktop, cream cards, gold lotus logo, "Pool. Plan. Prosper."
 Smart Salon Pooling hero, feature cards, 5-step pool stepper. No fake login,
 ratings, earnings, user counts or success rate. Tests 81/81. Deployed and live-verified 18 Dec 2026
-(Amplify deployment `25xyr3th7u (cinematic UI deployment pending)`): savings calculator ₹3,000, route
+(Amplify deployment `rx380yphj8`): savings calculator ₹3,000, route
 checker feasible with 37-min buffer, 6/6 → Priya CONFIRMED → PAID
 (simulation) ledger, then reseeded to 4/6.
 
 Cinematic burgundy/champagne UI: scroll story bride to 3 salons to 6/6 to artist/backup/fee, different images per section, live dashboards, tests 81/81.
+
+
+After hackathon: Hyderabad pilot with 5-10 salons, manual settlement first, then real auth/payments. Demo data labelled, Bedrock OFF, payment simulation only.
