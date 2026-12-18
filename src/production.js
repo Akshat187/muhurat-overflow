@@ -1,0 +1,269 @@
+// Next production phase: OTP, Razorpay-ready payments, WhatsApp opt-in queue,
+// travel matching, backup export and monitoring. Provider keys are read from
+// env only; absent keys mean honestly disabled, never fake sent/paid claims.
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { RuleError } from "./rules.js";
+import { audit, createSession } from "./auth.js";
+
+export function ensureProductionStore(store) {
+  store.otps ||= new Map(); store.payments ||= []; store.payouts ||= [];
+  store.refunds ||= []; store.notifications ||= []; store.productionSeq ||= 0;
+  return store;
+}
+const id = (store, p) => `${p}-${++store.productionSeq}`;
+const sha = (v) => createHash("sha256").update(String(v)).digest("hex");
+const phoneOf = (v) => String(v || "").replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
+const err = (code, msg, status = 422) => { const e = new RuleError(code, msg); e.status = status; return e; };
+
+export function providerStatus(env = process.env) {
+  return {
+    otp: { configured: !!(env.OTP_PROVIDER && env.OTP_API_KEY), provider: env.OTP_PROVIDER || null,
+      devCodeEnabled: env.OTP_DEV_CODE_ENABLED === "1", required: env.OTP_REQUIRED === "1" },
+    razorpay: { configured: !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET),
+      webhookConfigured: !!env.RAZORPAY_WEBHOOK_SECRET, keyIdPresent: !!env.RAZORPAY_KEY_ID },
+    whatsapp: { mode: "manual_wa_me_opt_in_only", autoSend: false },
+  };
+}
+
+// ---- OTP: hashed, expiring, attempt + rate limited ----
+export function requestOtp(store, input, env = process.env, now = new Date()) {
+  ensureProductionStore(store);
+  const phone = phoneOf(input?.phone);
+  const purpose = ["register", "login", "verify-phone"].includes(input?.purpose) ? input.purpose : "login";
+  if (!/^[6-9]\d{9}$/.test(phone)) throw err("BAD_PHONE", "Enter a valid 10-digit Indian mobile number");
+  const key = `${phone}|${purpose}`;
+  const prior = store.otps.get(key);
+  const recent = (prior?.history || []).filter((t) => now.getTime() - t < 3600e3);
+  if (recent.length >= 3) throw err("OTP_RATE_LIMIT", "Too many OTP requests. Try again after one hour.", 429);
+  if (prior && now.getTime() - prior.sentAt < 60e3 && !prior.consumedAt)
+    throw err("OTP_COOLDOWN", "Wait 60 seconds before requesting another OTP.", 429);
+  const code = String(randomInt(0, 1000000)).padStart(6, "0");
+  const salt = randomBytes(12).toString("hex");
+  const status = providerStatus(env).otp;
+  const record = { phone, purpose, salt, codeHash: sha(`${salt}:${phone}:${code}`),
+    sentAt: now.getTime(), expiresAt: now.getTime() + 5 * 60e3, attempts: 0, consumedAt: null,
+    history: [...recent, now.getTime()],
+    delivery: status.configured ? "provider_queued" : "provider_not_configured" };
+  store.otps.set(key, record);
+  audit(store, null, "otp_requested", null, { purpose, delivery: record.delivery, phoneLast4: phone.slice(-4) });
+  // Delivery abstraction: a configured provider adapter sends `code` out of
+  // band here. Without provider keys nothing is sent and we say so. The code
+  // is returned ONLY when OTP_DEV_CODE_ENABLED=1 (local/admin testing).
+  return { phoneMasked: "••••••" + phone.slice(-4), purpose, expiresInSeconds: 300,
+    delivery: record.delivery, sent: status.configured,
+    message: status.configured ? "OTP queued with provider." : "OTP provider not configured — no SMS/WhatsApp was sent.",
+    ...(status.devCodeEnabled ? { devCode: code } : {}) };
+}
+export function verifyOtp(store, input, now = new Date()) {
+  ensureProductionStore(store);
+  const phone = phoneOf(input?.phone);
+  const purpose = ["register", "login", "verify-phone"].includes(input?.purpose) ? input.purpose : "login";
+  const rec = store.otps.get(`${phone}|${purpose}`);
+  if (!rec || rec.consumedAt) throw err("OTP_INVALID", "Request a new OTP first.", 401);
+  if (now.getTime() > rec.expiresAt) throw err("OTP_EXPIRED", "OTP expired. Request a new one.", 401);
+  if (rec.attempts >= 5) throw err("OTP_LOCKED", "Too many wrong attempts. Request a new OTP.", 429);
+  rec.attempts++;
+  const candidate = Buffer.from(sha(`${rec.salt}:${phone}:${String(input?.code || "")}`));
+  const expected = Buffer.from(rec.codeHash);
+  if (candidate.length !== expected.length || !timingSafeEqual(candidate, expected))
+    throw err("OTP_INVALID", "Wrong OTP.", 401);
+  rec.consumedAt = now.toISOString();
+  audit(store, null, "otp_verified", null, { purpose, phoneLast4: phone.slice(-4) });
+  return { phone, purpose, verified: true };
+}
+export function loginWithOtp(store, input, now = new Date()) {
+  const { phone } = verifyOtp(store, { ...input, purpose: "login" }, now);
+  const user = [...store.users.values()].find((u) => u.phone === phone);
+  if (!user) throw err("NO_ACCOUNT", "No account with this phone. Register first.", 404);
+  user.phoneVerifiedAt = now.toISOString();
+  return { user, ...createSession(store, user, now) };
+}
+
+// ---- Razorpay-ready payments / payouts / refunds ----
+export function createPaymentOrder(store, actor, input, env = process.env) {
+  ensureProductionStore(store);
+  const pool = store.pools.get(input?.poolId);
+  if (!pool?.assignment) throw err("NO_ASSIGNMENT", "No assignment for this pool");
+  if (pool.status !== "confirmed") throw err("NOT_CONFIRMED", "Payment opens only after assignment is CONFIRMED");
+  const share = pool.assignment.split.find((x) => x.vendorId === input.vendorId);
+  if (!share) throw err("NOT_IN_POOL", "Only a salon in this pool can pay its share");
+  const existing = store.payments.find((p) => p.poolId === pool.id && p.vendorId === input.vendorId && p.status !== "failed");
+  if (existing) return existing;
+  const configured = providerStatus(env).razorpay.configured;
+  const payment = { id: id(store, "pay"), poolId: pool.id, vendorId: input.vendorId,
+    vendor: share.vendor, amount: share.feeShare, amountPaise: share.feeShare * 100, currency: "INR",
+    provider: "razorpay", status: configured ? "order_ready" : "provider_disabled",
+    razorpayOrder: configured ? { amount: share.feeShare * 100, currency: "INR",
+      receipt: `muhurat_${pool.id}_${input.vendorId}`.slice(0, 40),
+      notes: { poolId: pool.id, vendorId: input.vendorId } } : null,
+    keyId: configured ? env.RAZORPAY_KEY_ID : null,
+    message: configured ? "Create this order with Razorpay checkout." : "Razorpay keys not configured — no payment was taken.",
+    createdAt: new Date().toISOString(), createdBy: actor?.id || null };
+  store.payments.push(payment);
+  audit(store, actor, "payment_order_created", payment.id, { poolId: pool.id, amount: payment.amount, status: payment.status });
+  return payment;
+}
+export function verifyRazorpayWebhook(rawBody, signature, secret) {
+  if (!secret || !signature) return false;
+  const expected = createHmac("sha256", secret).update(String(rawBody)).digest("hex");
+  const a = Buffer.from(expected), b = Buffer.from(String(signature));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+export function handleRazorpayWebhook(store, body, signature, env = process.env) {
+  ensureProductionStore(store);
+  if (!env.RAZORPAY_WEBHOOK_SECRET) throw err("WEBHOOK_DISABLED", "Razorpay webhook secret not configured.", 503);
+  if (!verifyRazorpayWebhook(JSON.stringify(body), signature, env.RAZORPAY_WEBHOOK_SECRET))
+    throw err("BAD_SIGNATURE", "Invalid Razorpay webhook signature.", 401);
+  const event = body?.event || "";
+  const entity = body?.payload?.payment?.entity || body?.payload?.refund?.entity || {};
+  const payment = store.payments.find((p) => p.id === entity.notes?.paymentId || p.razorpayPaymentId === entity.id ||
+    (entity.notes?.poolId === p.poolId && entity.notes?.vendorId === p.vendorId));
+  if (!payment) throw err("NO_PAYMENT", "Payment record not found for webhook.", 404);
+  if (event === "payment.captured" || event === "order.paid") {
+    if (payment.status !== "paid") {
+      payment.status = "paid"; payment.razorpayPaymentId = entity.id || payment.razorpayPaymentId || null;
+      payment.paidAt = new Date().toISOString();
+      const pool = store.pools.get(payment.poolId);
+      store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
+        artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
+        amount: payment.amount, status: "pending_manual_payout", createdAt: payment.paidAt });
+    }
+  } else if (event === "payment.failed") payment.status = "failed";
+  else if (event.startsWith("refund.")) {
+    payment.status = "refunded";
+    store.refunds.push({ id: id(store, "refund"), paymentId: payment.id, amount: (entity.amount || payment.amountPaise) / 100,
+      status: entity.status || "processed", razorpayRefundId: entity.id || null, createdAt: new Date().toISOString() });
+  }
+  audit(store, null, "razorpay_webhook", payment.id, { event, status: payment.status });
+  return payment;
+}
+export function createRefundRecord(store, actor, input) {
+  ensureProductionStore(store);
+  const payment = store.payments.find((p) => p.id === input?.paymentId);
+  if (!payment) throw err("NO_PAYMENT", "Payment not found", 404);
+  if (payment.status !== "paid") throw err("NOT_PAID", "Only a paid payment can be refunded");
+  const amount = Number(input.amount || payment.amount);
+  if (!(amount > 0) || amount > payment.amount) throw err("BAD_AMOUNT", "Refund amount must be within paid amount");
+  const refund = { id: id(store, "refund"), paymentId: payment.id, amount, status: "refund_requested",
+    reason: String(input.reason || "").slice(0, 200), createdAt: new Date().toISOString(), createdBy: actor.id };
+  store.refunds.push(refund);
+  audit(store, actor, "refund_requested", refund.id, { paymentId: payment.id, amount });
+  return refund;
+}
+export function markPayoutPaid(store, actor, input) {
+  ensureProductionStore(store);
+  const payout = store.payouts.find((p) => p.id === input?.payoutId);
+  if (!payout) throw err("NO_PAYOUT", "Payout not found", 404);
+  payout.status = "paid_manual"; payout.paidAt = new Date().toISOString();
+  payout.reference = String(input.reference || "").slice(0, 80);
+  audit(store, actor, "payout_paid_manual", payout.id, { amount: payout.amount });
+  return payout;
+}
+
+// ---- WhatsApp opt-in manual queue (never auto-spam / scraping) ----
+export function setWhatsappOptIn(store, actor, optIn) {
+  actor.whatsappOptIn = !!optIn;
+  actor.whatsappOptInAt = optIn ? new Date().toISOString() : null;
+  audit(store, actor, optIn ? "whatsapp_opt_in" : "whatsapp_opt_out", actor.id);
+  return { whatsappOptIn: actor.whatsappOptIn };
+}
+export function enqueueWhatsapp(store, { user, template, message, target = null }) {
+  ensureProductionStore(store);
+  if (!user?.whatsappOptIn || !user.phone) return null; // opt-in only
+  const text = String(message || "").slice(0, 500);
+  const item = { id: id(store, "wa"), userId: user.id, role: user.role, phoneMasked: "••••••" + user.phone.slice(-4),
+    template, message: text, target, status: "queued_manual_send",
+    waLink: `https://wa.me/91${user.phone}?text=${encodeURIComponent(text)}`,
+    createdAt: new Date().toISOString(), sentAt: null };
+  store.notifications.push(item);
+  return item;
+}
+export function markNotificationSent(store, actor, notificationId) {
+  ensureProductionStore(store);
+  const item = store.notifications.find((n) => n.id === notificationId);
+  if (!item) throw err("NO_NOTIFICATION", "Notification not found", 404);
+  item.status = "sent_manual"; item.sentAt = new Date().toISOString(); item.sentBy = actor.id;
+  audit(store, actor, "whatsapp_sent_manual", item.id, { template: item.template });
+  return item;
+}
+
+// ---- Travel matching (Hyderabad areas, haversine, no maps claim) ----
+export const AREA_COORDS = {
+  "banjara hills": [17.4156, 78.4347], "jubilee hills": [17.4239, 78.4738],
+  "madhapur": [17.4483, 78.3915], "hitech city": [17.4435, 78.3772],
+  "gachibowli": [17.4401, 78.3489], "kondapur": [17.4622, 78.3568],
+  "kukatpally": [17.4948, 78.3996], "secunderabad": [17.4399, 78.4983],
+  "begumpet": [17.4447, 78.4664], "ameerpet": [17.4375, 78.4483],
+  "dilsukhnagar": [17.3688, 78.5247], "lb nagar": [17.3457, 78.5522],
+  "sector 12": [17.4156, 78.4347], "hyderabad": [17.3850, 78.4867],
+};
+export function coordsOf(area, lat, lng) {
+  if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) && lat !== undefined && lng !== undefined)
+    return [Number(lat), Number(lng)];
+  return AREA_COORDS[String(area || "").trim().toLowerCase()] || null;
+}
+export function distanceKm(a, b) {
+  if (!a || !b) return null;
+  const rad = (d) => d * Math.PI / 180;
+  const dLat = rad(b[0] - a[0]), dLng = rad(b[1] - a[1]);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLng / 2) ** 2;
+  return Math.round(6371 * 2 * Math.asin(Math.sqrt(h)) * 10) / 10;
+}
+export function travelMatch(store, input = {}) {
+  ensureProductionStore(store);
+  const pool = input.poolId ? store.pools.get(input.poolId) : null;
+  const stops = pool ? [...pool.bookings].sort((x, y) => x.slot.localeCompare(y.slot))
+    : (input.stops || []).map((s) => ({ slot: s.slot, vendor: s.name || s.area, area: s.area, count: s.count || 2, lat: s.lat, lng: s.lng }));
+  if (stops.length < 2) throw err("BAD_ROUTE", "Need at least two salon stops for travel matching");
+  const durationMins = Number(input.durationMins || 60), speedKmh = Number(input.speedKmh || 25), bufferMins = Number(input.bufferMins || 15);
+  const legs = [];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const fromVendor = store.vendors.get(stops[i].vendorId), toVendor = store.vendors.get(stops[i + 1].vendorId);
+    const km = distanceKm(coordsOf(stops[i].area || fromVendor?.area || pool?.area, stops[i].lat ?? fromVendor?.lat, stops[i].lng ?? fromVendor?.lng),
+      coordsOf(stops[i + 1].area || toVendor?.area || pool?.area, stops[i + 1].lat ?? toVendor?.lat, stops[i + 1].lng ?? toVendor?.lng));
+    const slotGap = (Number(stops[i + 1].slot.slice(0, 2)) - Number(stops[i].slot.slice(0, 2))) * 60;
+    const workMins = (stops[i].count || 2) * durationMins;
+    const travelMins = km === null ? null : Math.ceil(km / speedKmh * 60);
+    const slackMins = travelMins === null ? null : slotGap - workMins - travelMins - bufferMins;
+    legs.push({ from: stops[i].vendor, to: stops[i + 1].vendor, fromSlot: stops[i].slot, toSlot: stops[i + 1].slot,
+      distanceKm: km, workMins, travelMins, bufferMins, slotGapMins: slotGap, slackMins,
+      feasible: slackMins !== null && slackMins >= 0, unknownDistance: km === null });
+  }
+  const first = coordsOf(stops[0].area || pool?.area, stops[0].lat, stops[0].lng);
+  const artists = [...store.vendors.values()]
+    .filter((v) => v.type === "artist" && v.status === "approved")
+    .map((v) => { const km = distanceKm(coordsOf(v.area, v.lat, v.lng), first);
+      return { artistId: v.ownerUserId, name: v.shopName, area: v.area, dayRate: v.dayRate,
+        distanceToFirstSalonKm: km, score: (km ?? 25) + v.dayRate / 1000 }; })
+    .sort((a, b) => a.score - b.score);
+  return { feasible: legs.every((l) => l.feasible), legs, artists, manualEstimate: true,
+    note: "Area-coordinate estimate only, not live traffic/maps." };
+}
+
+// ---- Backup + monitoring ----
+export function backupExport(store, actor, serializeStore) {
+  ensureProductionStore(store);
+  const snapshot = serializeStore(store);
+  const backup = { format: "muhurat-overflow-backup-v1", exportedAt: new Date().toISOString(),
+    exportedBy: actor.id, checksumSha256: sha(snapshot),
+    counts: { users: store.users.size, vendors: store.vendors.size, pools: store.pools.size,
+      payments: store.payments.length, payouts: store.payouts.length, refunds: store.refunds.length,
+      notifications: store.notifications.length, audit: store.audit.length },
+    snapshot };
+  audit(store, actor, "backup_exported", null, { checksum: backup.checksumSha256.slice(0, 12) });
+  return backup;
+}
+export function monitoring(store, env = process.env) {
+  ensureProductionStore(store);
+  const byStatus = (rows) => rows.reduce((m, r) => ((m[r.status] = (m[r.status] || 0) + 1), m), {});
+  return { ok: true, service: "muhurat-overflow", at: new Date().toISOString(),
+    providers: providerStatus(env),
+    counts: { users: store.users.size, vendors: store.vendors.size, pools: store.pools.size,
+      auditEntries: store.audit.length, traceEntries: store.trace.length },
+    poolsByStatus: byStatus([...store.pools.values()]),
+    paymentsByStatus: byStatus(store.payments), payoutsByStatus: byStatus(store.payouts),
+    refundsByStatus: byStatus(store.refunds), notificationsByStatus: byStatus(store.notifications),
+    whatsappOptIns: [...store.users.values()].filter((u) => u.whatsappOptIn).length,
+    phoneVerified: [...store.users.values()].filter((u) => u.phoneVerifiedAt).length,
+    recentAudit: store.audit.slice(-20).reverse() };
+}

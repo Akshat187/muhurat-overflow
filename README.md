@@ -1,9 +1,14 @@
 # Muhurat Overflow — Hyderabad pilot production
 
 **Current state (18 Dec 2026):** Live https://muhurat.amplify.app/ ·
-Amplify deployment **vfzohen65o** · AWS Sydney `ap-southeast-2` ·
+Amplify deployment **moql8yxh8y** · AWS Sydney `ap-southeast-2` ·
 API Gateway + Lambda (Node 22) + DynamoDB + EventBridge + CloudWatch.
-Tests **92/92**. Real salon/artist/admin accounts (scrypt hashes, hashed
+Tests **99/99**. Phase 2 deployed: OTP (hashed, expiring, rate-limited;
+real SMS needs provider keys), Razorpay-ready payment orders/webhook
+verification/payout ledger (disabled-labelled without keys, no money
+taken), WhatsApp opt-in notification queue with manual wa.me links
+(no auto-send/scraping), Hyderabad travel-matching estimates, admin
+backup export with checksum and monitoring panel. Real salon/artist/admin accounts (scrypt hashes, hashed
 session tokens), role authorization, ownership checks, admin vendor
 approval, artist availability, pool cancel/recovery and audit activity
 are implemented and deployed. First admin must be created by the owner
@@ -12,8 +17,9 @@ Salon A/B/C story is labelled illustration/example data, not live bookings.
 Demo seed remains labelled for judges. Demo fallback is fail-safe: any
 auth request or any action while a real account token/user is present
 requires the live backend and never runs on in-browser demo data.
-Bedrock is OFF (local Hinglish parser). Payment is simulation only;
-no OTP, real payment gateway, notifications or settlement claimed.
+Bedrock is OFF (local Hinglish parser). Real OTP SMS and real
+Razorpay collection activate only when the owner's provider keys are
+set in env; until then both are honestly disabled-labelled.
 Browser screenshots of login/salon/artist/admin (desktop+mobile) were
 captured from real local registration/approval/login flows.
 Pilot: Hyderabad, 5–10 salons, manual settlement first.
@@ -220,3 +226,10 @@ Source code: https://github.com/Akshat187/muhurat-overflow
 For the hackathon demo, start with the live application:
 
 **https://muhurat.amplify.app/**
+
+## Production phase 2 (local, approval before deploy)
+- OTP: hashed, 5-min expiry, 5 attempts, 3/hour rate limit. Provider-ready via `OTP_PROVIDER` + `OTP_API_KEY`; absent keys = no SMS sent, honest message. Dev code only with `OTP_DEV_CODE_ENABLED=1`. `OTP_REQUIRED=1` makes registration require OTP.
+- Razorpay-ready: payment order records, HMAC webhook verification (`RAZORPAY_WEBHOOK_SECRET`), payout ledger, refund records. Absent `RAZORPAY_KEY_ID/SECRET` = provider_disabled, no money taken.
+- WhatsApp: opt-in only queue with manual wa.me links, admin mark-sent. No auto-send, no scraping.
+- Travel matching: Hyderabad area coordinates, haversine distance, work+travel+buffer feasibility, artist ranking. Estimate only, not live traffic.
+- Admin backup JSON export with SHA-256 checksum + monitoring counts/provider status.

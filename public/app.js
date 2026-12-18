@@ -335,6 +335,19 @@ function renderDashboards(state) {
       : `<p class="hint">No pending Hyderabad pilot applications.</p>`;
   document.querySelectorAll("[data-admin-approve]").forEach((b) => b.onclick = () => review(b.dataset.adminApprove, true, b));
   document.querySelectorAll("[data-admin-reject]").forEach((b) => b.onclick = () => review(b.dataset.adminReject, false, b));
+  const payEl=$("#adminPayments");
+  if(payEl) payEl.innerHTML = currentUser?.role!=="admin" ? `<p class="hint">Login as admin for payments.</p>` :
+    `<p class="hint">Razorpay: ${state.backend?.providers?.razorpay?.configured?"configured":"keys absent — disabled, no money taken"} · OTP: ${state.backend?.providers?.otp?.configured?"configured":"provider not configured"}</p>`+
+    ((state.payments||[]).map(x=>`<p>${esc(x.vendor)} · ${inr(x.amount)} · <b>${esc(x.status)}</b></p>`).join("")||`<p class="hint">No payment orders yet.</p>`)+
+    (state.payouts||[]).map(x=>`<p>Payout ${esc(x.artistName||"artist")} · ${inr(x.amount)} · <b>${esc(x.status)}</b> ${x.status!=="paid_manual"?`<button type="button" data-payout-paid="${esc(x.id)}">Mark paid</button>`:""}</p>`).join("")+
+    (state.refunds||[]).map(x=>`<p>Refund ${inr(x.amount)} · <b>${esc(x.status)}</b></p>`).join("");
+  document.querySelectorAll("[data-payout-paid]").forEach(b=>b.onclick=async()=>{await api("/api/payouts/mark-paid",{payoutId:b.dataset.payoutPaid,reference:"manual"});await refresh();});
+  const notEl=$("#adminNotifications");
+  if(notEl) notEl.innerHTML = currentUser?.role!=="admin" ? `<p class="hint">Login as admin for WhatsApp queue.</p>` :
+    ((state.notifications||[]).map(x=>`<p>${esc(x.template)} · ${esc(x.phoneMasked)} · <b>${esc(x.status)}</b> <a href="${esc(x.waLink)}" target="_blank" rel="noopener noreferrer">Open wa.me</a> ${x.status!=="sent_manual"?`<button type="button" data-wa-sent="${esc(x.id)}">Mark sent</button>`:""}<br><span class="hint">${esc(x.message)}</span></p>`).join("")||`<p class="hint">Queue empty. Only opted-in users are queued; nothing auto-sends.</p>`);
+  document.querySelectorAll("[data-wa-sent]").forEach(b=>b.onclick=async()=>{await api("/api/notifications/mark-sent",{notificationId:b.dataset.waSent});await refresh();});
+  const monEl=$("#adminMonitoring");
+  if(monEl) monEl.innerHTML = state.production ? `<p>Users ${state.production.counts.users} · Vendors ${state.production.counts.vendors} · Pools ${state.production.counts.pools} · WhatsApp opt-ins ${state.production.whatsappOptIns} · Phone verified ${state.production.phoneVerified}</p><p class="hint">Payments ${esc(JSON.stringify(state.production.paymentsByStatus))} · Notifications ${esc(JSON.stringify(state.production.notificationsByStatus))}</p>` : `<p class="hint">Login as admin for monitoring and backup.</p>`;
   const auditEl = $("#adminAudit");
   if (auditEl) auditEl.innerHTML = currentUser?.role === "admin" && state.audit?.length
     ? `<ul class="dash-list">${state.audit.slice(0, 12).map((x) => `<li><b>${esc(x.action)}</b> · ${esc(x.actorRole)} · ${esc(x.target || "")}<br><small>${esc(x.at)}</small></li>`).join("")}</ul>`
@@ -600,6 +613,10 @@ $("#findBtn").onclick = () => runFind().catch((e) => { $("#findMsg").textContent
 $("#stickySummary").onclick = () => { showView("pool"); $("#poolCard").scrollIntoView({ behavior: "smooth" }); };
 $("#adminSeedBtn").onclick = () => seed().catch((e) => setMsg("⚠ " + e.message));
 $("#adminResetBtn").onclick = async () => { render(await api("/api/reset", {})); setMsg(""); };
+$("#otpRequestBtn") && ($("#otpRequestBtn").onclick = async () => { try { const r = await api("/api/auth/otp/request", { phone: $("#otpPhone").value, purpose: "login" }); $("#otpMsg").textContent = r.message + (r.devCode ? " Dev code: " + r.devCode : ""); } catch(e){ $("#otpMsg").textContent = "⚠ " + e.message; } });
+$("#otpLoginBtn") && ($("#otpLoginBtn").onclick = async () => { try { await finishAuth(await api("/api/auth/otp/login", { phone: $("#otpPhone").value, code: $("#otpCode").value }), "OTP login successful."); } catch(e){ authMsg("⚠ " + e.message); } });
+$("#adminBackupBtn") && ($("#adminBackupBtn").onclick = async () => { try { const r = await api("/api/admin/backup"); const blob = new Blob([JSON.stringify(r,null,2)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="muhurat-backup.json"; a.click(); setMsg("Backup downloaded · checksum " + r.checksumSha256.slice(0,12)); } catch(e){ setMsg("⚠ "+e.message); } });
+$("#adminTravelBtn") && ($("#adminTravelBtn").onclick = async () => { try { const r = await api("/api/travel/match", { poolId: pool?.id }); $("#adminTravel").innerHTML = `<p><b>${r.feasible?"Route feasible":"Route needs check"}</b> · area estimate, not live traffic</p>` + r.legs.map(l=>`<p class="hint">${esc(l.from)} → ${esc(l.to)} · ${l.distanceKm ?? "?"} km · travel ${l.travelMins ?? "?"} min · slack ${l.slackMins ?? "?"} min</p>`).join(""); } catch(e){ setMsg("⚠ "+e.message); } });
 $("#adminActivityBtn").onclick = () => { showView("pool"); $("#traceCard").scrollIntoView({ behavior: "smooth" }); };
 if ("IntersectionObserver" in window) {
   new IntersectionObserver(([e]) => { $("#stickySummary").classList.toggle("hide", e.isIntersecting); }, { threshold: 0.25 }).observe($("#poolCard"));
@@ -646,7 +663,7 @@ $("#loginForm").onsubmit = async (e) => {
 };
 $("#registerForm").onsubmit = async (e) => {
   e.preventDefault(); const f = new FormData(e.target);
-  const body = Object.fromEntries(["role", "name", "email", "phone", "area", "shopName", "proofLink", "password"].map((k) => [k, f.get(k)]));
+  const body = Object.fromEntries(["role", "name", "email", "phone", "area", "shopName", "proofLink", "password"].map((k) => [k, f.get(k)])); body.whatsappOptIn = f.get("whatsappOptIn") === "on";
   body.dayRate = Number(f.get("dayRate"));
   try { await finishAuth(await api("/api/auth/register", body), body.role === "admin" ? "Admin account created." : "Account created. Profile is Pending admin approval."); }
   catch (err) { authMsg("⚠ " + err.message); }

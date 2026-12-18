@@ -25,7 +25,7 @@ test("CORS preflight OPTIONS returns 200 with restricted headers and no state ch
   assert.equal(res.body, "");
   assert.equal(res.headers["access-control-allow-origin"], "https://muhurat.amplify.app");
   assert.equal(res.headers["access-control-allow-methods"], "GET,POST,OPTIONS");
-  assert.equal(res.headers["access-control-allow-headers"], "content-type,idempotency-key,x-demo-session,authorization");
+  assert.equal(res.headers["access-control-allow-headers"], "content-type,idempotency-key,x-demo-session,authorization,x-razorpay-signature");
   assert.equal(res.headers["access-control-max-age"], "300");
   // Preflight must not touch persistence or Bedrock.
   assert.equal(loads, 0);

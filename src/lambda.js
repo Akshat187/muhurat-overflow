@@ -29,14 +29,14 @@ const corsPreflight = () => ({
     "cache-control": "no-store",
     "access-control-allow-origin": process.env.ALLOWED_ORIGIN || "https://muhurat.amplify.app",
     "access-control-allow-methods": "GET,POST,OPTIONS",
-    "access-control-allow-headers": "content-type,idempotency-key,x-demo-session,authorization",
+    "access-control-allow-headers": "content-type,idempotency-key,x-demo-session,authorization,x-razorpay-signature",
     "access-control-max-age": "300",
   },
   body: "",
 });
 
 const MUTATING = new Set([
-  "/api/auth/register", "/api/auth/login", "/api/auth/logout",
+  "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/otp/request", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/webhook", "/api/payments/refund", "/api/payouts/mark-paid", "/api/notifications/mark-sent",
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);

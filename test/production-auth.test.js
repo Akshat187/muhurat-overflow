@@ -168,7 +168,7 @@ test("snapshot persistence keeps accounts and old demo snapshots restore", () =>
   assert.equal(old.users.size, 0);
   assert.equal(old.sessions.size, 0);
   assert.deepEqual(old.audit, []);
-  assert.ok(serializeStore(old).includes('"version":2'));
+  assert.ok(serializeStore(old).includes('"version":3'));
 });
 
 test("judge demo seed still works and is labelled", () => {
@@ -194,8 +194,8 @@ test("demo fallback fail-safe: real account actions never run on demo data", asy
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   assert.match(html, /Illustration \(example data, not live bookings\)/);
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
-  assert.match(readme, /vfzohen65o/);
-  assert.match(readme, /Tests \*\*92\/92\*\*/);
+  assert.match(readme, /moql8yxh8y/);
+  assert.match(readme, /Tests \*\*99\/99\*\*/);
 });
 
 test("proofLink server validation: https only, javascript: rejected", () => {

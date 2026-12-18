@@ -10,10 +10,16 @@ import { audit, authenticate, ensureAuthStore, loginUser, logoutUser, publicUser
 import { parseWithFallback } from "./aws-plan.js";
 import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
+import { backupExport, createPaymentOrder, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
+  handleRazorpayWebhook, loginWithOtp, markNotificationSent, markPayoutPaid, monitoring,
+  providerStatus, requestOtp, setWhatsappOptIn, travelMatch, verifyOtp } from "./production.js";
 
 export const DEMO_DATE = "2026-12-25";
 const POST_ROUTES = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout",
+  "/api/auth/otp/request", "/api/auth/otp/login", "/api/auth/otp/verify", "/api/auth/whatsapp-opt-in",
+  "/api/payments/order", "/api/payments/webhook", "/api/payments/refund", "/api/payouts/mark-paid",
+  "/api/notifications/mark-sent", "/api/travel/match",
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability",
   "/api/jobs/run",
@@ -24,8 +30,9 @@ export function createApi(options = {}) {
   function seed() {
     const prior = store ? ensureAuthStore(store) : null;
     const users = prior?.users, sessions = prior?.sessions, auditLog = prior?.audit, userSeq = prior?.userSeq;
+    const prod = prior ? { otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq } : null;
     store = seedDemoVendors(createStore());
-    if (users) { store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; }
+    if (users) { store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; Object.assign(store, prod); }
     const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", pricePer: 5000, _today: "2026-12-17" };
     addBooking(store, { ...base, vendorId: "demo-salon-a", vendor: "Salon A (demo)", slot: "10:00", count: 2 }, "seed-a");
     addBooking(store, { ...base, vendorId: "demo-salon-b", vendor: "Salon B (demo)", slot: "13:00", count: 2 }, "seed-b");
@@ -33,7 +40,7 @@ export function createApi(options = {}) {
   if (options.snapshot) store = restoreStore(options.snapshot);
   else if (options.store) store = options.store;
   else seed();
-  ensureAuthStore(store);
+  ensureAuthStore(store); ensureProductionStore(store);
   const bedrockOn = options.bedrock ?? process.env.USE_BEDROCK === "1";
 
   const artists = () => [
@@ -53,10 +60,15 @@ export function createApi(options = {}) {
     pilot: { city: "Hyderabad", salons: "5-10", demoSeedLabelled: true },
     backend: {
       mode: options.mode || "local",
-      bedrock: bedrockOn, auth: true, payments: false, paymentSimulation: true,
+      bedrock: bedrockOn, auth: true, payments: providerStatus().razorpay.configured, paymentSimulation: true, providers: providerStatus(),
       services: ["Amplify", "API Gateway", "Lambda", "DynamoDB",
         ...(bedrockOn ? ["Bedrock Nova Micro"] : []), "EventBridge Scheduler"],
     },
+    production: actor?.role === "admin" ? monitoring(store) : null,
+    payments: actor ? store.payments.filter((x) => actor.role === "admin" || x.createdBy === actor.id) : [],
+    payouts: actor?.role === "admin" ? store.payouts : store.payouts.filter((x) => x.artistId === actor?.id),
+    refunds: actor?.role === "admin" ? store.refunds : [],
+    notifications: actor?.role === "admin" ? store.notifications.slice(-100).reverse() : store.notifications.filter((x) => x.userId === actor?.id),
     categories: CATEGORIES, availability: store.availability || {}, artists: artists(),
     demoDate: DEMO_DATE,
   });
@@ -112,6 +124,16 @@ export function createApi(options = {}) {
         requireUser(actor);
         return ok(200, { user: publicUser(actor, store), state: state(actor) });
       }
+      if (path === "/api/admin/backup") {
+        if (verb !== "GET") return methodNotAllowed(["GET"]);
+        requireRole(actor, ["admin"]);
+        return ok(200, backupExport(store, actor, serializeStore));
+      }
+      if (path === "/api/admin/monitoring") {
+        if (verb !== "GET") return methodNotAllowed(["GET"]);
+        requireRole(actor, ["admin"]);
+        return ok(200, monitoring(store));
+      }
       if (path === "/api/admin/audit") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
         requireRole(actor, ["admin"]);
@@ -122,7 +144,43 @@ export function createApi(options = {}) {
         return ok(404, { error: "NOT_FOUND", message: "Route not found" });
       if (verb !== "POST") return methodNotAllowed(["POST"]);
 
+      if (path === "/api/auth/otp/request") return ok(200, requestOtp(store, body));
+      if (path === "/api/auth/otp/verify") {
+        const v = verifyOtp(store, body);
+        if (actor && actor.phone === v.phone) actor.phoneVerifiedAt = new Date().toISOString();
+        return ok(200, { verified: true, purpose: v.purpose });
+      }
+      if (path === "/api/auth/otp/login") {
+        const session = loginWithOtp(store, body);
+        return ok(200, { user: publicUser(session.user, store), token: session.token, expiresAt: session.expiresAt, state: state(session.user) });
+      }
+      if (path === "/api/auth/whatsapp-opt-in") {
+        requireUser(actor);
+        return ok(200, { ...setWhatsappOptIn(store, actor, body.optIn), state: state(actor) });
+      }
+      if (path === "/api/payments/order") {
+        assertPoolSalon(actor, body.poolId, body.vendorId);
+        return ok(201, { payment: createPaymentOrder(store, actor, body), state: state(actor) });
+      }
+      if (path === "/api/payments/webhook") {
+        const payment = handleRazorpayWebhook(store, body, normalizedHeaders["x-razorpay-signature"]);
+        return ok(200, { ok: true, payment });
+      }
+      if (path === "/api/payments/refund") {
+        requireRole(actor, ["admin"]);
+        return ok(201, { refund: createRefundRecord(store, actor, body), state: state(actor) });
+      }
+      if (path === "/api/payouts/mark-paid") {
+        requireRole(actor, ["admin"]);
+        return ok(200, { payout: markPayoutPaid(store, actor, body), state: state(actor) });
+      }
+      if (path === "/api/notifications/mark-sent") {
+        requireRole(actor, ["admin"]);
+        return ok(200, { notification: markNotificationSent(store, actor, body.notificationId), state: state(actor) });
+      }
+      if (path === "/api/travel/match") return ok(200, travelMatch(store, body));
       if (path === "/api/auth/register") {
+        if (process.env.OTP_REQUIRED === "1") verifyOtp(store, { phone: body.phone, code: body.otpCode, purpose: "register" });
         const user = registerUser(store, body, actor);
         const session = loginUser(store, { email: body.email, password: body.password });
         return ok(201, { user: publicUser(user, store), token: session.token, expiresAt: session.expiresAt, state: state(user) });
@@ -159,9 +217,9 @@ export function createApi(options = {}) {
         if (!normalizedHeaders["x-demo-session"]) requireRole(actor, ["admin"]);
         if (path === "/api/seed") seed();
         else {
-          const users = store.users, sessions = store.sessions, auditLog = store.audit, userSeq = store.userSeq;
+          const users = store.users, sessions = store.sessions, auditLog = store.audit, userSeq = store.userSeq, prod = { otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq };
           store = seedDemoVendors(createStore());
-          store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq;
+          store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; Object.assign(store, prod);
         }
         audit(store, actor, path === "/api/seed" ? "demo_seed_reset" : "demo_reset", null, { demo: true });
         return ok(200, state(actor));
@@ -192,6 +250,9 @@ export function createApi(options = {}) {
         const vendorId = decodeURIComponent(vendorReview[1]);
         const vendor = reviewVendor(store, vendorId, vendorReview[2] === "approve");
         audit(store, actor, vendorReview[2] === "approve" ? "vendor_approved" : "vendor_rejected", vendorId);
+        const owner = [...store.users.values()].find((u) => u.vendorId === vendorId);
+        if (owner) enqueueWhatsapp(store, { user: owner, template: "vendor_review",
+          message: `Muhurat Overflow: your ${vendor.type} profile is ${vendor.status}. Open https://muhurat.amplify.app`, target: vendorId });
         return ok(200, { vendor, state: state(actor) });
       }
       if (path === "/api/parse") {
@@ -229,6 +290,9 @@ export function createApi(options = {}) {
         assertArtistOwnership(actor, body.artistId, body.poolId);
         const pool = respondAssignment(store, body.poolId, body.artistId, path === "/api/accept");
         audit(store, actor, path === "/api/accept" ? "artist_accepted" : "artist_rejected", body.poolId, { artistId: body.artistId, status: pool.status });
+        for (const b of pool.bookings) { const owner = store.users.get(b.ownerUserId);
+          if (owner) enqueueWhatsapp(store, { user: owner, template: "assignment_update",
+            message: `Muhurat Overflow pool ${pool.date} ${pool.area}: artist ${pool.assignment?.artist?.name || "pending"}, status ${pool.status}.`, target: pool.id }); }
         return ok(200, pool);
       }
       if (path === "/api/jobs/run") {
@@ -250,7 +314,7 @@ export function createApi(options = {}) {
     state,
     seed,
     snapshot: () => serializeStore(store),
-    restore: (snapshot) => { store = restoreStore(snapshot); ensureAuthStore(store); },
+    restore: (snapshot) => { store = restoreStore(snapshot); ensureAuthStore(store); ensureProductionStore(store); },
     get store() { return store; },
   };
 }

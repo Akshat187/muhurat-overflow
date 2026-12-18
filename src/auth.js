@@ -63,7 +63,7 @@ export function publicUser(user, store = null) {
     vendorId: user.vendorId || null,
     vendorStatus: vendor?.status || null,
     artistId: user.role === "artist" ? user.id : null,
-    createdAt: user.createdAt,
+    createdAt: user.createdAt, whatsappOptIn: !!user.whatsappOptIn, phoneVerified: !!user.phoneVerifiedAt,
   };
 }
 
@@ -105,7 +105,8 @@ export function registerUser(store, input, actor = null) {
     area: data.area,
     city: "Hyderabad",
     password: hashPassword(data.password),
-    vendorId: null,
+    vendorId: null, whatsappOptIn: !!input.whatsappOptIn,
+    whatsappOptInAt: input.whatsappOptIn ? new Date().toISOString() : null,
     createdAt: new Date().toISOString(),
   };
   store.users.set(id, user);

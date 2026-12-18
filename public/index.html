@@ -252,7 +252,7 @@
   <section class="card saas auth-card">
     <p class="party-kicker">Hyderabad pilot · 5–10 salons</p>
     <h2>Real salon, artist and admin accounts</h2>
-    <p class="hint">Register once, then admin verifies your salon or artist profile. Demo seed stays labelled for judges. No OTP or real payment is claimed yet.</p>
+    <p class="hint">Register once, then admin verifies your salon or artist profile. Demo seed stays labelled for judges. OTP and Razorpay are provider-ready; if keys are absent the site says disabled and sends/takes nothing.</p>
     <div id="accountPanel" class="account-panel"></div>
     <div class="auth-grid">
       <form id="loginForm" class="auth-form">
@@ -260,6 +260,11 @@
         <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
         <label>Password<input name="password" type="password" autocomplete="current-password" required minlength="10"></label>
         <button type="submit" class="primary">Login</button>
+        <h3>OTP login</h3>
+        <label>Mobile<input id="otpPhone" inputmode="numeric" placeholder="9812345678"></label>
+        <label>OTP code<input id="otpCode" inputmode="numeric" maxlength="6" placeholder="6-digit code"></label>
+        <div class="hero-cta"><button type="button" id="otpRequestBtn">Request OTP</button><button type="button" id="otpLoginBtn" class="primary">Login with OTP</button></div>
+        <p class="hint" id="otpMsg">OTP is hashed, expires in 5 minutes. No SMS is sent unless provider keys are configured.</p>
       </form>
       <form id="registerForm" class="auth-form">
         <h3>Register</h3>
@@ -279,6 +284,7 @@
           <label>Day rate (₹)<input name="dayRate" type="number" min="1" value="6000"></label>
           <label>Maps / Instagram proof<input name="proofLink" type="url" placeholder="https://www.instagram.com/yourshop"></label>
         </div>
+        <label class="check"><input type="checkbox" name="whatsappOptIn"> WhatsApp updates opt-in (manual send only, no spam)</label>
         <label>Password (10+ characters)<input name="password" type="password" autocomplete="new-password" required minlength="10"></label>
         <button type="submit" class="primary">Create account</button>
         <p class="hint">Salon and artist accounts start Pending until admin approval.</p>
@@ -437,7 +443,12 @@
     <div class="dash-grid" id="adminSummary"></div><div class="live-panel" id="adminLive"></div><div class="chart-card"><h3 data-i18n="platformGrowth"></h3><div id="adminChart" class="bar-chart" aria-label="Pool activity chart"></div></div>
     <div id="adminFeeApproval"></div>
     <h3 data-i18n="adminPools"></h3><div id="adminPools"></div>
-    <h3 data-i18n="adminVerify"></h3><div id="adminVerify"></div><h3>Audit activity</h3><div id="adminAudit"></div>
+    <h3 data-i18n="adminVerify"></h3><div id="adminVerify"></div><h3>Payments, payouts and refunds</h3><div id="adminPayments"></div>
+    <h3>WhatsApp notification queue (opt-in, manual send)</h3><div id="adminNotifications"></div>
+    <h3>Travel matching</h3><div id="adminTravel"></div>
+    <h3>Backup and monitoring</h3><div id="adminMonitoring"></div>
+    <div class="hero-cta"><button type="button" id="adminBackupBtn" class="primary">Download backup JSON</button><button type="button" id="adminTravelBtn">Check route travel</button></div>
+    <h3>Audit activity</h3><div id="adminAudit"></div>
     <div class="hero-cta"><button type="button" data-go="vendor" data-i18n="reviewVerification"></button><button type="button" id="adminActivityBtn" data-i18n="viewActivity"></button><button type="button" id="adminSeedBtn" data-i18n="seed"></button><button type="button" class="ghost" id="adminResetBtn" data-i18n="reset"></button></div>
   </section>
 </section>

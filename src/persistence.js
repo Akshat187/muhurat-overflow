@@ -6,7 +6,7 @@
 import { defaultAvailability } from "./rules.js";
 export function serializeStore(store) {
   return JSON.stringify({
-    version: 2,
+    version: 3,
     pools: [...store.pools.entries()],
     idempotency: [...store.idempotency.entries()],
     trace: store.trace,
@@ -17,6 +17,9 @@ export function serializeStore(store) {
     sessions: [...(store.sessions || new Map()).entries()],
     audit: store.audit || [],
     userSeq: store.userSeq || 0,
+    otps: [...(store.otps || new Map()).entries()], payments: store.payments || [],
+    payouts: store.payouts || [], refunds: store.refunds || [],
+    notifications: store.notifications || [], productionSeq: store.productionSeq || 0,
   });
 }
 export function restoreStore(payload) {
@@ -34,5 +37,8 @@ export function restoreStore(payload) {
     sessions: new Map(data.sessions || []),
     audit: Array.isArray(data.audit) ? data.audit : [],
     userSeq: Number(data.userSeq) || 0,
+    otps: new Map(data.otps || []), payments: data.payments || [], payouts: data.payouts || [],
+    refunds: data.refunds || [], notifications: data.notifications || [],
+    productionSeq: Number(data.productionSeq) || 0,
   };
 }
