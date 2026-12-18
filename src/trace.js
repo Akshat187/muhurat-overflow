@@ -18,6 +18,9 @@ export const TRACE_SERVICES = {
   revised_fee_approved: "Lambda rules engine (salons approved revised fee)",
   accepted_pending_fee_approval: "Lambda rules engine (accepted, not confirmed)",
   assignment_confirmed: "Lambda rules engine (assignment confirmed)",
+  pool_cancelled: "Lambda rules engine (pool cancelled)",
+  pool_recovered: "Lambda rules engine (pool recovered)",
+  artist_unfilled: "Lambda rules engine (no eligible artist)",
   salon_committed_share: "Lambda rules engine (salon committed its share)",
 };
 // Trace tag: AI only reads language; every money/assignment event is rules.

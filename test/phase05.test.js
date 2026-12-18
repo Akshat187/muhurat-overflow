@@ -27,11 +27,11 @@ test("handler isolates sessions via persistence factory keys", async () => {
   assert.notEqual(sessionKey(UUID).PK.S, sessionKey("123e4567-e89b-42d3-a456-426614174001").PK.S);
   assert.ok(mk(sessionKey(UUID).PK.S));
 });
-test("honest state: no Bedrock service when off, flags false", () => {
+test("honest state: no Bedrock service when off, auth true payments false", () => {
   const st = createApi({ mode: "aws", bedrock: false }).state();
   assert.equal(st.mode, "live-aws");
   assert.equal(st.backend.bedrock, false);
-  assert.equal(st.backend.auth, false);
+  assert.equal(st.backend.auth, true);
   assert.equal(st.backend.payments, false);
   assert.ok(!st.backend.services.some((x) => /bedrock/i.test(x)));
   const on = createApi({ mode: "aws", bedrock: true }).state();
@@ -51,7 +51,7 @@ test("UI banner, share link, receipt, pricing note EN+HI", () => {
   assert.match(html, /demoBanner/); assert.match(html, /copyPoolLinkBtn/);
   assert.match(html, /printReceiptBtn/); assert.match(html, /poolReceipt/);
   assert.match(js, /urlParams\.get\("area"\)/); assert.match(js, /window\.print/);
-  assert.match(i18n, /Demo mode · demo data · no login · no payments/);
+  assert.match(i18n, /Live AWS backend · Hyderabad pilot real accounts · demo seed\/story is labelled illustration · no real payments yet/);
   assert.match(i18n, /डेमो मोड/);
   assert.match(i18n, /validated with one real artist/);
   assert.match(css, /@media print/);

@@ -36,7 +36,7 @@ export const server = http.createServer(async (req, res) => {
     const file = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
     if (file.includes("..")) return send(res, 400, "bad path", "text/plain");
     const data = await readFile(join(root, file));
-    send(res, 200, data, { ".html": "text/html", ".css": "text/css", ".js": "text/javascript" }[extname(file)] || "text/plain");
+    send(res, 200, data, { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".webp": "image/webp" }[extname(file)] || "text/plain");
   } catch (e) {
     if (e instanceof RuleError) return send(res, 422, { error: e.code, message: e.message });
     if (e.code === "ENOENT") return send(res, 404, "not found", "text/plain");

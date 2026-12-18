@@ -3,6 +3,8 @@ import { createDemoApi, backendLooksUnreachable } from "./demo-engine.js";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let pool = null, role = "demo-salon-c", lastState = null;
+let currentUser = null;
+let authToken = localStorage.getItem("muhurat-auth-token") || "";
 const qLang = new URLSearchParams(location.search).get("lang");
 let lang = qLang === "hi" || qLang === "en" ? qLang : (localStorage.getItem("muhurat-lang") === "hi" ? "hi" : "en");
 const t = () => STRINGS[lang];
@@ -59,24 +61,29 @@ const demoCall = (p, body) => {
   if (r.status >= 400) throw new Error(r.body.message || r.body.error || "Request failed");
   return r.body;
 };
+const needsLiveBackend = (p) => p.startsWith("/api/auth/") || Boolean(authToken || currentUser);
 const api = async (p, body) => {
-  if (demoApi) return demoCall(p, body);
+  if (demoApi) {
+    // Fail-safe: a real signed-in account must never act on demo data.
+    if (needsLiveBackend(p)) throw new Error("Live backend required for real accounts. Demo mode cannot perform this action.");
+    return demoCall(p, body);
+  }
   try {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 4000);
     let r;
     try {
-      r = await fetch(API_BASE + p, { method: body ? "POST" : "GET", headers: body ? { "content-type": "application/json", "x-demo-session": demoSession } : { "x-demo-session": demoSession }, body: body ? JSON.stringify(body) : undefined, signal: ctl.signal });
+      r = await fetch(API_BASE + p, { method: body ? "POST" : "GET", headers: { ...(body ? { "content-type": "application/json" } : {}), "x-demo-session": demoSession, ...(authToken ? { authorization: `Bearer ${authToken}` } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: ctl.signal });
     } finally { clearTimeout(timer); }
     const d = await r.json().catch(() => null);
     // Static hosting (Amplify zip, no backend yet): /api/* is 403/404/405,
     // or 200 with index.html. Switch once to the labelled demo engine and
     // replay THIS request so the first click also works, not only refresh.
-    if (backendLooksUnreachable(p, r.status, d)) return demoCall(p, body);
+    if (backendLooksUnreachable(p, r.status, d)) { if (needsLiveBackend(p)) throw new Error("Live backend required for real accounts. Please retry when it is reachable."); return demoCall(p, body); }
     if (!r.ok) throw new Error(d?.message || d?.error || "Request failed");
     return d;
   } catch (e) {
-    if (e.name === "AbortError" || e instanceof TypeError) return demoCall(p, body);
+    if (e.name === "AbortError" || e instanceof TypeError) { if (needsLiveBackend(p)) throw new Error("Live backend required for real accounts. Please retry when it is reachable."); return demoCall(p, body); }
     throw e;
   }
 };
@@ -105,25 +112,26 @@ function artistStatusText(p) {
   if (!a) return t().collectingNext;
   if (a.status === "accepted") return `${a.artist.name} — ${t().phaseConfirmed}. ${t().artistConfirmedNext}`;
   if (a.status === "accepted_pending_fee_approval") return `${a.artist.name} — ${t().acceptedPendingFee}`;
-  if (a.status === "unfilled") return t().noArtistNext;
+  if (a.status === "unfilled" || !a.artist) return t().noArtistNext;
   if ((a.rejectedBy || []).length) return `${t().backupArtist}: ${a.artist.name} — ${t().phaseInvited}. ${t().backupPendingNext}${a.feeApprovalRequired && !a.feeApproval?.approved ? " " + t().backupFeeNote(inr(a.guaranteeFee)) : ""}`;
   return `${t().primaryArtist}: ${a.artist.name} — ${t().phaseInvited}. ${t().artistPendingNext} ${t().backupArtist}: ${t().notAssigned}.`;
 }
 function renderVendors(vendors) {
-  const bookable = vendors.filter((v) => v.status === "approved" || v.status === "demo");
+  let bookable = vendors.filter((v) => v.status === "approved" || v.status === "demo");
+  if (currentUser?.role === "salon") bookable = bookable.filter((v) => v.id === currentUser.vendorId);
   const sel = $("#vendorSelect"), keep = sel.value;
   sel.innerHTML = bookable.map((v) =>
     `<option value="${esc(v.id)}">${esc(v.shopName)}${v.verified ? " ✓" : ""}</option>`).join("");
   if (bookable.some((v) => v.id === keep)) sel.value = keep;
   else if (bookable.some((v) => v.id === role)) sel.value = role;
-  $("#adminHint").hidden = role === "admin";
+  $("#adminHint").hidden = currentUser?.role === "admin";
   const vendorImgs=["assets/salon-room.webp","assets/bride-detail.webp","assets/kit.webp"];
   $("#vendorList").innerHTML = vendors.map((v,i) => `
     <li class="salon-card"><img class="salon-photo" src="${vendorImgs[i%vendorImgs.length]}" alt="Beauty salon and makeup work">
       <div class="vhead"><b>${esc(v.shopName)}</b>${badgeFor(v)}</div>
       <div class="vmeta">${esc(v.area)} · ${esc(v.type)} · ${esc(v.workType)}${v.dayRate ? ` · ${inr(v.dayRate)}${t().perDay}` : ""} · ${t().phoneMasked}: ${esc(v.phoneMasked)}
       ${v.proofLink ? ` · <a href="${esc(v.proofLink)}" target="_blank" rel="noopener noreferrer">Maps/Instagram</a>` : ""}</div>
-      ${v.status === "pending" && role === "admin" ? `<div class="vactions">
+      ${v.status === "pending" && currentUser?.role === "admin" ? `<div class="vactions">
         <button type="button" class="primary" data-approve="${esc(v.id)}">${t().approve}</button>
         <button type="button" class="danger" data-reject-vendor="${esc(v.id)}">${t().rejectVendor}</button></div>` : ""}
     </li>`).join("");
@@ -151,7 +159,7 @@ function feeApprovalBanner(p) {
 function bindFeeApproval() {
   document.querySelectorAll("[data-approve-fee]").forEach((b) => b.onclick = async () => {
     try {
-      await withBusy(b, "…", () => api("/api/approve-fee", { poolId: pool.id }));
+      await withBusy(b, "…", () => api("/api/approve-fee", { poolId: pool.id, vendorId: currentUser?.role === "salon" ? currentUser.vendorId : undefined }));
       setMsg(t().feeApprovedMsg); await refresh();
     } catch (e) { setMsg("⚠ " + e.message); }
   });
@@ -187,20 +195,37 @@ function livePanel(p, fee, split) {
   const stage = !p || p.counter < p.threshold ? 1 : a?.status === "accepted" ? 4 : a?.status === "accepted_pending_fee_approval" ? 3 : 2;
   const steps = [
     ["Pool collecting", p ? `${p.counter}/${p.threshold} bookings · ${p.area}` : "Waiting for bookings"],
-    ["Artist invited", a ? `${a.artist.name} · ${t().assignStatus[a.status] || a.status}` : "At 6/6, Priya is invited"],
-    ["Backup ready", (a?.rejectedBy || []).length ? "Neha stepped in · fee approval protects salons" : "Neha ready if Priya rejects"],
+    ["Artist invited", a?.artist ? `${a.artist.name} · ${t().assignStatus[a.status] || a.status}` : a ? "No eligible artist yet" : "At 6/6, an approved available artist is invited"],
+    ["Backup ready", (a?.rejectedBy || []).length ? "Backup stepped in · fee approval protects salons" : "Backup ready if the first artist rejects"],
     ["Confirmed route", a?.status === "accepted" ? "10 AM → 1 PM → 4 PM" : "Confirmed after artist accepts"],
   ].map(([title, sub], i) => `<div class="assign-step ${i < stage ? "done" : ""}"><span class="assign-dot">${i < stage ? "✓" : i + 1}</span><div><b>${esc(title)}</b><small>${esc(sub)}</small></div></div>`).join("");
   return `<div class="live-box"><h3>Pool calendar</h3><div class="calendar-head"><span>${esc(fmtDate(date))}</span><span>${p ? p.counter + "/" + p.threshold : "0/6"}</span></div><div class="calendar-grid">${cells}</div></div>
   <div class="live-box"><h3>Artist fee split · ${inr(fee)}</h3>${rows}<p class="hint">Rules decide the split. No advance payment in demo.</p></div>
   <div class="live-box"><h3>Assignment</h3><div class="assign-flow">${steps}</div></div>`;
 }
+function accountHtml() {
+  if (!currentUser) return `<p><b>Not logged in.</b> Login or register for the Hyderabad pilot. Demo seed remains labelled.</p><button type="button" class="primary" data-account-go="auth">Login / Register</button>`;
+  return `<p><b>${esc(currentUser.name)}</b> · ${esc(currentUser.role)} · ${esc(currentUser.area)}, Hyderabad<br>
+    <small>${esc(currentUser.email)} · ${esc(currentUser.phoneMasked)}${currentUser.vendorId ? ` · Profile: ${esc(currentUser.vendorStatus || "pending")}` : ""}</small></p>
+    <div class="hero-cta"><button type="button" class="primary" data-account-go="${currentUser.role === "admin" ? "admin" : currentUser.role}">Open my dashboard</button>
+    <button type="button" data-logout="1">Logout</button></div>`;
+}
+function renderAccount() {
+  ["#accountPanel", "#salonAccount", "#artistAccount", "#adminAccount"].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = accountHtml(); });
+  const btn = $("#accountBtn");
+  if (btn) btn.textContent = currentUser ? `${currentUser.name.split(" ")[0]} · ${currentUser.role}` : t().loginDemo;
+  document.querySelectorAll("[data-account-go]").forEach((b) => b.onclick = () => showView(b.dataset.accountGo));
+  document.querySelectorAll("[data-logout]").forEach((b) => b.onclick = async () => {
+    try { const r = await api("/api/auth/logout", {}); authToken = ""; localStorage.removeItem("muhurat-auth-token"); currentUser = null; render(r.state); setMsg("Logged out."); showView("auth"); }
+    catch (e) { setMsg("⚠ " + e.message); }
+  });
+}
 function renderDashboards(state) {
   const pools = state.pools || [], vendors = state.vendors || [], trace = state.trace || [];
   const p = pools[0] || null;
   const card = (v, label) => `<div class="dash-card"><b>${esc(v)}</b><span>${esc(label)}</span></div>`;
   // Salon: show the selected demo salon, else first salon with bookings (real state).
-  const salonId = p && p.bookings.some((x) => x.vendorId === role) ? role : (p?.bookings[0]?.vendorId || role);
+  const salonId = currentUser?.role === "salon" ? currentUser.vendorId : (p && p.bookings.some((x) => x.vendorId === role) ? role : (p?.bookings[0]?.vendorId || role));
   const mine = p ? p.bookings.filter((x) => x.vendorId === salonId) : [];
   const myCount = mine.reduce((n, x) => n + x.count, 0);
   const myGross = mine.reduce((n, x) => n + x.count * x.pricePer, 0);
@@ -248,14 +273,14 @@ function renderDashboards(state) {
   const routeCount = a ? a.route.reduce((n, r) => n + r.count, 0) : 0;
   $("#artistOffer").innerHTML = a
     ? `<p><b>${esc(t().artistOfferSummary(routeCount, a.route.length))}</b> · ${esc(fmtDate(p.date))} · ${esc(p.area)}</p>
-       <div class="dash-grid">${card(inr(a.guaranteeFee), t().fullDayGuarantee)}${card(routeCount, t().makeupsLabel)}${card(a.route.length, t().locationsLabel)}${card(a.artist.name, t().artist)}${card(t().assignStatus[a.status] || a.status, t().status)}${card(fmtDate(p.date), t().date)}</div>
+       <div class="dash-grid">${card(inr(a.guaranteeFee), t().fullDayGuarantee)}${card(routeCount, t().makeupsLabel)}${card(a.route.length, t().locationsLabel)}${card(a.artist?.name || "No artist yet", t().artist)}${card(t().assignStatus[a.status] || a.status, t().status)}${card(fmtDate(p.date), t().date)}</div>
        <ol class="route">${a.route.map((r) => `<li><b>${esc(r.slot)}</b><span>${esc(r.vendor)} ×${r.count}</span></li>`).join("")}</ol>
        <p class="hint">${esc(t().artistTravel)}</p>
        ${a.feeApprovalRequired && !a.feeApproval?.approved ? `<p class="hint">⚠ ${esc(t().backupFeeNote(inr(a.guaranteeFee)))}</p>` : ""}`
     : `<p class="hint">${esc(t().artistWaiting)}${p ? ` (${p.counter}/${p.threshold})` : ""}</p>`;
-  $("#artistDashActions").hidden = !(a && a.status === "awaiting_accept");
+  $("#artistDashActions").hidden = !(a?.artist && a.status === "awaiting_accept");
   $("#artistCommitments").innerHTML = a && a.status === "accepted"
-    ? `<ul class="dash-list"><li>${esc(t().phaseConfirmed)} — ${esc(t().commitmentsYes(a.artist.name, inr(a.guaranteeFee)))}</li></ul>`
+    ? `<ul class="dash-list"><li>${esc(t().phaseConfirmed)} — ${esc(t().commitmentsYes(a.artist?.name || "Artist", inr(a.guaranteeFee)))}</li></ul>`
     : a && a.status === "accepted_pending_fee_approval"
       ? `<ul class="dash-list"><li>${esc(t().acceptedPendingFee)}</li></ul>`
       : `<p class="hint">${esc(t().commitmentsNone)}</p>`;
@@ -274,15 +299,18 @@ function renderDashboards(state) {
   });
   // Artist availability calendar (demo toggles, 25 Dec).
   const avail = state.availability || {};
-  $("#artistAvailability").innerHTML = (state.artists || [{ id: "priya", name: "Priya (demo artist)" }, { id: "neha", name: "Neha (demo backup)" }]).map((artist) => {
-    const slots = avail[artist.id]?.["2026-12-25"] || ["10:00", "13:00", "16:00"];
-    return `<div class="avail-row"><b>${esc(artist.name)}</b><div class="avail-slots">${["10:00", "13:00", "16:00"].map((slot) =>
+  const visibleArtists = (state.artists || [{ id: "priya", name: "Priya (demo artist)" }, { id: "neha", name: "Neha (demo backup)" }])
+    .filter((artist) => !currentUser || currentUser.role === "admin" || artist.id === currentUser.id || artist.demo);
+  $("#artistAvailability").innerHTML = visibleArtists.map((artist) => {
+    const date = artist.demo ? "2026-12-25" : "2026-12-27";
+    const slots = avail[artist.id]?.[date] || (artist.demo ? ["10:00", "13:00", "16:00"] : []);
+    return `<div class="avail-row"><b>${esc(artist.name)}</b><label class="hint">Date <input type="date" data-avail-date="${esc(artist.id)}" value="${date}"></label><div class="avail-slots">${["10:00", "13:00", "16:00"].map((slot) =>
       `<label class="check"><input type="checkbox" data-avail-artist="${esc(artist.id)}" value="${slot}" ${slots.includes(slot) ? "checked" : ""}> ${slot}</label>`).join("")}</div>
       <button type="button" data-avail-save="${esc(artist.id)}">${esc(t().availSave)}</button></div>`;
   }).join("");
   document.querySelectorAll("[data-avail-save]").forEach((b) => b.onclick = async () => {
     const slots = [...document.querySelectorAll(`[data-avail-artist="${b.dataset.availSave}"]:checked`)].map((x) => x.value);
-    try { await withBusy(b, "…", () => api("/api/availability", { artistId: b.dataset.availSave, date: "2026-12-25", slots })); setMsg(t().availSaved); await refresh(); }
+    try { await withBusy(b, "…", () => api("/api/availability", { artistId: b.dataset.availSave, date: document.querySelector(`[data-avail-date="${b.dataset.availSave}"]`)?.value || "2026-12-27", slots })); setMsg(t().availSaved); await refresh(); }
     catch (e) { setMsg("⚠ " + e.message); }
   });
   const pending = vendors.filter((v) => v.status === "pending");
@@ -298,15 +326,33 @@ function renderDashboards(state) {
   ["#salonLive", "#artistLive", "#adminLive"].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = panel; });
   animateCounters(document);
   $("#adminPools").innerHTML = pools.length
-    ? `<ul class="dash-list">${pools.map((x) => `<li><b>${esc(x.area)}</b> · ${esc(fmtDate(x.date))} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.status] || x.status)}<br>${esc(t().primaryArtist)}: ${x.assignment ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().backupArtist)}: ${(x.assignment?.rejectedBy || []).length ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().adminGuarantee)}: ${inr(x.assignment?.guaranteeFee ?? 4500)}</li>`).join("")}</ul>`
+    ? `<ul class="dash-list">${pools.map((x) => `<li><b>${esc(x.area)}</b> · ${esc(fmtDate(x.date))} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.status] || x.status)}<br>${esc(t().primaryArtist)}: ${x.assignment?.artist ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().backupArtist)}: ${(x.assignment?.rejectedBy || []).length ? esc(x.assignment.artist?.name || t().notAssigned) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().adminGuarantee)}: ${inr(x.assignment?.guaranteeFee ?? 4500)}</li>`).join("")}</ul>`
     : `<p class="hint">${esc(t().poolEmpty)}</p>`;
-  $("#adminVerify").innerHTML = pending.length
-    ? `<ul class="dash-list">${pending.map((v) => `<li><b>${esc(v.shopName)}</b> · ${esc(v.area)} · ${esc(t().badgePending)}</li>`).join("")}</ul>`
-    : `<p class="hint">${esc(t().noEvents)}</p>`;
+  $("#adminVerify").innerHTML = currentUser?.role !== "admin"
+    ? `<p class="hint">Login as admin to approve salon and artist profiles.</p>`
+    : pending.length
+      ? `<ul class="dash-list">${pending.map((v) => `<li><b>${esc(v.shopName)}</b> · ${esc(v.area)} · ${esc(v.type)} · ${esc(t().badgePending)} <button type="button" class="primary" data-admin-approve="${esc(v.id)}">Approve</button> <button type="button" class="danger" data-admin-reject="${esc(v.id)}">Reject</button></li>`).join("")}</ul>`
+      : `<p class="hint">No pending Hyderabad pilot applications.</p>`;
+  document.querySelectorAll("[data-admin-approve]").forEach((b) => b.onclick = () => review(b.dataset.adminApprove, true, b));
+  document.querySelectorAll("[data-admin-reject]").forEach((b) => b.onclick = () => review(b.dataset.adminReject, false, b));
+  const auditEl = $("#adminAudit");
+  if (auditEl) auditEl.innerHTML = currentUser?.role === "admin" && state.audit?.length
+    ? `<ul class="dash-list">${state.audit.slice(0, 12).map((x) => `<li><b>${esc(x.action)}</b> · ${esc(x.actorRole)} · ${esc(x.target || "")}<br><small>${esc(x.at)}</small></li>`).join("")}</ul>`
+    : `<p class="hint">Audit activity is visible only to a logged-in admin.</p>`;
+  const controls = $("#poolControls");
+  if (controls) {
+    controls.innerHTML = !p ? "" : ["cancelled", "released", "unfilled"].includes(p.status)
+      ? `<button type="button" class="primary" data-pool-recover="1">Recover pool</button>`
+      : p.status !== "confirmed" ? `<button type="button" class="danger" data-pool-cancel="1">Cancel pool</button>` : "";
+    const cancelBtn = controls.querySelector("[data-pool-cancel]");
+    if (cancelBtn) cancelBtn.onclick = async () => { try { const r = await api("/api/pools/cancel", { poolId: p.id }); render(r.state); setMsg("Pool cancelled."); } catch (e) { setMsg("⚠ " + e.message); } };
+    const recoverBtn = controls.querySelector("[data-pool-recover]");
+    if (recoverBtn) recoverBtn.onclick = async () => { try { const r = await api("/api/pools/recover", { poolId: p.id }); render(r.state); setMsg("Pool recovered."); } catch (e) { setMsg("⚠ " + e.message); } };
+  }
 }
 function render(state) {
   document.body.classList.remove("is-loading");
-  state = { pools: [], vendors: [], trace: [], ...state }; lastState = state; pool = state.pools[0] || null;
+  state = { pools: [], vendors: [], trace: [], ...state }; lastState = state; pool = state.pools[0] || null; if ("me" in state) currentUser = state.me; renderAccount();
   const mode = state.backend?.mode || (demoApi ? "demo-browser" : "local");
   $("#backendMode").textContent = mode === "aws" || mode === "aws-lambda-memory" ? "🟢 " + t().backendLive
     : mode === "demo-browser" ? "🟡 " + t().backendDemo : "⚪ " + t().backendLocal;
@@ -376,7 +422,7 @@ function render(state) {
   $("#assignCard").hidden = !a; if (!a) return;
   const totals = a.split.reduce((s, x) => ({ revenue: s.revenue + x.revenue, feeShare: s.feeShare + x.feeShare, keeps: s.keeps + x.keeps }), { revenue: 0, feeShare: 0, keeps: 0 });
   $("#assign").innerHTML = `
-    <p><b>${esc(a.artist.name)}</b> · ${t().status}: <b>${esc(t().assignStatus[a.status] || a.status)}</b> · ${t().fullDayGuarantee} ${inr(a.guaranteeFee)}</p>
+    <p><b>${esc(a.artist?.name || "No eligible artist yet")}</b> · ${t().status}: <b>${esc(t().assignStatus[a.status] || a.status)}</b> · ${t().fullDayGuarantee} ${inr(a.guaranteeFee)}</p>
     ${feeApprovalBanner(pool)}
     <p><b>${t().route}</b></p>
     <ol class="route">${a.route.map((r) => `<li><b>${esc(r.slot)}</b><span>${esc(r.vendor)} ×${r.count}</span></li>`).join("")}</ol>
@@ -393,7 +439,7 @@ function render(state) {
         <td data-label="${t().feeShare}">${inr(totals.feeShare)}</td>
         <td data-label="${t().keeps}">${inr(totals.keeps)}</td></tr></tfoot>
     </table></div>`;
-  $("#artistActions").style.display = a.status === "awaiting_accept" ? "flex" : "none";
+  $("#artistActions").style.display = a.artist && a.status === "awaiting_accept" ? "flex" : "none";
   bindFeeApproval();
 }
 async function refresh() { render(await api("/api/state")); }
@@ -465,7 +511,7 @@ $("#dateInput").addEventListener("change", updateDateHint);
 // ---- Pool-first views: pool is home; vendor + find are separate pages ----
 let view = "pool", budget = 15000, lastFind = null;
 function showView(name, push = true) {
-  view = ["pool", "vendor", "find", "how", "salon", "artist", "admin"].includes(name) ? name : "pool";
+  view = ["pool", "vendor", "find", "how", "salon", "artist", "admin", "auth"].includes(name) ? name : "pool";
   document.body.dataset.view = view;
   document.querySelectorAll("[data-view]").forEach((el) => { el.hidden = el.dataset.view !== view; });
   document.querySelectorAll("[data-view-link]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.viewLink === view)));
@@ -480,7 +526,7 @@ document.querySelectorAll("[data-go-add]").forEach((b) => b.onclick = () => { sh
 document.querySelectorAll("[data-bottom]").forEach((b) => b.onclick = () => {
   document.querySelectorAll("[data-bottom]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
   const k = b.dataset.bottom;
-  if (k === "profile") showView("salon");
+  if (k === "profile") showView(currentUser ? (currentUser.role === "admin" ? "admin" : currentUser.role) : "auth");
   else if (k === "bookings") { showView("pool"); $("#addCard").scrollIntoView({ behavior: "smooth" }); }
   else if (k === "pools") { showView("pool"); $("#poolCard").scrollIntoView({ behavior: "smooth" }); }
   else showView("pool");
@@ -586,6 +632,24 @@ $("#routeBtn").onclick = () => {
   });
   $("#routeResult").innerHTML = `<p><b>${legs.every((l) => l.ok) ? t().routeOk : t().routeBad}</b></p>` +
     legs.map((l) => `<p class="hint">${esc(t().routeLeg(l.from, l.to, l.work, l.travel, l.slack))}</p>`).join("");
+};
+const authMsg = (m) => { const el = $("#authMsg"); if (el) el.textContent = m || ""; toast(m); };
+async function finishAuth(result, message) {
+  authToken = result.token; localStorage.setItem("muhurat-auth-token", authToken);
+  currentUser = result.user; render(result.state); authMsg(message);
+  showView(currentUser.role === "admin" ? "admin" : currentUser.role);
+}
+$("#loginForm").onsubmit = async (e) => {
+  e.preventDefault(); const f = new FormData(e.target);
+  try { await finishAuth(await api("/api/auth/login", { email: f.get("email"), password: f.get("password") }), "Login successful."); }
+  catch (err) { authMsg("⚠ " + err.message); }
+};
+$("#registerForm").onsubmit = async (e) => {
+  e.preventDefault(); const f = new FormData(e.target);
+  const body = Object.fromEntries(["role", "name", "email", "phone", "area", "shopName", "proofLink", "password"].map((k) => [k, f.get(k)]));
+  body.dayRate = Number(f.get("dayRate"));
+  try { await finishAuth(await api("/api/auth/register", body), body.role === "admin" ? "Admin account created." : "Account created. Profile is Pending admin approval."); }
+  catch (err) { authMsg("⚠ " + err.message); }
 };
 applyLang(lang);
 showView(location.hash.slice(1) || "pool", false);

@@ -70,6 +70,7 @@ export function createDemoApi() {
     categories: { "party-makeup": { label: "Party Makeup", threshold: 6, guaranteeFee: 4500, slotCapacity: 2, slots: SLOTS, live: true } },
     demoDate: "2026-12-25",
     availability, artists: ARTISTS,
+    me: null, audit: [], pilot: { city: "Hyderabad", salons: "5-10", demoSeedLabelled: true },
     backend: { mode: "demo-browser", bedrock: false, auth: false, payments: false, paymentSimulation: true, services: ["Amplify (live)", "API Gateway + Lambda + DynamoDB + Bedrock + EventBridge (AWS backend)"] },
   });
   function seed() {
@@ -174,6 +175,7 @@ export function createDemoApi() {
     state,
     handle(method, path, body = {}) {
       try {
+        if (path.startsWith("/api/auth/")) return { status: 503, body: { error: "AUTH_BACKEND_UNAVAILABLE", message: "Accounts need the live backend. Demo mode cannot log you in." } };
         if (path === "/api/state" || path === "/healthz") return { status: 200, body: path === "/healthz" ? { ok: true, service: "muhurat-overflow-demo" } : state() };
         if (path === "/api/seed") { seed(); return { status: 200, body: state() }; }
         if (path === "/api/reset") { seed(); pool.bookings = []; pool.commitments = []; pool.status = "open"; pool.assignment = null; pool.triggerCount = 0; trace = []; return { status: 200, body: state() }; }
@@ -186,6 +188,8 @@ export function createDemoApi() {
           push("booking_removed", { pool: pool.id, vendor: body.vendorId, count: removed.count });
           return { status: 200, body: { pool: pubPool(), state: state() } };
         }
+        if (path === "/api/pools/cancel") { pool.status = "cancelled"; if (pool.assignment) pool.assignment.phase = "CANCELLED"; push("pool_cancelled", { pool: pool.id }); return { status: 200, body: { pool: pubPool(), state: state() } }; }
+        if (path === "/api/pools/recover") { pool.status = counter() >= 6 ? "assigned" : "open"; if (counter() < 6) { pool.assignment = null; pool.triggerCount = 0; } push("pool_recovered", { pool: pool.id }); return { status: 200, body: { pool: pubPool(), state: state() } }; }
         if (path === "/api/parse") return { status: 200, body: parseChat(body.text || "") };
         if (path === "/api/commit-share") {
           if (pool.status !== "open") throw err("POOL_CLOSED", "Pool already locked — commitment is taken before lock");
@@ -287,7 +291,8 @@ export function createDemoApi() {
           return { status: 201, body: { vendor: pubVendor(v), state: state() } };
         }
         const review = path.match(/^\/api\/vendors\/([^/]+)\/(approve|reject)$/);
-        if (review) {
+        if (review) return { status: 401, body: { error: "AUTH_REQUIRED", message: "Only a logged-in admin can approve vendors." } };
+        if (false) {
           const v = vendors.get(decodeURIComponent(review[1]));
           if (!v) throw err("NO_VENDOR", "Vendor not found");
           if (v.status !== "pending") throw err("ALREADY_REVIEWED", `Vendor is already ${v.status}`);

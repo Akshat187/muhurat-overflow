@@ -20,7 +20,7 @@ export function defaultAvailability() {
 export class RuleError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 
 export function createStore() {
-  return { pools: new Map(), idempotency: new Map(), trace: [], vendors: new Map(), vendorSeq: 0, availability: defaultAvailability() };
+  return { pools: new Map(), idempotency: new Map(), trace: [], vendors: new Map(), vendorSeq: 0, availability: defaultAvailability(), users: new Map(), sessions: new Map(), audit: [], userSeq: 0 };
 }
 const key = (b) => `${b.date}|${b.area.trim().toLowerCase()}|${b.category}`;
 
@@ -46,8 +46,9 @@ export function maskPhone(phone) {
   return d.length >= 4 ? "••••••" + d.slice(-4) : "—";
 }
 export function publicVendor(v) {
-  return { id: v.id, shopName: v.shopName, area: v.area, type: v.type, workType: v.workType,
+  return { id: v.id, shopName: v.shopName, area: v.area, city: v.city || "Hyderabad", type: v.type, workType: v.workType,
     dayRate: v.dayRate, proofLink: v.proofLink, status: v.status, demo: !!v.demo,
+    ownerUserId: v.ownerUserId || null,
     verified: v.status === "approved", phoneMasked: maskPhone(v.phone) };
 }
 export function joinVendor(store, input) {
@@ -63,13 +64,16 @@ export function joinVendor(store, input) {
   if (ownerName.length < 2) throw new RuleError("BAD_OWNER", "Owner name required");
   if (!area) throw new RuleError("BAD_AREA", "Area required");
   if (!/^[6-9]\d{9}$/.test(phone)) throw new RuleError("BAD_PHONE", "Enter a valid 10-digit Indian mobile number");
-  if (!/^https:\/\//.test(proofLink)) throw new RuleError("BAD_PROOF", "Add a Google Maps or Instagram link (https://…)");
+  let proofUrl = null;
+  try { proofUrl = new URL(proofLink); } catch { /* handled below */ }
+  if (!proofUrl || proofUrl.protocol !== "https:" || !proofUrl.hostname.includes("."))
+    throw new RuleError("BAD_PROOF", "Add a Google Maps or Instagram link (https://…)");
   if (!(dayRate > 0) || dayRate > 1000000) throw new RuleError("BAD_RATE", "Day rate must be positive");
   for (const v of store.vendors.values())
     if (v.phone === phone && v.status !== "rejected")
       throw new RuleError("DUPLICATE_VENDOR", "This phone number has already applied");
   const id = "vendor-" + (++store.vendorSeq);
-  const vendor = { id, shopName, ownerName, area, phone, type, workType, dayRate, proofLink, status: "pending", demo: false };
+  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, dayRate, proofLink, status: "pending", demo: false, ownerUserId: input.ownerUserId || null };
   store.vendors.set(id, vendor);
   pushTrace(store, "vendor_applied_pending", { vendor: id });
   return publicVendor(vendor);
@@ -137,14 +141,14 @@ export function addBooking(store, b, idempotencyKey) {
   const total = pool.bookings.reduce((s, x) => s + x.count, 0);
   if (total + b.count > cfg.threshold)
     throw new RuleError("OVER_THRESHOLD", `Only ${cfg.threshold - total} places left in this pool`);
-  pool.bookings.push({ vendor: b.vendor.trim(), vendorId: b.vendorId || null, slot: b.slot, count: b.count, pricePer: b.pricePer });
+  pool.bookings.push({ vendor: b.vendor.trim(), vendorId: b.vendorId || null, ownerUserId: b.ownerUserId || store.vendors.get(b.vendorId)?.ownerUserId || null, demo: !!store.vendors.get(b.vendorId)?.demo, slot: b.slot, count: b.count, pricePer: b.pricePer });
   const newTotal = total + b.count;
   pushTrace(store, "booking_added", { pool: k, counter: `${newTotal}/${cfg.threshold}` });
   let triggered = false;
   if (newTotal === cfg.threshold && pool.triggerCount === 0) { // atomic trigger: exactly once (DynamoDB conditional write on Day 2)
-    pool.triggerCount++; pool.status = "assigned"; triggered = true;
-    pool.assignment = buildAssignment(pool, cfg, ARTISTS[0]);
-    pushTrace(store, "threshold_triggered_once", { pool: k, artist: ARTISTS[0].id });
+    pool.triggerCount++; triggered = true;
+    assignArtist(store, pool);
+    pushTrace(store, "threshold_triggered_once", { pool: k, artist: pool.assignment.artist?.id || "unfilled" });
   }
   const result = { pool: publicPool(pool, cfg), triggered };
   if (idempotencyKey) store.idempotency.set(idempotencyKey, { fingerprint, result });
@@ -168,6 +172,67 @@ export function splitFee(bookings, guaranteeFee) {
   return shares;
 }
 
+export function eligibleArtists(store, pool, rejectedBy = []) {
+  const demoPool = pool.bookings.length > 0 && pool.bookings.every((x) => x.demo || String(x.vendorId || "").startsWith("demo-"));
+  if (demoPool) return ARTISTS.filter((a) => !rejectedBy.includes(a.id));
+  const routeSlots = [...new Set(pool.bookings.map((x) => x.slot))];
+  return [...store.vendors.values()]
+    .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId && !rejectedBy.includes(v.ownerUserId))
+    .filter((v) => {
+      const slots = store.availability?.[v.ownerUserId]?.[pool.date];
+      return Array.isArray(slots) && routeSlots.every((slot) => slots.includes(slot));
+    })
+    .filter((v) => ![...store.pools.values()].some((other) =>
+      other.id !== pool.id && other.date === pool.date && other.status === "confirmed" &&
+      other.assignment?.artist?.id === v.ownerUserId))
+    .sort((a, b) => a.dayRate - b.dayRate || a.shopName.localeCompare(b.shopName))
+    .map((v) => ({ id: v.ownerUserId, userId: v.ownerUserId, vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate }));
+}
+export function assignArtist(store, pool, previous = null) {
+  const cfg = CATEGORIES[pool.category];
+  const rejectedBy = previous?.rejectedBy || [];
+  const artist = eligibleArtists(store, pool, rejectedBy)[0];
+  if (!artist) {
+    pool.status = "unfilled";
+    pool.assignment = { artist: null, status: "unfilled", phase: "UNFILLED", route: [...pool.bookings].sort((a,b)=>a.slot.localeCompare(b.slot)).map(x=>({slot:x.slot,vendor:x.vendor,vendorId:x.vendorId||null,count:x.count})), split: [], guaranteeFee: cfg.guaranteeFee, rejectedBy, payments: [], feeApprovalRequired: false, feeApproval: { required:false, approved:true, previousFee:null, newFee:cfg.guaranteeFee, previousSplit:[], approvedBy:[] } };
+    pushTrace(store, "artist_unfilled", { pool: pool.id });
+    return pool.assignment;
+  }
+  pool.status = "assigned";
+  pool.assignment = buildAssignment(pool, cfg, artist, previous);
+  pool.assignment.rejectedBy = rejectedBy;
+  return pool.assignment;
+}
+export function cancelPool(store, poolId) {
+  const pool = store.pools.get(poolId);
+  if (!pool) throw new RuleError("NO_POOL", "Pool not found");
+  if (["cancelled", "confirmed"].includes(pool.status))
+    throw new RuleError("POOL_NOT_CANCELLABLE", `A ${pool.status} pool cannot be cancelled here`);
+  pool.previousStatus = pool.status;
+  pool.status = "cancelled";
+  pool.cancelledAt = new Date().toISOString();
+  if (pool.assignment) { pool.assignment.status = "cancelled"; pool.assignment.phase = "CANCELLED"; }
+  pushTrace(store, "pool_cancelled", { pool: poolId });
+  return publicPool(pool, CATEGORIES[pool.category]);
+}
+export function recoverPool(store, poolId, today = new Date().toISOString().slice(0, 10)) {
+  const pool = store.pools.get(poolId);
+  if (!pool) throw new RuleError("NO_POOL", "Pool not found");
+  if (!["cancelled", "released", "unfilled"].includes(pool.status))
+    throw new RuleError("POOL_NOT_RECOVERABLE", `A ${pool.status} pool does not need recovery`);
+  if (pool.date < today) throw new RuleError("POOL_EXPIRED", "Pool date has passed and cannot be recovered");
+  const total = pool.bookings.reduce((sum, x) => sum + x.count, 0);
+  pool.cancelledAt = null;
+  if (total >= CATEGORIES[pool.category].threshold) {
+    pool.triggerCount = Math.max(1, pool.triggerCount || 0);
+    const previous = pool.assignment?.artist ? pool.assignment : null;
+    assignArtist(store, pool, previous);
+  } else {
+    pool.status = "open"; pool.assignment = null; pool.triggerCount = 0;
+  }
+  pushTrace(store, "pool_recovered", { pool: poolId });
+  return publicPool(pool, CATEGORIES[pool.category]);
+}
 export function buildAssignment(pool, cfg, artist, previous = null) {
   const route = [...pool.bookings].sort((a, b) => a.slot.localeCompare(b.slot))
     .map(x => ({ slot: x.slot, vendor: x.vendor, vendorId: x.vendorId || null, count: x.count }));
@@ -245,12 +310,9 @@ export function respondAssignment(store, poolId, artistId, accept) {
     }
   } else {
     a.rejectedBy.push(artistId); pushTrace(store, "artist_rejected", { pool: poolId, artist: artistId });
-    const backup = ARTISTS.find(x => !a.rejectedBy.includes(x.id));
+    const backup = eligibleArtists(store, pool, a.rejectedBy)[0];
     if (backup) {
-      const cfg = CATEGORIES[pool.category];
-      const rejectedBy = a.rejectedBy;
-      pool.assignment = buildAssignment(pool, cfg, backup, a);
-      pool.assignment.rejectedBy = rejectedBy;
+      assignArtist(store, pool, a);
       pushTrace(store, "backup_reassigned", { pool: poolId, artist: backup.id });
       if (pool.assignment.feeApprovalRequired)
         pushTrace(store, "fee_approval_required", { pool: poolId, artist: backup.id });
@@ -288,8 +350,14 @@ export function approveRevisedFee(store, poolId, vendorId = null) {
 // Availability calendar (demo): artist toggles date/slots. Accept is blocked
 // if a route slot is unavailable or artist already CONFIRMED same date.
 export function setAvailability(store, artistId, date, slots) {
-  if (!ARTISTS.some((a) => a.id === artistId)) throw new RuleError("NO_ARTIST", "Artist not found");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "")) throw new RuleError("BAD_DATE", "Date must be YYYY-MM-DD");
+  const realArtist = [...store.vendors.values()].some((v) => v.type === "artist" && v.ownerUserId === artistId);
+  if (!ARTISTS.some((a) => a.id === artistId) && !realArtist) throw new RuleError("NO_ARTIST", "Artist not found");
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date || "") ? new Date(date + "T00:00:00Z") : null;
+  if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date)
+    throw new RuleError("BAD_DATE", "Date must be a real YYYY-MM-DD date");
+  const conflict = [...store.pools.values()].find((pool) => pool.date === date && pool.status === "confirmed" &&
+    pool.assignment?.artist?.id === artistId && pool.assignment.route.some((r) => !slots.includes(r.slot)));
+  if (conflict) throw new RuleError("ARTIST_DOUBLE_BOOKED", "Confirmed route slots cannot be removed from availability");
   if (!Array.isArray(slots) || slots.some((x) => !DEMO_SLOTS.includes(x)))
     throw new RuleError("BAD_SLOT", `Slots must be from ${DEMO_SLOTS.join(", ")}`);
   store.availability = store.availability || defaultAvailability();
@@ -300,6 +368,8 @@ export function setAvailability(store, artistId, date, slots) {
 }
 export function assertArtistCanAccept(store, pool, artistId) {
   const avail = store.availability?.[artistId]?.[pool.date];
+  if (!ARTISTS.some((a) => a.id === artistId) && !avail)
+    throw new RuleError("ARTIST_UNAVAILABLE", `Artist has not opened availability on ${pool.date}`);
   if (avail) {
     const missing = pool.assignment.route.map((r) => r.slot).filter((slot) => !avail.includes(slot));
     if (missing.length) throw new RuleError("ARTIST_UNAVAILABLE", `Artist unavailable at ${missing.join(", ")} on ${pool.date} — reject to invite backup`);

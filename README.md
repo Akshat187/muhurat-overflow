@@ -1,3 +1,29 @@
+# Muhurat Overflow — Hyderabad pilot production
+
+**Current state (18 Dec 2026):** Live https://muhurat.amplify.app/ ·
+Amplify deployment **vfzohen65o** · AWS Sydney `ap-southeast-2` ·
+API Gateway + Lambda (Node 22) + DynamoDB + EventBridge + CloudWatch.
+Tests **92/92**. Real salon/artist/admin accounts (scrypt hashes, hashed
+session tokens), role authorization, ownership checks, admin vendor
+approval, artist availability, pool cancel/recovery and audit activity
+are implemented and deployed. First admin must be created by the owner
+at `/#auth` to close bootstrap. Cinematic scroll UI is live; its
+Salon A/B/C story is labelled illustration/example data, not live bookings.
+Demo seed remains labelled for judges. Demo fallback is fail-safe: any
+auth request or any action while a real account token/user is present
+requires the live backend and never runs on in-browser demo data.
+Bedrock is OFF (local Hinglish parser). Payment is simulation only;
+no OTP, real payment gateway, notifications or settlement claimed.
+Browser screenshots of login/salon/artist/admin (desktop+mobile) were
+captured from real local registration/approval/login flows.
+Pilot: Hyderabad, 5–10 salons, manual settlement first.
+
+Historical build notes below are kept for audit trail; where they say
+"local only / not deployed", that was true on that date and is superseded
+by the current state above.
+
+---
+
 # Muhurat Overflow
 
 <p align="center">

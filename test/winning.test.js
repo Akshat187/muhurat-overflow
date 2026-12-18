@@ -56,7 +56,7 @@ test("in-browser demo engine: judges can finish 4/6 -> 6/6 -> reject -> backup",
   assert.ok(st.trace.every((x) => !/^DynamoDB/.test(x.service)));
 });
 
-test("demo engine vendor gate: pending blocked, approved can book after seed reset", () => {
+test("demo engine vendor gate: pending blocked and approval needs real admin login", () => {
   const demo = createDemoApi();
   const joined = demo.handle("POST", "/api/vendors",
     { shopName: "Glow 2", ownerName: "Riya", area: "Sector 12", phone: "9812345678", type: "salon", dayRate: 6000, proofLink: "https://www.instagram.com/x" }).body;
@@ -65,10 +65,11 @@ test("demo engine vendor gate: pending blocked, approved can book after seed res
   const blocked = demo.handle("POST", "/api/bookings",
     { vendorId: joined.vendor.id, date: "2026-12-25", area: "Sector 12", slot: "16:00", count: 2, pricePer: 5000 });
   assert.equal(blocked.status, 422);
-  demo.handle("POST", `/api/vendors/${joined.vendor.id}/approve`, {});
-  const ok = demo.handle("POST", "/api/bookings",
+  assert.equal(demo.handle("POST", `/api/vendors/${joined.vendor.id}/approve`, {}).status, 401);
+  assert.equal(demo.handle("POST", "/api/auth/login", { email: "x@example.com", password: "password-123" }).status, 503);
+  const stillBlocked = demo.handle("POST", "/api/bookings",
     { vendorId: joined.vendor.id, date: "2026-12-25", area: "Sector 12", slot: "16:00", count: 2, pricePer: 5000 });
-  assert.equal(ok.body.triggered, true);
+  assert.equal(stillBlocked.status, 422);
 });
 
 test("submission package docs exist with honest limits + AI disclosure", () => {

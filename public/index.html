@@ -23,7 +23,7 @@
         <button type="button" data-lang="en" aria-pressed="true">EN</button><span aria-hidden="true">|</span>
         <button type="button" data-lang="hi" aria-pressed="false">हिंदी</button>
       </div>
-      <button type="button" class="login-pill" data-go="salon" data-i18n="loginDemo"></button>
+      <button type="button" class="login-pill" id="accountBtn" data-go="auth" data-i18n="loginDemo"></button>
     </div>
   </div>
   <nav class="subnav" aria-label="More pages">
@@ -55,7 +55,7 @@
   <div class="marquee" aria-hidden="true"><div class="marquee-track"><span>Pool the extra bookings ✦ 3 salons ✦ 6 bookings ✦ 1 artist ✦ ₹4,500 shared ✦ Backup ready ✦&nbsp;</span><span>Pool the extra bookings ✦ 3 salons ✦ 6 bookings ✦ 1 artist ✦ ₹4,500 shared ✦ Backup ready ✦&nbsp;</span></div></div>
   <section class="scroll-story" id="scrollStory" aria-label="How the pool assembles as you scroll">
     <div class="story-sticky"><div class="particles" aria-hidden="true"></div>
-      <div class="story-head"><p class="story-kicker">Scroll · Watch the pool assemble</p>
+      <div class="story-head"><p class="story-kicker">Illustration (example data, not live bookings) · Scroll · Watch the pool assemble</p>
       <h2 id="storyCaption">One peak date. Three salons. Extra bookings.</h2></div>
       <div class="story-stage">
         <img class="story-bride" src="assets/bride-story.webp" alt="Indian bride in red and gold wedding makeup">
@@ -247,6 +247,47 @@
   </details>
 </section>
 
+<section data-view="auth" id="view-auth" hidden>
+  <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
+  <section class="card saas auth-card">
+    <p class="party-kicker">Hyderabad pilot · 5–10 salons</p>
+    <h2>Real salon, artist and admin accounts</h2>
+    <p class="hint">Register once, then admin verifies your salon or artist profile. Demo seed stays labelled for judges. No OTP or real payment is claimed yet.</p>
+    <div id="accountPanel" class="account-panel"></div>
+    <div class="auth-grid">
+      <form id="loginForm" class="auth-form">
+        <h3>Login</h3>
+        <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required minlength="10"></label>
+        <button type="submit" class="primary">Login</button>
+      </form>
+      <form id="registerForm" class="auth-form">
+        <h3>Register</h3>
+        <div class="pair">
+          <label>I am a<select name="role" id="registerRole"><option value="salon">Salon</option><option value="artist">Freelance artist</option><option value="admin">Admin (first admin only)</option></select></label>
+          <label>Name<input name="name" required maxlength="80" placeholder="Your name"></label>
+        </div>
+        <div class="pair">
+          <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+          <label>Mobile<input name="phone" inputmode="numeric" autocomplete="tel" required placeholder="9812345678"></label>
+        </div>
+        <div class="pair">
+          <label>Hyderabad area<input name="area" required maxlength="80" value="Banjara Hills"></label>
+          <label>Shop / artist name<input name="shopName" maxlength="80" placeholder="Glow Studio Hyderabad"></label>
+        </div>
+        <div class="pair">
+          <label>Day rate (₹)<input name="dayRate" type="number" min="1" value="6000"></label>
+          <label>Maps / Instagram proof<input name="proofLink" type="url" placeholder="https://www.instagram.com/yourshop"></label>
+        </div>
+        <label>Password (10+ characters)<input name="password" type="password" autocomplete="new-password" required minlength="10"></label>
+        <button type="submit" class="primary">Create account</button>
+        <p class="hint">Salon and artist accounts start Pending until admin approval.</p>
+      </form>
+    </div>
+    <p id="authMsg" role="status" aria-live="polite"></p>
+  </section>
+</section>
+
 <section data-view="vendor" id="view-vendor" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas" id="vendorSteps">
@@ -357,7 +398,7 @@
 <section data-view="salon" id="view-salon" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas" id="salonDash"><h2 data-i18n="salonDashTitle"></h2><p class="hint" data-i18n="salonDashSub"></p>
-    <p class="hint" id="salonWho"></p>
+    <p class="hint" id="salonWho"></p><div id="salonAccount" class="account-panel"></div>
     <div class="dash-grid" id="salonSummary"></div><div class="live-panel" id="salonLive"></div><div class="chart-card"><h3 data-i18n="bookingGrowth"></h3><div id="salonChart" class="bar-chart" aria-label="Pool bookings chart"></div></div>
     <p class="hint" data-i18n="demoCalcNote"></p>
     <div id="salonFeeApproval"></div>
@@ -365,7 +406,7 @@
     <p class="hint" data-i18n="commitNote"></p>
     <p class="hint" data-i18n="salonMoneyNote"></p>
     <h3 data-i18n="paySimTitle"></h3><div id="salonPaySim"></div><p class="hint" data-i18n="paySimNote"></p>
-    <h3 data-i18n="poolStatusTitle"></h3><div id="salonPoolStatus"></div>
+    <h3 data-i18n="poolStatusTitle"></h3><div id="salonPoolStatus"></div><div id="poolControls" class="hero-cta"></div>
     <h3 data-i18n="salonToday"></h3><div id="salonBookings"></div>
     <h3 data-i18n="artistNextStep"></h3><div id="salonArtistStatus"></div>
     <h3 data-i18n="salonNearby"></h3><div id="salonNearby"></div>
@@ -376,7 +417,7 @@
 <section data-view="artist" id="view-artist" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas" id="artistDash"><h2 data-i18n="artistDashTitle"></h2><p class="hint" data-i18n="artistDashSub"></p>
-    <img class="dash-photo" src="assets/artist-close.webp" alt="Makeup artist applying party makeup to a client"><h3 data-i18n="artistRoutes"></h3>
+    <img class="dash-photo" src="assets/artist-close.webp" alt="Makeup artist applying party makeup to a client"><div id="artistAccount" class="account-panel"></div><h3 data-i18n="artistRoutes"></h3>
     <div id="artistOffer"></div><div class="live-panel" id="artistLive"></div>
     <div class="hero-cta" id="artistDashActions" hidden>
       <button type="button" class="primary" id="artistDashAccept" data-i18n="artistAccept"></button>
@@ -392,11 +433,11 @@
 </section>
 <section data-view="admin" id="view-admin" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
-  <section class="card saas" id="adminDash"><h2 data-i18n="adminDashTitle"></h2><p class="hint" data-i18n="adminDashSub"></p>
+  <section class="card saas" id="adminDash"><h2 data-i18n="adminDashTitle"></h2><p class="hint" data-i18n="adminDashSub"></p><div id="adminAccount" class="account-panel"></div>
     <div class="dash-grid" id="adminSummary"></div><div class="live-panel" id="adminLive"></div><div class="chart-card"><h3 data-i18n="platformGrowth"></h3><div id="adminChart" class="bar-chart" aria-label="Pool activity chart"></div></div>
     <div id="adminFeeApproval"></div>
     <h3 data-i18n="adminPools"></h3><div id="adminPools"></div>
-    <h3 data-i18n="adminVerify"></h3><div id="adminVerify"></div>
+    <h3 data-i18n="adminVerify"></h3><div id="adminVerify"></div><h3>Audit activity</h3><div id="adminAudit"></div>
     <div class="hero-cta"><button type="button" data-go="vendor" data-i18n="reviewVerification"></button><button type="button" id="adminActivityBtn" data-i18n="viewActivity"></button><button type="button" id="adminSeedBtn" data-i18n="seed"></button><button type="button" class="ghost" id="adminResetBtn" data-i18n="reset"></button></div>
   </section>
 </section>

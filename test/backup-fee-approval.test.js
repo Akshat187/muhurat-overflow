@@ -112,21 +112,25 @@ test("duplicate accept and duplicate fee approval are idempotent, one assignment
 test("fourth salon blocked; existing salon cannot exceed slot; idempotent retry", () => {
   const api = createApi({ mode: "test" });
   // Pool has A+B; add a third distinct salon at 16:00 count 1, then a fourth.
-  const join = (name, phone) => api.handle("POST", "/api/vendors", {
-    shopName: name, ownerName: "Owner", area: "Sector 12", phone,
-    type: "salon", workType: "party-makeup", dayRate: 6000,
-    proofLink: "https://www.instagram.com/x",
-  }).body.vendor.id;
-  const third = join("Third Salon", "9811111111");
-  const fourth = join("Fourth Salon", "9822222222");
-  api.handle("POST", `/api/vendors/${third}/approve`, {});
-  api.handle("POST", `/api/vendors/${fourth}/approve`, {});
-  const book = (vendorId, count, key) => api.handle("POST", "/api/bookings", {
+  const admin = api.handle("POST", "/api/auth/register", {
+    role: "admin", name: "Admin", email: "admin@example.com", phone: "9800000009",
+    password: "admin-password-1", area: "Hyderabad",
+  }).body;
+  const adminHeaders = { authorization: `Bearer ${admin.token}` };
+  const fourthAccount = api.handle("POST", "/api/auth/register", {
+    role: "salon", name: "Fourth Owner", email: "fourth@example.com", phone: "9822222222",
+    password: "salon-password-1", area: "Sector 12", shopName: "Fourth Salon",
+    dayRate: 6000, proofLink: "https://www.instagram.com/x",
+  }).body;
+  const third = "demo-salon-c";
+  const fourth = fourthAccount.user.vendorId;
+  assert.equal(api.handle("POST", `/api/vendors/${fourth}/approve`, {}, adminHeaders).status, 200);
+  const book = (vendorId, count, key, headers = {}) => api.handle("POST", "/api/bookings", {
     vendorId, date: "2026-12-25", area: "Sector 12", category: "party-makeup",
     slot: "16:00", count, pricePer: 5000, idempotencyKey: key,
-  });
+  }, headers);
   assert.equal(book(third, 1, "third-1").status, 201);
-  const blocked = book(fourth, 1, "fourth-1");
+  const blocked = book(fourth, 1, "fourth-1", { authorization: `Bearer ${fourthAccount.token}` });
   assert.equal(blocked.status, 422);
   assert.equal(blocked.body.error, "POOL_SALON_LIMIT");
   assert.equal(api.state().pools[0].counter, 5);

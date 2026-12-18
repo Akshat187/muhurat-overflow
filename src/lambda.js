@@ -29,14 +29,15 @@ const corsPreflight = () => ({
     "cache-control": "no-store",
     "access-control-allow-origin": process.env.ALLOWED_ORIGIN || "https://muhurat.amplify.app",
     "access-control-allow-methods": "GET,POST,OPTIONS",
-    "access-control-allow-headers": "content-type,idempotency-key,x-demo-session",
+    "access-control-allow-headers": "content-type,idempotency-key,x-demo-session,authorization",
     "access-control-max-age": "300",
   },
   body: "",
 });
 
 const MUTATING = new Set([
-  "/api/bookings", "/api/bookings/cancel", "/api/seed", "/api/reset",
+  "/api/auth/register", "/api/auth/login", "/api/auth/logout",
+  "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);
 const isMutating = (method, path) =>
@@ -148,7 +149,7 @@ export function createHandler(options = {}) {
           return json(400, { error: "BAD_JSON", message: "Request was not valid JSON" });
         }
       }
-      const headers = Object.fromEntries(
+      let headers = Object.fromEntries(
         Object.entries(event.headers || {}).map(([k, v]) => [k.toLowerCase(), v]),
       );
 
@@ -160,6 +161,7 @@ export function createHandler(options = {}) {
         }
       }
 
+      if (scheduled) headers = { ...headers, "x-scheduler": "muhurat" };
       const persistence = scheduled ? persistenceFor(null) : persistenceFor(headers["x-demo-session"]);
       if (!persistence) {
         const result = memoryApi.handle(method, path, body, headers);

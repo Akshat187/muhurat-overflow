@@ -1,19 +1,24 @@
-// Serializable demo-store snapshots for DynamoDB persistence.
-//
-// The rules engine is deliberately synchronous and dependency-free. Lambda
-// loads one versioned snapshot, runs the exact same rules locally, then saves
-// it back with a conditional write. If two requests race, only one version
-// can win; the loser reloads and retries instead of overwriting state.
+// Serializable store snapshots for DynamoDB persistence.
+// Lambda loads one versioned snapshot, runs shared rules, then saves with a
+// conditional write. Production accounts live in the same snapshot for the
+// Hyderabad pilot; passwords are scrypt digests and session tokens are
+// SHA-256 hashes only.
+import { defaultAvailability } from "./rules.js";
 export function serializeStore(store) {
   return JSON.stringify({
+    version: 2,
     pools: [...store.pools.entries()],
     idempotency: [...store.idempotency.entries()],
     trace: store.trace,
     vendors: [...store.vendors.entries()],
-    vendorSeq: store.vendorSeq, availability: store.availability || {},
+    vendorSeq: store.vendorSeq,
+    availability: store.availability || {},
+    users: [...(store.users || new Map()).entries()],
+    sessions: [...(store.sessions || new Map()).entries()],
+    audit: store.audit || [],
+    userSeq: store.userSeq || 0,
   });
 }
-
 export function restoreStore(payload) {
   const data = typeof payload === "string" ? JSON.parse(payload) : payload;
   if (!data || !Array.isArray(data.pools) || !Array.isArray(data.vendors))
@@ -23,6 +28,11 @@ export function restoreStore(payload) {
     idempotency: new Map(data.idempotency || []),
     trace: Array.isArray(data.trace) ? data.trace : [],
     vendors: new Map(data.vendors),
-    vendorSeq: Number(data.vendorSeq) || 0, availability: data.availability || {},
+    vendorSeq: Number(data.vendorSeq) || 0,
+    availability: data.availability || defaultAvailability(),
+    users: new Map(data.users || []),
+    sessions: new Map(data.sessions || []),
+    audit: Array.isArray(data.audit) ? data.audit : [],
+    userSeq: Number(data.userSeq) || 0,
   };
 }

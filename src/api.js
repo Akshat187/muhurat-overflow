@@ -1,17 +1,20 @@
 // Shared API core: local HTTP server and AWS Lambda use exactly these handlers.
-// Day 2 mapping: API Gateway -> Lambda -> DynamoDB. Local mapping: node:http -> memory.
+// Production accounts + Hyderabad pilot ownership rules live here, while the
+// clearly labelled demo seed keeps the judge pool flow working.
 import {
-  CATEGORIES, RuleError, addBooking, cancelBooking, createStore, findVendors,
-  approveRevisedFee, commitShare, payShareSimulation, setAvailability, joinVendor, parseChat, publicPool, publicVendor, respondAssignment,
+  CATEGORIES, RuleError, addBooking, cancelBooking, cancelPool, createStore, findVendors,
+  approveRevisedFee, commitShare, payShareSimulation, recoverPool, setAvailability, joinVendor, parseChat, publicPool, publicVendor, respondAssignment,
   reviewVendor, runScheduledJobs, seedDemoVendors,
 } from "./rules.js";
+import { audit, authenticate, ensureAuthStore, loginUser, logoutUser, publicUser, registerUser, requireRole, requireUser } from "./auth.js";
 import { parseWithFallback } from "./aws-plan.js";
 import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
 
 export const DEMO_DATE = "2026-12-25";
 const POST_ROUTES = new Set([
-  "/api/bookings", "/api/bookings/cancel", "/api/seed", "/api/reset",
+  "/api/auth/register", "/api/auth/login", "/api/auth/logout",
+  "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability",
   "/api/jobs/run",
 ]);
@@ -19,7 +22,10 @@ const POST_ROUTES = new Set([
 export function createApi(options = {}) {
   let store;
   function seed() {
+    const prior = store ? ensureAuthStore(store) : null;
+    const users = prior?.users, sessions = prior?.sessions, auditLog = prior?.audit, userSeq = prior?.userSeq;
     store = seedDemoVendors(createStore());
+    if (users) { store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; }
     const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", pricePer: 5000, _today: "2026-12-17" };
     addBooking(store, { ...base, vendorId: "demo-salon-a", vendor: "Salon A (demo)", slot: "10:00", count: 2 }, "seed-a");
     addBooking(store, { ...base, vendorId: "demo-salon-b", vendor: "Salon B (demo)", slot: "13:00", count: 2 }, "seed-b");
@@ -27,72 +33,215 @@ export function createApi(options = {}) {
   if (options.snapshot) store = restoreStore(options.snapshot);
   else if (options.store) store = options.store;
   else seed();
+  ensureAuthStore(store);
   const bedrockOn = options.bedrock ?? process.env.USE_BEDROCK === "1";
-  const state = () => ({
+
+  const artists = () => [
+    { id: "priya", name: "Priya (demo artist)", guaranteeFee: 4500, demo: true },
+    { id: "neha", name: "Neha (demo backup)", guaranteeFee: 4800, demo: true },
+    ...[...store.vendors.values()]
+      .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId)
+      .map((v) => ({ id: v.ownerUserId, userId: v.ownerUserId, vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate, demo: false })),
+  ];
+  const state = (actor = null) => ({
     mode: (options.mode || "local").startsWith("aws") ? "live-aws" : "demo",
     pools: [...store.pools.values()].map((p) => publicPool(p)),
     vendors: [...store.vendors.values()].map(publicVendor),
     trace: store.trace,
+    me: publicUser(actor, store),
+    audit: actor?.role === "admin" ? store.audit.slice(-100).reverse() : [],
+    pilot: { city: "Hyderabad", salons: "5-10", demoSeedLabelled: true },
     backend: {
       mode: options.mode || "local",
-      bedrock: bedrockOn, auth: false, payments: false, paymentSimulation: true,
+      bedrock: bedrockOn, auth: true, payments: false, paymentSimulation: true,
       services: ["Amplify", "API Gateway", "Lambda", "DynamoDB",
         ...(bedrockOn ? ["Bedrock Nova Micro"] : []), "EventBridge Scheduler"],
     },
-    categories: CATEGORIES, availability: store.availability || {}, artists: [{ id: "priya", name: "Priya (demo artist)", guaranteeFee: 4500 }, { id: "neha", name: "Neha (demo backup)", guaranteeFee: 4800 }],
+    categories: CATEGORIES, availability: store.availability || {}, artists: artists(),
     demoDate: DEMO_DATE,
   });
 
+  const forbidden = (message) => { const e = new RuleError("FORBIDDEN", message); e.status = 403; return e; };
+  const isDemoVendor = (vendorId) => !!store.vendors.get(vendorId)?.demo;
+  const isDemoPool = (pool) => !!pool?.bookings?.length && pool.bookings.every((b) => b.demo || isDemoVendor(b.vendorId));
+  function assertSalonOwnership(actor, vendorId) {
+    if (isDemoVendor(vendorId) && !actor) return; // labelled judge seed only
+    requireRole(actor, ["salon", "admin"]);
+    if (actor.role === "admin") return;
+    const vendor = store.vendors.get(vendorId);
+    if (!vendor || vendor.ownerUserId !== actor.id) throw forbidden("You can only act for your own salon");
+  }
+  function assertPoolSalon(actor, poolId, vendorId) {
+    const pool = store.pools.get(poolId);
+    if (pool && isDemoPool(pool) && !actor) return pool;
+    if (vendorId) { assertSalonOwnership(actor, vendorId); return pool; }
+    requireRole(actor, ["salon", "admin"]);
+    if (actor.role !== "admin" && !pool?.bookings.some((b) => b.ownerUserId === actor.id))
+      throw forbidden("You can only act on a pool containing your salon");
+    return pool;
+  }
+  function assertArtistOwnership(actor, artistId, poolId = null) {
+    if (["priya", "neha"].includes(artistId) && !actor) return; // demo artists
+    requireRole(actor, ["artist", "admin"]);
+    if (actor.role !== "admin" && actor.id !== artistId) throw forbidden("You can only act for your own artist account");
+  }
+  function assertPoolControl(actor, poolId, headers) {
+    const pool = store.pools.get(poolId);
+    if (pool && isDemoPool(pool) && headers["x-demo-session"]) return pool;
+    requireUser(actor);
+    if (actor.role === "admin") return pool;
+    if (actor.role === "salon" && pool?.bookings.some((b) => b.ownerUserId === actor.id)) return pool;
+    throw forbidden("Only an admin or a participating salon can cancel or recover this pool");
+  }
+
   function handle(method = "GET", path = "/", body = {}, headers = {}) {
     const verb = String(method).toUpperCase();
+    const normalizedHeaders = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k).toLowerCase(), v]));
     try {
+      const actor = authenticate(store, normalizedHeaders);
       if (path === "/healthz" || path === "/api/health") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
         return ok(200, { ok: true, service: "muhurat-overflow" });
       }
       if (path === "/api/state") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
-        return ok(200, state());
+        return ok(200, state(actor));
+      }
+      if (path === "/api/auth/me") {
+        if (verb !== "GET") return methodNotAllowed(["GET"]);
+        requireUser(actor);
+        return ok(200, { user: publicUser(actor, store), state: state(actor) });
+      }
+      if (path === "/api/admin/audit") {
+        if (verb !== "GET") return methodNotAllowed(["GET"]);
+        requireRole(actor, ["admin"]);
+        return ok(200, { audit: store.audit.slice(-200).reverse() });
       }
       const vendorReview = path.match(/^\/api\/vendors\/([^/]+)\/(approve|reject)$/);
       if (!POST_ROUTES.has(path) && !vendorReview)
         return ok(404, { error: "NOT_FOUND", message: "Route not found" });
       if (verb !== "POST") return methodNotAllowed(["POST"]);
 
-      if (path === "/api/bookings/cancel")
-        return ok(200, { pool: cancelBooking(store, body.poolId, body.vendorId), state: state() });
-      if (path === "/api/seed") { seed(); return ok(200, state()); }
-      if (path === "/api/reset") { store = seedDemoVendors(createStore()); return ok(200, state()); }
-      if (path === "/api/bookings")
-        return ok(201, addBooking(store, body, headers["idempotency-key"] || body.idempotencyKey));
+      if (path === "/api/auth/register") {
+        const user = registerUser(store, body, actor);
+        const session = loginUser(store, { email: body.email, password: body.password });
+        return ok(201, { user: publicUser(user, store), token: session.token, expiresAt: session.expiresAt, state: state(user) });
+      }
+      if (path === "/api/auth/login") {
+        const session = loginUser(store, body);
+        return ok(200, { user: publicUser(session.user, store), token: session.token, expiresAt: session.expiresAt, state: state(session.user) });
+      }
+      if (path === "/api/auth/logout") {
+        requireUser(actor);
+        return ok(200, { ...logoutUser(store, normalizedHeaders, actor), state: state(null) });
+      }
+      if (path === "/api/bookings/cancel") {
+        assertPoolSalon(actor, body.poolId, body.vendorId);
+        const pool = cancelBooking(store, body.poolId, body.vendorId);
+        audit(store, actor, "booking_cancelled", body.poolId, { vendorId: body.vendorId });
+        return ok(200, { pool, state: state(actor) });
+      }
+      if (path === "/api/pools/cancel") {
+        assertPoolControl(actor, body.poolId, normalizedHeaders);
+        const pool = cancelPool(store, body.poolId);
+        audit(store, actor, "pool_cancelled", body.poolId);
+        return ok(200, { pool, state: state(actor) });
+      }
+      if (path === "/api/pools/recover") {
+        assertPoolControl(actor, body.poolId, normalizedHeaders);
+        const pool = recoverPool(store, body.poolId, body._today);
+        audit(store, actor, "pool_recovered", body.poolId, { status: pool.status });
+        return ok(200, { pool, state: state(actor) });
+      }
+      if (path === "/api/seed" || path === "/api/reset") {
+        // Demo seed is isolated by x-demo-session on Lambda. Production reset
+        // without that demo session is admin-only and preserves accounts.
+        if (!normalizedHeaders["x-demo-session"]) requireRole(actor, ["admin"]);
+        if (path === "/api/seed") seed();
+        else {
+          const users = store.users, sessions = store.sessions, auditLog = store.audit, userSeq = store.userSeq;
+          store = seedDemoVendors(createStore());
+          store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq;
+        }
+        audit(store, actor, path === "/api/seed" ? "demo_seed_reset" : "demo_reset", null, { demo: true });
+        return ok(200, state(actor));
+      }
+      if (path === "/api/bookings") {
+        assertSalonOwnership(actor, body.vendorId);
+        const vendor = store.vendors.get(body.vendorId);
+        const result = addBooking(store, { ...body, ownerUserId: vendor?.ownerUserId || null }, normalizedHeaders["idempotency-key"] || body.idempotencyKey);
+        audit(store, actor, "booking_added", result.pool.id, { vendorId: body.vendorId, counter: result.pool.counter });
+        return ok(201, { ...result, state: state(actor) });
+      }
       if (path === "/api/vendors/find")
         return ok(200, { vendors: findVendors([...store.vendors.values()], { budget: Number(body.budget) || 0, area: body.area || "" }) });
-      if (path === "/api/vendors") return ok(201, { vendor: joinVendor(store, body), state: state() });
-      if (vendorReview)
-        return ok(200, { vendor: reviewVendor(store, decodeURIComponent(vendorReview[1]), vendorReview[2] === "approve"), state: state() });
+      if (path === "/api/vendors") {
+        let ownerUserId = null;
+        if (actor) {
+          requireRole(actor, ["salon", "artist"]);
+          if (body.type && body.type !== actor.role) throw forbidden("Vendor type must match your account role");
+          ownerUserId = actor.id;
+        }
+        const vendor = joinVendor(store, { ...body, ownerUserId });
+        if (actor && !actor.vendorId) actor.vendorId = vendor.id;
+        audit(store, actor, "vendor_applied", vendor.id, { type: vendor.type });
+        return ok(201, { vendor, state: state(actor) });
+      }
+      if (vendorReview) {
+        requireRole(actor, ["admin"]);
+        const vendorId = decodeURIComponent(vendorReview[1]);
+        const vendor = reviewVendor(store, vendorId, vendorReview[2] === "approve");
+        audit(store, actor, vendorReview[2] === "approve" ? "vendor_approved" : "vendor_rejected", vendorId);
+        return ok(200, { vendor, state: state(actor) });
+      }
       if (path === "/api/parse") {
         const parsed = parseWithFallback(body.text || "", body.modelOutput, parseChat);
         pushTrace(store, "chat_parsed", { source: parsed.source || "local-parser", slot: parsed.slot || null, count: parsed.count ?? null });
         return ok(200, parsed);
       }
-      if (path === "/api/commit-share")
-        return ok(200, commitShare(store, body.poolId, body.vendorId));
-      if (path === "/api/pay-simulation")
-        return ok(200, payShareSimulation(store, body.poolId, body.vendorId));
-      if (path === "/api/availability")
-        return ok(200, { ...setAvailability(store, body.artistId, body.date, body.slots), state: state() });
-      if (path === "/api/approve-fee")
-        return ok(200, approveRevisedFee(store, body.poolId, body.vendorId || null));
-      if (path === "/api/accept" || path === "/api/reject")
-        return ok(200, respondAssignment(store, body.poolId, body.artistId, path === "/api/accept"));
+      if (path === "/api/commit-share") {
+        assertPoolSalon(actor, body.poolId, body.vendorId);
+        const pool = commitShare(store, body.poolId, body.vendorId);
+        audit(store, actor, "share_committed", body.poolId, { vendorId: body.vendorId });
+        return ok(200, pool);
+      }
+      if (path === "/api/pay-simulation") {
+        assertPoolSalon(actor, body.poolId, body.vendorId);
+        const pool = payShareSimulation(store, body.poolId, body.vendorId);
+        audit(store, actor, "payment_simulation", body.poolId, { vendorId: body.vendorId, simulation: true });
+        return ok(200, pool);
+      }
+      if (path === "/api/availability") {
+        assertArtistOwnership(actor, body.artistId);
+        const result = setAvailability(store, body.artistId, body.date, body.slots);
+        audit(store, actor, "artist_availability_updated", body.artistId, { date: body.date, slots: body.slots });
+        return ok(200, { ...result, state: state(actor) });
+      }
+      if (path === "/api/approve-fee") {
+        const pool = store.pools.get(body.poolId);
+        if (!body.vendorId && !(pool && isDemoPool(pool) && !actor)) requireRole(actor, ["admin"]);
+        else if (body.vendorId) assertPoolSalon(actor, body.poolId, body.vendorId);
+        const result = approveRevisedFee(store, body.poolId, body.vendorId || null);
+        audit(store, actor, "revised_fee_approved", body.poolId, { vendorId: body.vendorId || null });
+        return ok(200, result);
+      }
+      if (path === "/api/accept" || path === "/api/reject") {
+        assertArtistOwnership(actor, body.artistId, body.poolId);
+        const pool = respondAssignment(store, body.poolId, body.artistId, path === "/api/accept");
+        audit(store, actor, path === "/api/accept" ? "artist_accepted" : "artist_rejected", body.poolId, { artistId: body.artistId, status: pool.status });
+        return ok(200, pool);
+      }
       if (path === "/api/jobs/run") {
+        if (!normalizedHeaders["x-demo-session"] && normalizedHeaders["x-scheduler"] !== "muhurat") requireRole(actor, ["admin"]);
         const now = body.now ? new Date(body.now) : new Date();
         if (Number.isNaN(now.getTime())) throw new RuleError("BAD_TIME", "now must be a valid ISO date-time");
-        return ok(200, { jobs: runScheduledJobs(store, now), state: state() });
+        const jobs = runScheduledJobs(store, now);
+        audit(store, actor, "scheduled_jobs_run", null, { count: jobs.length });
+        return ok(200, { jobs, state: state(actor) });
       }
       return ok(404, { error: "NOT_FOUND", message: "Route not found" });
     } catch (e) {
-      if (e instanceof RuleError) return ok(e.code === "IDEMPOTENCY_CONFLICT" ? 409 : 422, { error: e.code, message: e.message });
+      if (e instanceof RuleError) return ok(e.status || (e.code === "IDEMPOTENCY_CONFLICT" ? 409 : 422), { error: e.code, message: e.message });
       throw e;
     }
   }
@@ -101,7 +250,7 @@ export function createApi(options = {}) {
     state,
     seed,
     snapshot: () => serializeStore(store),
-    restore: (snapshot) => { store = restoreStore(snapshot); },
+    restore: (snapshot) => { store = restoreStore(snapshot); ensureAuthStore(store); },
     get store() { return store; },
   };
 }

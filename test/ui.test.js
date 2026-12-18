@@ -52,7 +52,7 @@ test("ChatGPT final design: Style 1 homepage + Style 3 dashboards, ring, bottom 
   assert.ok(STRINGS.hi.faq1Q.length > 0 && STRINGS.en.bottomPools === "Pools");
 });
 
-test("ChatGPT all-pages plan: how/salon/artist/admin views + find filters, no fake login/payment", async () => {
+test("ChatGPT all-pages plan: how/salon/artist/admin views + find filters, real login, no fake payment", async () => {
   const html = await read("index.html");
   const js = await read("app.js");
   for (const v of ["pool", "how", "find", "vendor", "salon", "artist", "admin"])
@@ -60,7 +60,7 @@ test("ChatGPT all-pages plan: how/salon/artist/admin views + find filters, no fa
   for (const id of ["salonDash", "artistDash", "adminDash", "salonSummary", "artistOffer", "adminSummary", "findService", "verifiedOnly", "traceCard", "addCard", "poolCard", "joinCard"])
     assert.match(html, new RegExp(`id="${id}"`), id);
   assert.match(js, /renderDashboards/);
-  assert.ok(!/type="password"|card number|pay now/i.test(html), "no fake login/payment");
+  assert.match(html, /id="loginForm"/); assert.match(html, /id="registerForm"/); assert.ok(!/card number|pay now/i.test(html), "no fake payment");
   const { STRINGS } = await import("../public/i18n.js");
   for (const k of ["navSalon", "navArtist", "navAdmin", "salonDashTitle", "artistDashTitle", "adminDashTitle", "verifiedOnly"])
     assert.ok(STRINGS.en[k] && STRINGS.hi[k], k);

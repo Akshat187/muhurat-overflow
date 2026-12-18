@@ -653,3 +653,14 @@ header .topnav button[aria-pressed="true"]{background:transparent;color:var(--ch
 /* Back must clear any dashboard sidebar treatment and sticky chrome */
 section[data-view]>.back{position:relative;z-index:20;margin:18px 0 16px 0;clear:both}
 @media(min-width:1024px){section[data-view]>.back{margin-left:24px}}
+
+/* Production accounts */
+.auth-card{max-width:1120px;margin-inline:auto}
+.auth-grid{display:grid;grid-template-columns:1fr 1.35fr;gap:20px;align-items:start}
+.auth-form{background:rgba(255,255,255,.72);border:1px solid rgba(101,29,50,.16);border-radius:20px;padding:20px}
+.account-panel{background:linear-gradient(135deg,rgba(101,29,50,.08),rgba(196,154,85,.16));border:1px solid rgba(196,154,85,.45);border-radius:18px;padding:16px;margin:14px 0}
+.account-panel p{margin:0 0 10px}
+#authMsg{font-weight:700;color:#651d32}
+@media(max-width:760px){.auth-grid{grid-template-columns:1fr}.auth-form{padding:16px}}
+.account-panel button:not(.primary),#poolControls button:not(.primary){color:#651d32;background:#fff;border:1px solid #c49a55}
+.avail-row input[type=date]{max-width:190px}
