@@ -13,13 +13,13 @@ import { pushTrace } from "./trace.js";
 import { checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
-  providerStatus, requestOtp, requestOtpAsync, scheduledBackupRecord, setWhatsappOptIn, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
+  providerStatus, requestOtp, requestOtpAsync, reviewManualUpiProof, scheduledBackupRecord, setWhatsappOptIn, submitManualUpiProof, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
 
 export const DEMO_DATE = "2026-12-25";
 const POST_ROUTES = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout",
   "/api/auth/otp/request", "/api/auth/otp/login", "/api/auth/otp/verify", "/api/auth/whatsapp-opt-in",
-  "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payouts/mark-paid",
+  "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid",
   "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry", "/api/travel/match", "/api/admin/recover-production",
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability",
@@ -43,6 +43,9 @@ export function createApi(options = {}) {
   else seed();
   ensureAuthStore(store); ensureProductionStore(store); ensureRateLimitStore(store);
   const bedrockOn = options.bedrock ?? process.env.USE_BEDROCK === "1";
+  // Injected env overrides process env key-by-key (Lambda passes its env
+  // explicitly; tests inject mock provider keys). Never the reverse.
+  const envOf = () => ({ ...process.env, ...(options.env || {}) });
 
   const artists = () => [
     { id: "priya", name: "Priya (demo artist)", guaranteeFee: 4500, demo: true },
@@ -61,11 +64,11 @@ export function createApi(options = {}) {
     pilot: { city: "Hyderabad", salons: "5-10", demoSeedLabelled: true },
     backend: {
       mode: options.mode || "local",
-      bedrock: bedrockOn, auth: true, payments: providerStatus(options.env || process.env).razorpay.configured, paymentSimulation: true, providers: providerStatus(options.env || process.env),
+      bedrock: bedrockOn, auth: true, payments: providerStatus(envOf()).razorpay.configured, paymentSimulation: true, providers: providerStatus(envOf()),
       scope: options.scope || "production", services: ["Amplify", "API Gateway", "Lambda", "DynamoDB",
         ...(bedrockOn ? ["Bedrock Nova Micro"] : []), "EventBridge Scheduler"],
     },
-    production: actor?.role === "admin" ? monitoring(store, options.env || process.env) : null,
+    production: actor?.role === "admin" ? monitoring(store, envOf()) : null,
     payments: actor ? store.payments.filter((x) => actor.role === "admin" || x.createdBy === actor.id) : [],
     payouts: actor?.role === "admin" ? store.payouts : store.payouts.filter((x) => x.artistId === actor?.id),
     refunds: actor?.role === "admin" ? store.refunds : [],
@@ -157,7 +160,7 @@ export function createApi(options = {}) {
       if (path === "/api/admin/monitoring") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
         requireRole(actor, ["admin"]);
-        return ok(200, monitoring(store, options.env || process.env));
+        return ok(200, monitoring(store, envOf()));
       }
       if (path === "/api/admin/audit") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
@@ -169,10 +172,11 @@ export function createApi(options = {}) {
         return ok(404, { error: "NOT_FOUND", message: "Route not found" });
       if (verb !== "POST") return methodNotAllowed(["POST"]);
 
-      if (path === "/api/auth/otp/request") return ok(200, requestOtp(store, body));
+      if (path === "/api/auth/otp/request") { rateLimit("otpRequest", String(body.email || body.phone || "").toLowerCase()); return ok(200, requestOtp(store, body, envOf())); }
       if (path === "/api/auth/otp/verify") {
         const v = verifyOtp(store, body);
-        if (actor && actor.phone === v.phone) actor.phoneVerifiedAt = new Date().toISOString();
+        if (actor && v.phone && actor.phone === v.phone) actor.phoneVerifiedAt = new Date().toISOString();
+        if (actor && v.email && actor.email === v.email) actor.emailVerifiedAt = new Date().toISOString();
         return ok(200, { verified: true, purpose: v.purpose });
       }
       if (path === "/api/auth/otp/login") {
@@ -185,19 +189,27 @@ export function createApi(options = {}) {
       }
       if (path === "/api/payments/order") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
-        return ok(201, { payment: createPaymentOrder(store, actor, body), state: state(actor) });
+        return ok(201, { payment: createPaymentOrder(store, actor, body, envOf()), state: state(actor) });
       }
       if (path === "/api/payments/checkout-verify") {
         requireUser(actor);
-        return ok(200, { payment: verifyCheckoutPayment(store, actor, body, options.env || process.env), state: state(actor) });
+        return ok(200, { payment: verifyCheckoutPayment(store, actor, body, envOf()), state: state(actor) });
       }
       if (path === "/api/payments/webhook") {
-        const payment = handleRazorpayWebhook(store, body, normalizedHeaders["x-razorpay-signature"], process.env, rawBody);
+        const payment = handleRazorpayWebhook(store, body, normalizedHeaders["x-razorpay-signature"], envOf(), rawBody, normalizedHeaders["x-razorpay-event-id"]);
         return ok(200, { ok: true, payment });
       }
       if (path === "/api/payments/refund") {
         requireRole(actor, ["admin"]);
-        return ok(201, { refund: createRefundRecord(store, actor, body), state: state(actor) });
+        return ok(201, { refund: createRefundRecord(store, actor, body, envOf()), state: state(actor) });
+      }
+      if (path === "/api/payments/manual-upi/submit") {
+        assertPoolSalon(actor, body.poolId, body.vendorId);
+        return ok(201, { payment: submitManualUpiProof(store, actor, body, envOf()), state: state(actor) });
+      }
+      if (path === "/api/payments/manual-upi/review") {
+        requireRole(actor, ["admin"]);
+        return ok(200, { payment: reviewManualUpiProof(store, actor, body), state: state(actor) });
       }
       if (path === "/api/payouts/mark-paid") {
         requireRole(actor, ["admin"]);
@@ -218,15 +230,15 @@ export function createApi(options = {}) {
       if (path === "/api/travel/match") { assertTravelAccess(actor, body, normalizedHeaders); return ok(200, travelMatch(store, body)); }
       if (path === "/api/auth/register") {
         rateLimit("register", String(body.email || "").toLowerCase());
-        if (process.env.OTP_REQUIRED === "1") verifyOtp(store, { phone: body.phone, code: body.otpCode, purpose: "register" });
-        const user = registerUser(store, body, actor, options.env || process.env);
+        if ((envOf()).OTP_REQUIRED === "1") verifyOtp(store, { phone: body.phone, code: body.otpCode, purpose: "register" });
+        const user = registerUser(store, body, actor, envOf());
         const session = loginUser(store, { email: body.email, password: body.password });
         return ok(201, { user: publicUser(user, store), token: session.token, expiresAt: session.expiresAt, state: state(user) });
       }
       if (path === "/api/admin/recover-production") {
         // Owner recovery only while production has NO admin; needs the
         // ADMIN_BOOTSTRAP_SECRET from Lambda env. See auth.js.
-        const { user, recoveredExisting } = recoverProductionAdmin(store, body, options.env || process.env);
+        const { user, recoveredExisting } = recoverProductionAdmin(store, body, envOf());
         const session = createSession(store, user);
         return ok(201, { recovered: true, recoveredExisting, user: publicUser(user, store), token: session.token, expiresAt: session.expiresAt, state: state(user) });
       }
@@ -368,24 +380,28 @@ export function createApi(options = {}) {
     const verb = String(method).toUpperCase();
     const normalizedHeaders = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k).toLowerCase(), v]));
     try {
-      if (verb === "POST" && path === "/api/auth/otp/request")
-        return ok(200, await requestOtpAsync(store, body, options.env || process.env, new Date(), options.fetch || globalThis.fetch));
+      if (verb === "POST" && path === "/api/auth/otp/request") {
+        const actor = authenticate(store, normalizedHeaders);
+        try { checkRateLimit(store, "otpRequest", requestIdentity(normalizedHeaders, String(body.email || body.phone || "").toLowerCase()), options.now ? new Date(options.now) : new Date(), options.rateLimits); }
+        catch (e) { audit(store, actor, "rate_limited", null, { bucket: "otpRequest" }); throw e; }
+        return ok(200, await requestOtpAsync(store, body, envOf(), new Date(), options.fetch || globalThis.fetch, options.smtpSend || null));
+      }
       if (verb === "POST" && path === "/api/payments/order") {
         const actor = authenticate(store, normalizedHeaders);
         assertPoolSalon(actor, body.poolId, body.vendorId);
-        const payment = await createPaymentOrderAsync(store, actor, body, options.env || process.env, options.fetch || globalThis.fetch);
+        const payment = await createPaymentOrderAsync(store, actor, body, envOf(), options.fetch || globalThis.fetch);
         return ok(201, { payment, state: state(actor) });
       }
       if (verb === "POST" && path === "/api/payments/refund") {
         const actor = authenticate(store, normalizedHeaders);
         requireRole(actor, ["admin"]);
-        const refund = await createRefundAsync(store, actor, body, options.env || process.env, options.fetch || globalThis.fetch);
+        const refund = await createRefundAsync(store, actor, body, envOf(), options.fetch || globalThis.fetch);
         return ok(201, { refund, state: state(actor) });
       }
       if (verb === "POST" && path === "/api/travel/match") {
         const actor = authenticate(store, normalizedHeaders);
         assertTravelAccess(actor, body, normalizedHeaders);
-        return ok(200, await travelMatchAsync(store, body, options.env || process.env, options.fetch || globalThis.fetch));
+        return ok(200, await travelMatchAsync(store, body, envOf(), options.fetch || globalThis.fetch));
       }
     } catch (e) {
       if (e instanceof RuleError) return ok(e.status || 422, { error: e.code, message: e.message });

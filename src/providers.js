@@ -2,6 +2,8 @@
 // so tests use mocks and no real keys/money/SMS are touched in CI.
 // Keys come from Lambda env only, entered by the owner, never in chat/code.
 import { createHmac, timingSafeEqual } from "node:crypto";
+import net from "node:net";
+import tls from "node:tls";
 
 const timeoutFetch = async (fetchImpl, url, options = {}, ms = 8000) => {
   const ctl = new AbortController();
@@ -48,6 +50,106 @@ export async function sendOtpSms({ phone, code, env = process.env, fetchImpl = g
   } catch (e) {
     return { sent: false, delivery: "provider_error", error: e.name === "AbortError" ? "timeout" : "network" };
   }
+}
+
+
+// ---- Email OTP delivery: Brevo HTTPS API or SMTP (free pilot alternative).
+// Configured ONLY when owner env keys exist; absent keys = nothing sent.
+// Brevo: EMAIL_OTP_PROVIDER=brevo, BREVO_API_KEY (or EMAIL_API_KEY),
+// EMAIL_FROM. SMTP: EMAIL_OTP_PROVIDER=smtp, SMTP_HOST, SMTP_PORT,
+// SMTP_USER, SMTP_PASS, EMAIL_FROM (SMTP_SECURE=1 for implicit TLS/465;
+// STARTTLS is used when the server advertises it on a plain port).
+export function emailOtpConfig(env = process.env) {
+  const provider = String(env.EMAIL_OTP_PROVIDER || (env.BREVO_API_KEY ? "brevo" : "")).toLowerCase();
+  const from = String(env.EMAIL_FROM || "").trim();
+  if (provider === "brevo")
+    return { provider, configured: !!(from && (env.BREVO_API_KEY || env.EMAIL_API_KEY)), from };
+  if (provider === "smtp")
+    return { provider, configured: !!(from && env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS), from };
+  return { provider: provider || null, configured: false, from };
+}
+const otpEmailText = (code) => `Your Muhurat Overflow login code is ${code}. It expires in 5 minutes. Do not share this code.`;
+export async function sendOtpEmail({ email, code, env = process.env, fetchImpl = globalThis.fetch, smtpSend = null }) {
+  const cfg = emailOtpConfig(env);
+  if (!cfg.configured) return { sent: false, delivery: "email_provider_not_configured" };
+  try {
+    if (cfg.provider === "brevo") {
+      const res = await timeoutFetch(fetchImpl, env.BREVO_API_URL || "https://api.brevo.com/v3/smtp/email", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json",
+          "api-key": env.BREVO_API_KEY || env.EMAIL_API_KEY },
+        body: JSON.stringify({
+          sender: { email: cfg.from, name: env.EMAIL_FROM_NAME || "Muhurat Overflow" },
+          to: [{ email }], subject: "Your Muhurat Overflow login code",
+          textContent: otpEmailText(code),
+          htmlContent: `<p>Your Muhurat Overflow login code is <b>${code}</b>.</p><p>It expires in 5 minutes. Do not share this code.</p>`,
+        }),
+      });
+      const data = await jsonBody(res);
+      const ok = res.ok && !!(data.messageId || data.messageIds);
+      return { sent: ok, delivery: ok ? "brevo_email_sent" : "brevo_email_failed",
+        providerRef: data.messageId || null, status: res.status };
+    }
+    // SMTP: injectable for tests; real path uses the minimal client below.
+    const send = smtpSend || smtpSendMail;
+    const result = await send({ env, from: cfg.from, to: email,
+      subject: "Your Muhurat Overflow login code", text: otpEmailText(code) });
+    return { sent: !!result?.ok, delivery: result?.ok ? "smtp_email_sent" : "smtp_email_failed",
+      providerRef: result?.ref || null };
+  } catch (e) {
+    return { sent: false, delivery: "email_provider_error", error: e.name === "AbortError" ? "timeout" : "network" };
+  }
+}
+// Minimal SMTP client (zero dependencies): EHLO, optional STARTTLS,
+// AUTH LOGIN, MAIL FROM / RCPT TO / DATA. Credentials come from env only
+// and are never logged. Prefer Brevo HTTPS in Lambda; SMTP is the fallback
+// for an owner mailbox that allows app passwords.
+export function smtpSendMail({ env = process.env, from, to, subject, text }) {
+  const host = env.SMTP_HOST, port = Number(env.SMTP_PORT || (env.SMTP_SECURE === "1" ? 465 : 587));
+  const secure = env.SMTP_SECURE === "1" || port === 465;
+  const clean = (v) => String(v || "").replace(/[\r\n]+/g, " ").trim();
+  return new Promise((resolve) => {
+    let socket, buffer = "", pending = [], waiters = [], settled = false;
+    const finish = (ok, ref = null) => { if (settled) return; settled = true; clearTimeout(timer);
+      try { socket?.end("QUIT\r\n"); } catch {} resolve({ ok, ref }); };
+    const timer = setTimeout(() => finish(false), 10000);
+    const attach = (sock) => { sock.setEncoding("utf8");
+      sock.on("data", (chunk) => { buffer += chunk; let i;
+        while ((i = buffer.indexOf("\r\n")) >= 0) { const line = buffer.slice(0, i); buffer = buffer.slice(i + 2);
+          pending.push(line);
+          if (/^\d{3}-/.test(line)) continue;
+          const full = pending.join("\n"); pending = [];
+          const w = waiters.shift(); if (w) w(full); }
+      });
+      sock.on("error", () => finish(false)); };
+    const reply = () => new Promise((res) => waiters.push(res));
+    const cmd = async (line) => { socket.write(line + "\r\n"); const r = await reply();
+      if (Number(r.slice(0, 3)) >= 400) throw new Error("smtp_rejected"); return r; };
+    (async () => {
+      socket = secure ? tls.connect({ host, port, servername: host }) : net.connect({ host, port });
+      attach(socket);
+      const greeting = await reply();
+      if (Number(greeting.slice(0, 3)) >= 400) throw new Error("smtp_greeting");
+      let ehlo = await cmd("EHLO muhurat-overflow");
+      if (!secure && /STARTTLS/i.test(ehlo)) {
+        await cmd("STARTTLS");
+        const plain = socket;
+        socket = tls.connect({ socket: plain, servername: host });
+        await new Promise((res, rej) => { socket.once("secureConnect", res); socket.once("error", rej); });
+        attach(socket); buffer = ""; pending = [];
+        ehlo = await cmd("EHLO muhurat-overflow");
+      }
+      await cmd("AUTH LOGIN");
+      await cmd(Buffer.from(env.SMTP_USER).toString("base64"));
+      await cmd(Buffer.from(env.SMTP_PASS).toString("base64"));
+      await cmd(`MAIL FROM:<${clean(from)}>`);
+      await cmd(`RCPT TO:<${clean(to)}>`);
+      await cmd("DATA");
+      socket.write(`From: Muhurat Overflow <${clean(from)}>\r\nTo: <${clean(to)}>\r\nSubject: ${clean(subject)}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${String(text).replace(/\n\./g, "\n..")}\r\n.\r\n`);
+      const accepted = await reply();
+      finish(Number(accepted.slice(0, 3)) < 400, "smtp-accepted");
+    })().catch(() => finish(false));
+  });
 }
 
 // ---- Razorpay Orders API ----

@@ -882,3 +882,10 @@ button[disabled]{opacity:.55;cursor:not-allowed;filter:grayscale(.25)}
 .queue-item{border:1px solid var(--line,#ecd9bd);border-radius:14px;padding:10px 12px;margin:10px 0;background:rgba(255,253,248,.9)}
 .queue-item .hero-cta{margin-top:8px}.health-card b{font-size:15px;line-height:1.35}.checklist li{margin:10px 0}
 .queue-item button{color:#651d32;background:#fff8ec;border:1.5px solid #c49a55;font-weight:800}
+
+/* Free pilot alternatives: email OTP + manual UPI proof */
+.manual-upi{display:grid;gap:.6rem;margin:.8rem 0;padding:1rem;border:1px dashed rgba(196,154,85,.65);border-radius:16px;background:rgba(255,248,238,.72)}
+.manual-upi label{display:grid;gap:.3rem;font-weight:600}
+.manual-upi input{min-height:44px}
+.checklist-steps{margin:.5rem 0 .2rem 1.2rem;padding:0;color:var(--muted,#6b5a52);font-size:.92rem;line-height:1.45}
+.checklist-steps li{margin:.25rem 0}

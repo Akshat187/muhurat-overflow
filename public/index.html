@@ -296,13 +296,15 @@
             <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
             <label>Password<input name="password" type="password" autocomplete="current-password" required minlength="10" placeholder="Your password"></label>
             <button type="submit" class="primary auth-submit">Login</button>
-            <p class="hint otp-coming" id="otpComingSoon" role="status"><span class="status-badge pending">OTP disabled</span> OTP login coming soon — SMS provider is not configured yet. Owner SMS provider keys pending — no OTP is sent yet. Please use password login.</p>
+            <p class="hint otp-coming" id="otpComingSoon" role="status"><span class="status-badge pending">OTP disabled</span> OTP disabled — owner email/SMS keys pending; no OTP is sent yet. Please use password login.</p>
             <section id="otpSection" hidden aria-label="OTP login">
             <p class="auth-divider" aria-hidden="true"><span>or login with OTP</span></p>
             <div class="pair">
-              <label>Mobile<input id="otpPhone" inputmode="numeric" autocomplete="tel" placeholder="9812345678"></label>
+              <label id="otpEmailWrap">Email<input id="otpEmail" type="email" autocomplete="email" placeholder="you@example.com"></label>
+              <label id="otpPhoneWrap">Mobile<input id="otpPhone" inputmode="numeric" autocomplete="tel" placeholder="9812345678"></label>
               <label>OTP code<input id="otpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code"></label>
             </div>
+            <p class="hint" id="otpChannelNote">Email OTP is the free pilot alternative when the owner email key is set; SMS OTP needs MSG91/Twilio keys.</p>
             <div class="auth-otp-actions"><button type="button" id="otpRequestBtn">Request OTP</button><button type="button" id="otpLoginBtn" class="primary">Login with OTP</button></div>
             <p class="hint" id="otpMsg">OTP is hashed and expires in 5 minutes.</p>
             </section>
@@ -374,7 +376,7 @@
         </div>
 
         <p id="authMsg" role="status" aria-live="polite"></p>
-        <p class="auth-foot">OTP and Razorpay are code-ready but disabled until owner keys are set: no SMS is sent and no real money is taken.</p>
+        <p class="auth-foot">Email OTP (Brevo/SMTP) and manual UPI proof are free pilot options, disabled until the owner sets them up. Razorpay gateway is later: no SMS/email is sent and no gateway money is taken until configured.</p>
       </div>
     </div>
   </div>

@@ -98,11 +98,11 @@ test("monitoring health labels SNS/email owner-pending and includes checklist", 
   assert.match(mon.health.checks.alerts.label, /SNS\/email notification owner-pending/);
   assert.equal(mon.whatsappQueue.autoSend, false);
   const checklist = mon.providerSetupChecklist;
-  assert.deepEqual(checklist.map((x) => x.key), ["otp", "razorpay", "whatsapp", "alerts", "bedrock"]);
+  assert.deepEqual(checklist.map((x) => x.key), ["email-otp", "otp", "manual-upi", "razorpay", "whatsapp", "alerts", "snapshot", "bedrock"]);
   assert.equal(checklist.find((x) => x.key === "otp").status, "owner_keys_pending");
   assert.equal(checklist.find((x) => x.key === "razorpay").status, "owner_keys_pending");
   assert.equal(checklist.find((x) => x.key === "alerts").status, "owner_pending");
-  assert.ok(checklist.every((x) => x.ownerActionRequired));
+  assert.ok(checklist.filter((x) => x.key !== "snapshot").every((x) => x.ownerActionRequired));
   assert.ok(!JSON.stringify(checklist).includes("test-bootstrap-secret"));
 });
 
@@ -123,11 +123,11 @@ test("provider checklist flips only when owner env is present, names only", () =
 
 test("UI: disabled OTP/payment, retry queue, health panel, checklist, travel clarity", () => {
   assert.match(html, /OTP disabled/);
-  assert.match(html, /Owner SMS provider keys pending — no OTP is sent yet/);
+  assert.match(html, /owner email\/SMS keys pending; no OTP is sent yet/);
   assert.match(html, /Provider setup checklist \(owner keys pending\)/);
   assert.match(html, /Monitoring health/);
   assert.match(html, /manual send \+ retry/);
-  assert.match(app, /Real payment disabled — keys pending/);
+  assert.match(app, /Gateway payment disabled — keys pending/);
   assert.match(app, /button type="button" disabled aria-disabled="true"/);
   assert.match(app, /data-wa-failed/);
   assert.match(app, /data-wa-retry/);

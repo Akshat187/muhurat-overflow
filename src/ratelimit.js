@@ -12,6 +12,7 @@ export const RATE_LIMITS = {
   register: [5, 60 * 60 * 1000],
   vendorJoin: [5, 60 * 60 * 1000],
   parse: [30, 60 * 60 * 1000],
+  otpRequest: [10, 60 * 60 * 1000],
 };
 
 export function ensureRateLimitStore(store) {

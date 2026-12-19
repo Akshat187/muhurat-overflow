@@ -9,7 +9,7 @@ test("P1 homepage has no Admin nav or Demo Admin; hidden owner route remains",()
 });
 test("OTP hidden until provider configured with coming-soon label",()=>{
   assert.match(html,/id="otpSection" hidden/);
-  assert.match(html,/OTP login coming soon — SMS provider is not configured yet/);
+  assert.match(html,/OTP disabled — owner email\/SMS keys pending/);
   assert.match(js,/providers\?\.otp\?\.configured/);
   assert.match(js,/section\.hidden = !configured/);
 });
@@ -26,7 +26,7 @@ test("availability calendar statuses and route timeline",()=>{
 test("payment tracking breakdown separates fee contribution status ids refund settlement",()=>{
   assert.ok(html.includes('id="salonPaymentTracking"'));
   for(const label of ["Artist fee (full route)","Your salon contribution","Payment status","Transaction ID","Refund status","Artist settlement"]) assert.ok(js.includes(label),label);
-  assert.match(js,/Razorpay keys absent — TEST simulation only/);
+  assert.match(js,/Gateway payment disabled/); assert.match(js,/Manual UPI/);
 });
 test("conflict prevention: confirmed artist excluded and second accept blocked",()=>{
   const store=createStore(); seedDemoVendors(store);

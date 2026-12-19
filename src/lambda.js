@@ -6,6 +6,7 @@
 // model output falls back to the local Hinglish parser in src/api.js.
 import { createApi } from "./api.js";
 import { audit, createSession, publicUser, secretMatches, verifyPassword } from "./auth.js";
+import { SnapshotTooLargeError, assertSnapshotWithinLimit } from "./persistence.js";
 
 const json = (statusCode, value, headers = {}) => ({
   statusCode,
@@ -37,7 +38,7 @@ const corsPreflight = () => ({
 });
 
 export const MUTATING = new Set([
-  "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/otp/request", "/api/auth/otp/verify", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payouts/mark-paid", "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry",
+  "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/otp/request", "/api/auth/otp/verify", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid", "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry",
   "/api/admin/claim-production", "/api/admin/recover-production", "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);
@@ -182,7 +183,7 @@ export function createHandler(options = {}) {
     (options.persistence ?? (useDynamo ? dynamoPersistence(process.env.TABLE_NAME, sessionId, scope) : null));
   const invokeBedrock = options.invokeBedrock ??
     (process.env.USE_BEDROCK === "1" ? bedrockModelOutput : null);
-  const memoryApi = (options.persistence || options.persistenceFor || useDynamo) ? null : createApi({ mode: "aws-lambda-memory" });
+  const memoryApi = (options.persistence || options.persistenceFor || useDynamo) ? null : createApi({ mode: "aws-lambda-memory", env, fetch: options.fetch });
 
   async function claimProductionAdmin(headers, body) {
     // Migration for an admin created before this fix inside a browser demo
@@ -198,14 +199,14 @@ export function createHandler(options = {}) {
     if (!demoPersistence || !prodPersistence) return json(503, { error: "PERSISTENCE_REQUIRED", message: "Claim needs DynamoDB persistence" });
     const demoLoaded = await demoPersistence.load();
     if (!demoLoaded) return json(404, { error: "DEMO_SNAPSHOT_NOT_FOUND", message: "No demo snapshot for this browser" });
-    const demoApi = createApi({ snapshot: demoLoaded.payload, mode: "aws", scope: "demo", env });
+    const demoApi = createApi({ snapshot: demoLoaded.payload, mode: "aws", scope: "demo", env, fetch: options.fetch });
     const email = String(body.email || "").trim().toLowerCase();
     const source = [...demoApi.store.users.values()].find((u) => u.email === email && u.role === "admin");
     if (!source || !verifyPassword(body.password || "", source.password))
       return json(401, { error: "BAD_CREDENTIALS", message: "Admin email or password is incorrect for this browser snapshot" });
     for (let attempt = 0; attempt < 3; attempt++) {
       const prodLoaded = await prodPersistence.load();
-      const prodApi = prodLoaded ? createApi({ snapshot: prodLoaded.payload, mode: "aws", scope: "production", env }) : createApi({ mode: "aws", scope: "production", env });
+      const prodApi = prodLoaded ? createApi({ snapshot: prodLoaded.payload, mode: "aws", scope: "production", env, fetch: options.fetch }) : createApi({ mode: "aws", scope: "production", env, fetch: options.fetch });
       let user = [...prodApi.store.users.values()].find((u) => u.email === email);
       if (user && (user.role !== "admin" || !verifyPassword(body.password || "", user.password)))
         return json(409, { error: "EMAIL_EXISTS", message: "Production already has a different account with this email" });
@@ -219,7 +220,7 @@ export function createHandler(options = {}) {
         audit(prodApi.store, user, "admin_claimed_from_demo_snapshot", user.id, { migrated: true });
       }
       const session = createSession(prodApi.store, user);
-      try { await prodPersistence.save(prodApi.snapshot(), prodLoaded ? prodLoaded.version : null); }
+      try { const snap = prodApi.snapshot(); assertSnapshotWithinLimit(snap, env); await prodPersistence.save(snap, prodLoaded ? prodLoaded.version : null); }
       catch (error) { if (error?.name === "ConditionalCheckFailedException" && attempt < 2) continue; throw error; }
       return json(200, { claimed: true, user: publicUser(user, prodApi.store), token: session.token, expiresAt: session.expiresAt, state: prodApi.state(user) });
     }
@@ -277,7 +278,7 @@ export function createHandler(options = {}) {
 
       for (let attempt = 0; attempt < 3; attempt++) {
         const loaded = await persistence.load();
-        const api = loaded ? createApi({ snapshot: loaded.payload, mode: "aws", scope, env }) : createApi({ mode: "aws", scope, env });
+        const api = loaded ? createApi({ snapshot: loaded.payload, mode: "aws", scope, env, fetch: options.fetch }) : createApi({ mode: "aws", scope, env, fetch: options.fetch });
         const result = await api.handleAsync(method, path, body, headers, rawBody);
         if (result.backupArtifact && result.body?.backup) {
           if (typeof persistence.saveBackup === "function") {
@@ -292,9 +293,20 @@ export function createHandler(options = {}) {
         }
         if (!loaded || isMutating(method, path)) {
           try {
-            await persistence.save(api.snapshot(), loaded ? loaded.version : null);
+            const snap = api.snapshot();
+            assertSnapshotWithinLimit(snap, env);
+            await persistence.save(snap, loaded ? loaded.version : null);
           } catch (error) {
-            if (error?.name === "ConditionalCheckFailedException" && attempt < 2) continue;
+            if (error?.name === "ConditionalCheckFailedException" && attempt < 2) {
+              // Provider side effects (Razorpay order/refund, OTP SMS) must
+              // never be repeated by a snapshot-conflict retry: the first
+              // call may already have succeeded at the provider while its
+              // local record was lost. Surface a reconcile conflict instead.
+              if (["/api/payments/order", "/api/payments/refund", "/api/auth/otp/request"].includes(path))
+                return json(409, { error: "STATE_CONFLICT_PROVIDER_RECONCILE",
+                  message: "State changed during the provider call. Do not retry blindly; check the provider/dashboard first." });
+              continue;
+            }
             throw error;
           }
         }
@@ -302,6 +314,8 @@ export function createHandler(options = {}) {
       }
       return json(409, { error: "STATE_CONFLICT", message: "Please retry the request" });
     } catch (error) {
+      if (error instanceof SnapshotTooLargeError)
+        return json(507, { error: error.code, message: error.message, snapshot: error.info });
       console.error("Muhurat Lambda error", error?.name || "Error");
       return json(500, { error: "INTERNAL_ERROR", message: "Something went wrong. Please retry." });
     }

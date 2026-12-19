@@ -4,13 +4,14 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { RuleError } from "./rules.js";
 import { audit, createSession } from "./auth.js";
-import { createRazorpayOrder, createRazorpayRefund, osrmRoute, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
+import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, sendOtpEmail, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
+import { SNAPSHOT_MIGRATION_PLAN, snapshotSizeInfo } from "./persistence.js";
 
 export function ensureProductionStore(store) {
   store.otps ||= new Map(); store.payments ||= []; store.payouts ||= [];
   store.refunds ||= []; store.notifications ||= []; store.productionSeq ||= 0;
-  store.webhookEvents ||= []; store.backupRecords ||= []; store.metrics ||= { otpSent:0, otpFailed:0, ordersCreated:0, ordersFailed:0, webhooks:0, webhookDuplicates:0, refundsCreated:0, refundsFailed:0, osrmHits:0, osrmFallbacks:0, backups:0, backupArtifacts:0, notificationsRetried:0, notificationsFailed:0, startedAt:new Date().toISOString() };
-  for (const k of ["otpSent","otpFailed","ordersCreated","ordersFailed","webhooks","webhookDuplicates","refundsCreated","refundsFailed","osrmHits","osrmFallbacks","backups","backupArtifacts","notificationsRetried","notificationsFailed"]) store.metrics[k] ??= 0;
+  store.webhookEvents ||= []; store.backupRecords ||= []; store.metrics ||= { otpSent:0, otpFailed:0, emailOtpSent:0, emailOtpFailed:0, manualUpiSubmitted:0, manualUpiVerified:0, manualUpiRejected:0, ordersCreated:0, ordersFailed:0, webhooks:0, webhookDuplicates:0, refundsCreated:0, refundsFailed:0, osrmHits:0, osrmFallbacks:0, backups:0, backupArtifacts:0, notificationsRetried:0, notificationsFailed:0, startedAt:new Date().toISOString() };
+  for (const k of ["otpSent","otpFailed","emailOtpSent","emailOtpFailed","manualUpiSubmitted","manualUpiVerified","manualUpiRejected","ordersCreated","ordersFailed","webhooks","webhookDuplicates","refundsCreated","refundsFailed","osrmHits","osrmFallbacks","backups","backupArtifacts","notificationsRetried","notificationsFailed"]) store.metrics[k] ??= 0;
   return store;
 }
 const id = (store, p) => `${p}-${++store.productionSeq}`;
@@ -18,19 +19,38 @@ const sha = (v) => createHash("sha256").update(String(v)).digest("hex");
 const phoneOf = (v) => String(v || "").replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
 const err = (code, msg, status = 422) => { const e = new RuleError(code, msg); e.status = status; return e; };
 
+export function manualUpiConfig(env = process.env) {
+  const upiId = String(env.MANUAL_UPI_ID || env.UPI_VPA || "").trim();
+  const valid = /^[\w.\-]{2,}@[a-zA-Z][\w.\-]{1,}$/.test(upiId);
+  return { configured: valid, upiId: valid ? upiId : null,
+    payeeName: String(env.MANUAL_UPI_PAYEE_NAME || "Muhurat Overflow").slice(0, 80),
+    mode: "manual_upi_proof_admin_verify_not_gateway" };
+}
 export function providerStatus(env = process.env) {
-  const otpConfigured = !!(env.OTP_PROVIDER && env.OTP_API_KEY && (String(env.OTP_PROVIDER).toLowerCase()!=="msg91" || env.OTP_TEMPLATE_ID) && (String(env.OTP_PROVIDER).toLowerCase()!=="twilio" || (env.OTP_ACCOUNT_SID && env.OTP_FROM)));
+  const smsConfigured = !!(env.OTP_PROVIDER && env.OTP_API_KEY && (String(env.OTP_PROVIDER).toLowerCase()!=="msg91" || env.OTP_TEMPLATE_ID) && (String(env.OTP_PROVIDER).toLowerCase()!=="twilio" || (env.OTP_ACCOUNT_SID && env.OTP_FROM)));
+  const emailCfg = emailOtpConfig(env);
+  const otpConfigured = smsConfigured || emailCfg.configured;
   const razorpayConfigured = !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
+  const manualUpi = manualUpiConfig(env);
   const snsConfigured = env.ALERT_SNS_CONFIGURED === "1" || !!env.ALERT_SNS_TOPIC_ARN;
   return {
-    otp: { configured: otpConfigured, provider: env.OTP_PROVIDER || null,
+    otp: { configured: otpConfigured, smsConfigured, emailConfigured: emailCfg.configured,
+      provider: env.OTP_PROVIDER || null, emailProvider: emailCfg.provider,
+      channel: smsConfigured && emailCfg.configured ? "sms+email" : smsConfigured ? "sms" : emailCfg.configured ? "email" : null,
       devCodeEnabled: env.OTP_DEV_CODE_ENABLED === "1", required: env.OTP_REQUIRED === "1",
       state: otpConfigured ? "configured" : "disabled_owner_keys_pending",
-      label: otpConfigured ? "OTP provider configured" : "Owner SMS provider keys pending; use password login" },
+      label: smsConfigured ? "SMS OTP provider configured"
+        : emailCfg.configured ? `Email OTP configured (${emailCfg.provider}) — free pilot alternative, no SMS`
+        : "OTP disabled — owner email/SMS keys pending; use password login" },
     razorpay: { configured: razorpayConfigured,
       webhookConfigured: !!env.RAZORPAY_WEBHOOK_SECRET, keyIdPresent: !!env.RAZORPAY_KEY_ID,
       state: razorpayConfigured ? "configured" : "disabled_owner_keys_pending",
-      label: razorpayConfigured ? "Razorpay configured" : "Owner Razorpay keys pending; TEST simulation only" },
+      label: razorpayConfigured ? "Razorpay configured" : "Owner Razorpay keys pending; TEST simulation or manual UPI proof only" },
+    manualUpi: { ...manualUpi,
+      state: manualUpi.configured ? "configured_manual_verify" : "owner_upi_id_pending",
+      label: manualUpi.configured
+        ? "Manual UPI proof + admin verification (not a payment gateway; no auto-confirmation)"
+        : "Manual UPI disabled — owner sets MANUAL_UPI_ID to enable proof submission" },
     whatsapp: { mode: "manual_wa_me_opt_in_only", autoSend: false, maxAttempts: 3,
       state: "manual_opt_in_only", label: "WhatsApp manual opt-in only — no auto-send; admin retry queue tracks failed manual sends" },
     routing: { provider: env.OSRM_ENABLED === "0" ? "haversine-estimate" : "osrm-road-no-traffic", fallback: "haversine-estimate",
@@ -43,32 +63,76 @@ export function providerStatus(env = process.env) {
 // Admin-only setup checklist. Env var NAMES only — never values/secrets.
 export function providerSetupChecklist(env = process.env) {
   const st = providerStatus(env);
-  const item = (key, title, status, envVars, nextStep, blocks) =>
-    ({ key, title, status, ownerActionRequired: status !== "configured", envVars, nextStep, blocks });
+  const item = (key, title, status, envVars, nextStep, blocks, steps = []) =>
+    ({ key, title, status, ownerActionRequired: status !== "configured", envVars, nextStep, blocks, steps });
   return [
-    item("otp", "OTP SMS (MSG91/Twilio)", st.otp.configured ? "configured" : "owner_keys_pending",
+    item("email-otp", "Email OTP (Brevo/SMTP) — free pilot", st.otp.emailConfigured ? "configured" : "owner_keys_pending",
+      ["EMAIL_OTP_PROVIDER=brevo", "BREVO_API_KEY", "EMAIL_FROM", "— or SMTP: EMAIL_OTP_PROVIDER=smtp, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, EMAIL_FROM"],
+      "Owner creates a free Brevo account, verifies the sender email, sets the key in Lambda env only, then live-tests email OTP on own inbox.",
+      "Email OTP stays hidden; password login works; no email is sent.",
+      ["Brevo: sign up free, verify sender email/domain (SPF/DKIM if domain).",
+       "Create an API key in Brevo SMTP & API settings; paste it only into Lambda env BREVO_API_KEY.",
+       "Set EMAIL_FROM to the verified sender and EMAIL_OTP_PROVIDER=brevo; save Lambda env.",
+       "Request OTP on the login page with your own email; check inbox/spam; login once; reuse of same code must fail."]),
+    item("otp", "OTP SMS (MSG91/Twilio) — optional later", st.otp.smsConfigured ? "configured" : "owner_keys_pending",
       ["OTP_PROVIDER", "OTP_API_KEY", "OTP_TEMPLATE_ID (MSG91) or OTP_ACCOUNT_SID + OTP_FROM (Twilio)"],
-      "Owner sets provider keys in Lambda env, then live-test OTP on own number.", "OTP login stays hidden; password login works."),
-    item("razorpay", "Razorpay payments + webhook", st.razorpay.configured && st.razorpay.webhookConfigured ? "configured" : "owner_keys_pending",
+      "Only if SMS is needed later: owner sets provider keys in Lambda env, then live-test OTP on own number.", "SMS OTP stays hidden; email OTP/password login works."),
+    item("manual-upi", "Manual UPI proof + admin verify — free pilot", st.manualUpi.configured ? "configured" : "owner_upi_id_pending",
+      ["MANUAL_UPI_ID", "MANUAL_UPI_PAYEE_NAME (optional)"],
+      "Owner sets the receiving UPI ID in Lambda env. Salon pays in their own UPI app, submits UTR/proof; admin verifies in bank/UPI app before marking verified.",
+      "Manual UPI proof form hidden; TEST simulation only.",
+      ["Set MANUAL_UPI_ID to the owner/pilot receiving UPI ID (this ID is shown to logged-in salons; it is not a secret).",
+       "Salon pays the exact share, submits UTR + optional proof link.",
+       "Admin checks the receiving UPI/bank app for exact amount + UTR, then Verify or Reject with a note.",
+       "This is NOT a gateway: no auto-confirmation, no refund API; refunds are manual UPI back to the salon."]),
+    item("razorpay", "Razorpay payments + webhook — later", st.razorpay.configured && st.razorpay.webhookConfigured ? "configured" : "owner_keys_pending",
       ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"],
-      "Owner sets test keys first; test payment, failure, refund and webhook; then live keys.", "Real payment disabled; TEST simulation only, no money taken."),
+      "Owner sets test keys first; test payment, failure, refund and webhook; then live keys.", "Gateway payment disabled; manual UPI proof / TEST simulation only."),
     item("whatsapp", "WhatsApp auto-send (BSP/template)", "manual_only_owner_pending", [],
       "Owner approves a WhatsApp BSP + message templates before any auto-send is built/enabled.", "Manual wa.me opt-in queue with retry status only; nothing auto-sends."),
     item("alerts", "CloudWatch alarm SNS/email", st.alerts.snsEmailConfigured ? "configured" : "owner_pending",
       ["ALERT_SNS_TOPIC_ARN or ALERT_SNS_CONFIGURED=1 (after SNS subscription is verified)"],
-      "Owner creates/verifies SNS email subscription and attaches it to the three alarms.", "Alarms record OK/ALARM in console but do not email/page anyone."),
+      "Owner creates/verifies SNS email subscription and attaches it to the three alarms.", "Alarms record OK/ALARM in console but do not email/page anyone.",
+      ["AWS Console (Sydney ap-southeast-2) → SNS → Topics → Create topic: Standard, name muhurat-overflow-alerts.",
+       "Create subscription: protocol Email, endpoint = owner email; open the confirmation email and click Confirm subscription (status must become Confirmed).",
+       "CloudWatch → Alarms → MuhuratOverflow-Lambda-Errors → Actions → Edit → Notification: select the SNS topic for ALARM (and OK if wanted). Repeat for MuhuratOverflow-APIGateway-5xx and MuhuratOverflow-DynamoDB-ThrottledRequests.",
+       "Test: CloudWatch alarm → Actions → Set alarm state to ALARM (test) and confirm the email arrives; set it back / wait for OK.",
+       "Only after the test email arrives, set Lambda env ALERT_SNS_TOPIC_ARN to the topic ARN (or ALERT_SNS_CONFIGURED=1). SNS email at this volume is within free/near-zero cost; no deploy is done by this checklist."]),
+    item("snapshot", "Snapshot size guard + migration (guard active)", "configured", ["SNAPSHOT_WARN_BYTES (optional)", "SNAPSHOT_MAX_BYTES (optional)"],
+      "Watch Admin monitoring snapshot size; start per-entity migration at warn level (see docs/free-pilot-alternatives.md).",
+      "Save is refused at the hard guard instead of corrupting state; export backup and migrate."),
     item("bedrock", "Bedrock Hinglish parsing", env.USE_BEDROCK === "1" ? "configured" : "off_labelled", ["USE_BEDROCK", "BEDROCK_MODEL_ID"],
       "Enable only after model access is live-tested; rules still decide money.", "Labelled local Hinglish parser is used."),
   ];
 }
 
 // ---- OTP: hashed, expiring, attempt + rate limited ----
+// Two channels: SMS (MSG91/Twilio, paid/DLT) and email (Brevo/SMTP, free
+// pilot). A channel sends ONLY when its owner keys are configured; absent
+// keys mean honestly disabled, never a fake "sent" claim. Records are
+// keyed by channel+identity+purpose; legacy phone records still verify.
+const emailOf = (v) => String(v || "").trim().toLowerCase();
+const validEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) && v.length <= 160;
+const maskEmail = (email) => { const [name, domain] = email.split("@");
+  return `${(name || "").slice(0, 2)}•••@${domain || ""}`; };
+function otpIdentity(input) {
+  const channel = input?.channel === "email" || (!input?.phone && input?.email) ? "email" : "sms";
+  const purpose = ["register", "login", "verify-phone", "verify-email"].includes(input?.purpose)
+    ? input.purpose : "login";
+  if (channel === "email") {
+    const email = emailOf(input?.email);
+    if (!validEmail(email)) throw err("BAD_EMAIL", "Enter a valid email address");
+    return { channel, purpose, identity: email, email, key: `email|${email}|${purpose}`,
+      masked: maskEmail(email), auditId: { emailDomain: email.split("@")[1] } };
+  }
+  const phone = phoneOf(input?.phone);
+  if (!/^[6-9]\d{9}$/.test(phone)) throw err("BAD_PHONE", "Enter a valid 10-digit Indian mobile number");
+  return { channel, purpose, identity: phone, phone, key: `${phone}|${purpose}`,
+    masked: "••••••" + phone.slice(-4), auditId: { phoneLast4: phone.slice(-4) } };
+}
 export function requestOtp(store, input, env = process.env, now = new Date(), onCode = null) {
   ensureProductionStore(store);
-  const phone = phoneOf(input?.phone);
-  const purpose = ["register", "login", "verify-phone"].includes(input?.purpose) ? input.purpose : "login";
-  if (!/^[6-9]\d{9}$/.test(phone)) throw err("BAD_PHONE", "Enter a valid 10-digit Indian mobile number");
-  const key = `${phone}|${purpose}`;
+  const { channel, purpose, identity, key, masked, auditId } = otpIdentity(input);
   const prior = store.otps.get(key);
   const recent = (prior?.history || []).filter((t) => now.getTime() - t < 3600e3);
   if (recent.length >= 3) throw err("OTP_RATE_LIMIT", "Too many OTP requests. Try again after one hour.", 429);
@@ -77,57 +141,76 @@ export function requestOtp(store, input, env = process.env, now = new Date(), on
   const code = String(randomInt(0, 1000000)).padStart(6, "0");
   const salt = randomBytes(12).toString("hex");
   const status = providerStatus(env).otp;
-  const record = { phone, purpose, salt, codeHash: sha(`${salt}:${phone}:${code}`),
+  const channelConfigured = channel === "email" ? status.emailConfigured : status.smsConfigured;
+  const record = { channel, identity, phone: channel === "sms" ? identity : null,
+    email: channel === "email" ? identity : null, purpose, salt,
+    codeHash: sha(`${salt}:${identity}:${code}`),
     sentAt: now.getTime(), expiresAt: now.getTime() + 5 * 60e3, attempts: 0, consumedAt: null,
     history: [...recent, now.getTime()],
-    delivery: status.configured ? "provider_queued" : "provider_not_configured" };
+    delivery: channelConfigured ? "provider_queued" : "provider_not_configured" };
   store.otps.set(key, record);
   if (onCode) onCode(code);
-  audit(store, null, "otp_requested", null, { purpose, delivery: record.delivery, phoneLast4: phone.slice(-4) });
-  // Delivery abstraction: a configured provider adapter sends `code` out of
-  // band here. Without provider keys nothing is sent and we say so. The code
-  // is returned ONLY when OTP_DEV_CODE_ENABLED=1 (local/admin testing).
-  return { phoneMasked: "••••••" + phone.slice(-4), purpose, expiresInSeconds: 300,
-    delivery: record.delivery, sent: status.configured,
-    message: status.configured ? "OTP queued with provider." : "OTP provider not configured — no SMS/WhatsApp was sent.",
+  audit(store, null, "otp_requested", null, { purpose, channel, delivery: record.delivery, ...auditId });
+  // The code is returned ONLY when OTP_DEV_CODE_ENABLED=1 (local testing).
+  return { channel, identityMasked: masked,
+    ...(channel === "sms" ? { phoneMasked: masked } : { emailMasked: masked }),
+    purpose, expiresInSeconds: 300, delivery: record.delivery, sent: channelConfigured,
+    message: channelConfigured ? "OTP queued with provider."
+      : channel === "email" ? "Email OTP not configured — no email was sent. Use password login."
+      : "OTP provider not configured — no SMS/WhatsApp was sent.",
     ...(status.devCodeEnabled ? { devCode: code } : {}) };
 }
-export async function requestOtpAsync(store, input, env = process.env, now = new Date(), fetchImpl = globalThis.fetch) {
+export async function requestOtpAsync(store, input, env = process.env, now = new Date(), fetchImpl = globalThis.fetch, smtpSend = null) {
   ensureProductionStore(store);
   let code = null;
   const base = requestOtp(store, input, env, now, (c) => { code = c; });
-  if (!providerStatus(env).otp.configured) return base;
-  const phone = phoneOf(input?.phone);
-  const result = await sendOtpSms({ phone, code, env, fetchImpl });
-  const rec = store.otps.get(`${phone}|${base.purpose}`);
-  if (rec) { rec.delivery = result.delivery; rec.providerRef = result.providerRef || null; rec.providerStatus = result.providerStatus || null; }
-  if (result.sent) store.metrics.otpSent++; else store.metrics.otpFailed++;
-  audit(store, null, result.sent ? "otp_sent" : "otp_delivery_failed", null, { delivery: result.delivery, phoneLast4: phone.slice(-4) });
+  const status = providerStatus(env).otp;
+  const channelConfigured = base.channel === "email" ? status.emailConfigured : status.smsConfigured;
+  if (!channelConfigured) return base;
+  const { identity, key, auditId } = otpIdentity(input);
+  const result = base.channel === "email"
+    ? await sendOtpEmail({ email: identity, code, env, fetchImpl, smtpSend })
+    : await sendOtpSms({ phone: identity, code, env, fetchImpl });
+  const rec = store.otps.get(key);
+  if (rec) { rec.delivery = result.delivery; rec.providerRef = result.providerRef || null; rec.providerStatus = result.providerStatus || null;
+    // An undelivered code must not stay usable; consuming it also clears
+    // the cooldown so the user can retry at once.
+    if (!result.sent) rec.consumedAt = now.toISOString(); }
+  if (base.channel === "email") { if (result.sent) store.metrics.emailOtpSent++; else store.metrics.emailOtpFailed++; }
+  else if (result.sent) store.metrics.otpSent++; else store.metrics.otpFailed++;
+  audit(store, null, result.sent ? "otp_sent" : "otp_delivery_failed", null,
+    { channel: base.channel, delivery: result.delivery, ...auditId });
   return { ...base, delivery: result.delivery, sent: result.sent,
-    message: result.sent ? "OTP sent by provider." : "OTP provider failed to send. Try again or use password login." };
+    message: result.sent
+      ? (base.channel === "email" ? "OTP sent to your email. Check inbox/spam." : "OTP sent by provider.")
+      : "OTP provider failed to send. Try again or use password login." };
 }
 export function verifyOtp(store, input, now = new Date()) {
   ensureProductionStore(store);
-  const phone = phoneOf(input?.phone);
-  const purpose = ["register", "login", "verify-phone"].includes(input?.purpose) ? input.purpose : "login";
-  const rec = store.otps.get(`${phone}|${purpose}`);
+  const { channel, purpose, identity, key, auditId } = otpIdentity(input);
+  const rec = store.otps.get(key);
   if (!rec || rec.consumedAt) throw err("OTP_INVALID", "Request a new OTP first.", 401);
   if (now.getTime() > rec.expiresAt) throw err("OTP_EXPIRED", "OTP expired. Request a new one.", 401);
   if (rec.attempts >= 5) throw err("OTP_LOCKED", "Too many wrong attempts. Request a new OTP.", 429);
   rec.attempts++;
-  const candidate = Buffer.from(sha(`${rec.salt}:${phone}:${String(input?.code || "")}`));
+  const candidate = Buffer.from(sha(`${rec.salt}:${identity}:${String(input?.code || "")}`));
   const expected = Buffer.from(rec.codeHash);
   if (candidate.length !== expected.length || !timingSafeEqual(candidate, expected))
     throw err("OTP_INVALID", "Wrong OTP.", 401);
   rec.consumedAt = now.toISOString();
-  audit(store, null, "otp_verified", null, { purpose, phoneLast4: phone.slice(-4) });
-  return { phone, purpose, verified: true };
+  audit(store, null, "otp_verified", null, { purpose, channel, ...auditId });
+  return { channel, identity, phone: channel === "sms" ? identity : null,
+    email: channel === "email" ? identity : null, purpose, verified: true };
 }
 export function loginWithOtp(store, input, now = new Date()) {
-  const { phone } = verifyOtp(store, { ...input, purpose: "login" }, now);
-  const user = [...store.users.values()].find((u) => u.phone === phone);
-  if (!user) throw err("NO_ACCOUNT", "No account with this phone. Register first.", 404);
-  user.phoneVerifiedAt = now.toISOString();
+  const { channel, identity } = otpIdentity(input);
+  const user = [...store.users.values()].find((u) =>
+    channel === "email" ? u.email === identity : u.phone === identity);
+  if (!user) throw err("NO_ACCOUNT",
+    channel === "email" ? "No account with this email. Register first." : "No account with this phone. Register first.", 404);
+  verifyOtp(store, { ...input, purpose: "login" }, now);
+  if (channel === "email") user.emailVerifiedAt = now.toISOString();
+  else user.phoneVerifiedAt = now.toISOString();
   return { user, ...createSession(store, user, now) };
 }
 
@@ -139,9 +222,24 @@ export function createPaymentOrder(store, actor, input, env = process.env) {
   if (pool.status !== "confirmed") throw err("NOT_CONFIRMED", "Payment opens only after assignment is CONFIRMED");
   const share = pool.assignment.split.find((x) => x.vendorId === input.vendorId);
   if (!share) throw err("NOT_IN_POOL", "Only a salon in this pool can pay its share");
-  const existing = store.payments.find((p) => p.poolId === pool.id && p.vendorId === input.vendorId && p.status !== "failed");
-  if (existing) return existing;
   const configured = providerStatus(env).razorpay.configured;
+  const existing = store.payments.find((p) => p.poolId === pool.id && p.vendorId === input.vendorId && p.status !== "failed");
+  if (existing) {
+    // Order first created while keys were absent (or provider errored):
+    // revive it once keys exist instead of returning a dead record whose
+    // razorpayOrder is null (the async path would crash on .receipt).
+    if (configured && !existing.razorpayOrderId && existing.status !== "paid") {
+      existing.razorpayOrder = { amount: existing.amountPaise, currency: "INR",
+        receipt: `muhurat_${pool.id}_${input.vendorId}`.slice(0, 40),
+        notes: { poolId: pool.id, vendorId: input.vendorId } };
+      existing.keyId = env.RAZORPAY_KEY_ID;
+      if (["provider_disabled", "provider_error"].includes(existing.status)) {
+        existing.status = "order_ready";
+        existing.message = "Create this order with Razorpay checkout.";
+      }
+    }
+    return existing;
+  }
   const payment = { id: id(store, "pay"), poolId: pool.id, vendorId: input.vendorId,
     vendor: share.vendor, amount: share.feeShare, amountPaise: share.feeShare * 100, currency: "INR",
     provider: "razorpay", status: configured ? "order_ready" : "provider_disabled",
@@ -161,16 +259,19 @@ export async function createPaymentOrderAsync(store, actor, input, env = process
   if (payment.razorpayOrderId || payment.status === "paid") return payment;
   if (!providerStatus(env).razorpay.configured) return payment;
   const result = await createRazorpayOrder({ amountPaise: payment.amountPaise,
-    receipt: payment.razorpayOrder.receipt,
-    notes: { ...payment.razorpayOrder.notes, paymentId: payment.id }, env, fetchImpl });
-  if (result.ok) {
+    receipt: payment.razorpayOrder?.receipt || `muhurat_${payment.poolId}_${payment.vendorId}`.slice(0, 40),
+    notes: { ...(payment.razorpayOrder?.notes || { poolId: payment.poolId, vendorId: payment.vendorId }), paymentId: payment.id }, env, fetchImpl });
+  const orderValid = result.ok && /^order_/.test(String(result.order?.id || "")) &&
+    Number(result.order?.amount) === payment.amountPaise &&
+    String(result.order?.currency || "INR").toUpperCase() === "INR";
+  if (orderValid) {
     payment.razorpayOrderId = result.order.id; payment.status = "order_created";
     payment.checkout = { keyId: env.RAZORPAY_KEY_ID, orderId: result.order.id,
       amount: payment.amountPaise, currency: "INR", name: "Muhurat Overflow" };
     payment.message = "Razorpay order created. Complete checkout to pay.";
     store.metrics.ordersCreated++;
   } else {
-    payment.status = "provider_error"; payment.message = "Razorpay order could not be created. No payment was taken.";
+    payment.status = "provider_error"; payment.message = "Razorpay order could not be created or validated. No payment was taken.";
     store.metrics.ordersFailed++;
   }
   audit(store, actor, "razorpay_order_api", payment.id, { status: payment.status });
@@ -210,7 +311,7 @@ export function verifyRazorpayWebhook(rawBody, signature, secret) {
   const given = Buffer.from(givenHex, "hex");
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
-export function handleRazorpayWebhook(store, body, signature, env = process.env, rawBody = null) {
+export function handleRazorpayWebhook(store, body, signature, env = process.env, rawBody = null, eventIdHeader = null) {
   ensureProductionStore(store);
   if (!env.RAZORPAY_WEBHOOK_SECRET) throw err("WEBHOOK_DISABLED", "Razorpay webhook secret not configured.", 503);
   if (!verifyRazorpayWebhook(rawBody, signature, env.RAZORPAY_WEBHOOK_SECRET))
@@ -222,7 +323,20 @@ export function handleRazorpayWebhook(store, body, signature, env = process.env,
     p.razorpayOrderId === (entity.order_id || body?.payload?.order?.entity?.id) ||
     (entity.notes?.poolId === p.poolId && entity.notes?.vendorId === p.vendorId));
   if (!payment) throw err("NO_PAYMENT", "Payment record not found for webhook.", 404);
-  const eventId = body?.id || `${event}:${entity.id || ""}:${entity.status || ""}`;
+  // Amount/currency must match the local record before any state change.
+  if (event.startsWith("payment.") || event === "order.paid") {
+    if (entity.amount !== undefined && Number(entity.amount) !== payment.amountPaise)
+      throw err("AMOUNT_MISMATCH", "Webhook amount does not match payment record.", 422);
+    if (entity.currency && String(entity.currency).toUpperCase() !== "INR")
+      throw err("AMOUNT_MISMATCH", "Webhook currency does not match payment record.", 422);
+  }
+  if (event.startsWith("refund.") && entity.amount !== undefined &&
+      Number(entity.amount) > payment.amountPaise)
+    throw err("AMOUNT_MISMATCH", "Webhook refund exceeds paid amount.", 422);
+  // Razorpay sends the unique event id in x-razorpay-event-id (the body has
+  // no top-level id); fall back to body id / deterministic composite.
+  const eventId = eventIdHeader || body?.id ||
+    `${event}:${entity.id || ""}:${entity.status || ""}:${body?.created_at || ""}`;
   store.metrics.webhooks++;
   if (store.webhookEvents.some((e) => e.id === eventId)) {
     store.metrics.webhookDuplicates++;
@@ -232,7 +346,7 @@ export function handleRazorpayWebhook(store, body, signature, env = process.env,
   store.webhookEvents.push({ id: eventId, event, paymentId: payment.id, at: new Date().toISOString() });
   if (store.webhookEvents.length > 500) store.webhookEvents = store.webhookEvents.slice(-500);
   if (event === "payment.captured" || event === "order.paid") {
-    if (payment.status !== "paid") {
+    if (!["paid", "refunded", "partially_refunded", "refund_pending"].includes(payment.status)) {
       payment.status = "paid"; payment.razorpayPaymentId = entity.id || payment.razorpayPaymentId || null;
       payment.paidAt = new Date().toISOString();
       const pool = store.pools.get(payment.poolId);
@@ -240,7 +354,11 @@ export function handleRazorpayWebhook(store, body, signature, env = process.env,
         artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
         amount: payment.amount, status: "pending_manual_payout", createdAt: payment.paidAt });
     }
-  } else if (event === "payment.failed") payment.status = "failed";
+  } else if (event === "payment.failed") {
+    // Out-of-order webhooks must not downgrade a settled payment.
+    if (!["paid", "refunded", "partially_refunded", "refund_pending"].includes(payment.status))
+      payment.status = "failed";
+  }
   else if (event.startsWith("refund.")) {
     // Reconcile the API-created refund record; never create a duplicate.
     let refund = store.refunds.find((r) => r.razorpayRefundId && r.razorpayRefundId === entity.id) ||
@@ -337,6 +455,86 @@ export function markPayoutPaid(store, actor, input) {
   payout.reference = String(input.reference || "").slice(0, 80);
   audit(store, actor, "payout_paid_manual", payout.id, { amount: payout.amount });
   return payout;
+}
+
+// ---- Manual UPI proof + admin verification (free pilot, NOT a gateway) ----
+// Salon pays the exact share in their own UPI app to the owner UPI ID,
+// submits the UTR/proof, and an admin verifies it in the receiving
+// UPI/bank app. Nothing is auto-confirmed and no gateway/refund API is
+// involved; a verified record is labelled manual everywhere.
+const normalizeUtr = (v) => String(v || "").replace(/[\s-]/g, "").toUpperCase();
+export function submitManualUpiProof(store, actor, input, env = process.env, now = new Date()) {
+  ensureProductionStore(store);
+  const cfg = manualUpiConfig(env);
+  if (!cfg.configured) throw err("MANUAL_UPI_DISABLED",
+    "Manual UPI is disabled — owner must set MANUAL_UPI_ID first. No payment was taken.", 503);
+  const pool = store.pools.get(input?.poolId);
+  if (!pool?.assignment) throw err("NO_ASSIGNMENT", "No assignment for this pool");
+  if (pool.status !== "confirmed") throw err("NOT_CONFIRMED", "Payment opens only after assignment is CONFIRMED");
+  const share = pool.assignment.split.find((x) => x.vendorId === input.vendorId);
+  if (!share) throw err("NOT_IN_POOL", "Only a salon in this pool can pay its share");
+  const amount = Number(input.amount ?? share.feeShare);
+  if (amount !== share.feeShare)
+    throw err("AMOUNT_MISMATCH", `Pay the exact share ${share.feeShare}. Amount entered does not match.`);
+  const utr = normalizeUtr(input.utr || input.reference);
+  if (!/^[A-Z0-9]{8,24}$/.test(utr))
+    throw err("BAD_UTR", "Enter the UPI UTR/reference number from your payment app (8-24 letters/numbers).");
+  const proofLink = String(input.proofLink || "").trim();
+  if (proofLink && !/^https:\/\//i.test(proofLink))
+    throw err("BAD_PROOF_LINK", "Proof link must start with https://");
+  const duplicate = store.payments.find((x) => x.provider === "manual_upi" &&
+    normalizeUtr(x.utr) === utr && x.status !== "manual_upi_rejected");
+  if (duplicate) throw err("DUPLICATE_UTR",
+    "This UTR is already submitted. Do not pay again; admin will verify the first submission.", 409);
+  let payment = store.payments.find((x) => x.poolId === pool.id && x.vendorId === input.vendorId &&
+    x.provider === "manual_upi" && ["manual_upi_rejected", "manual_upi_pending_verification"].includes(x.status));
+  if (payment?.status === "manual_upi_pending_verification")
+    throw err("PROOF_PENDING", "Your UPI proof is already pending admin verification. Do not pay again.", 409);
+  if (!payment) {
+    payment = { id: id(store, "pay"), poolId: pool.id, vendorId: input.vendorId, vendor: share.vendor,
+      amount: share.feeShare, amountPaise: share.feeShare * 100, currency: "INR",
+      provider: "manual_upi", createdAt: now.toISOString(), createdBy: actor?.id || null };
+    store.payments.push(payment);
+  }
+  Object.assign(payment, { status: "manual_upi_pending_verification", utr,
+    proofLink: proofLink || null, payerNote: String(input.note || "").slice(0, 160),
+    payeeUpiId: cfg.upiId, payeeName: cfg.payeeName, submittedAt: now.toISOString(),
+    submittedBy: actor?.id || null, reviewedAt: null, reviewedBy: null, reviewNote: null,
+    message: "UPI proof submitted. Admin will verify it in the receiving UPI/bank app. This is manual verification, not a payment gateway." });
+  store.metrics.manualUpiSubmitted++;
+  audit(store, actor, "manual_upi_proof_submitted", payment.id,
+    { poolId: pool.id, vendorId: input.vendorId, amount: payment.amount, utrLast4: utr.slice(-4) });
+  return payment;
+}
+export function reviewManualUpiProof(store, actor, input, now = new Date()) {
+  ensureProductionStore(store);
+  const payment = store.payments.find((x) => x.id === input?.paymentId && x.provider === "manual_upi");
+  if (!payment) throw err("NO_PAYMENT", "Manual UPI payment not found", 404);
+  if (payment.status !== "manual_upi_pending_verification")
+    throw err("NOT_PENDING", `This proof is already ${payment.status}.`, 409);
+  const approve = input?.approve === true || input?.decision === "verify";
+  const reject = input?.approve === false || input?.decision === "reject";
+  if (!approve && !reject) throw err("BAD_DECISION", "Decision must be verify or reject");
+  payment.reviewedAt = now.toISOString(); payment.reviewedBy = actor.id;
+  payment.reviewNote = String(input.note || "").slice(0, 200);
+  if (approve) {
+    payment.status = "paid_manual_upi"; payment.paidAt = now.toISOString();
+    payment.paidVia = "manual_upi_admin_verified";
+    payment.message = "Admin verified this UPI payment manually. Not a gateway transaction.";
+    store.metrics.manualUpiVerified++;
+    const pool = store.pools.get(payment.poolId);
+    if (!store.payouts.some((x) => x.paymentId === payment.id))
+      store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
+        artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
+        amount: payment.amount, status: "pending_manual_payout", createdAt: payment.paidAt });
+  } else {
+    payment.status = "manual_upi_rejected"; payment.paidAt = null;
+    payment.message = "Admin could not verify this UPI proof. Check UTR/amount and resubmit; do not pay again unless admin asks.";
+    store.metrics.manualUpiRejected++;
+  }
+  audit(store, actor, approve ? "manual_upi_verified" : "manual_upi_rejected", payment.id,
+    { amount: payment.amount, utrLast4: normalizeUtr(payment.utr).slice(-4) });
+  return payment;
 }
 
 // ---- WhatsApp opt-in manual queue (never auto-spam / scraping) ----
@@ -586,12 +784,15 @@ export function monitoring(store, env = process.env) {
     refundsByStatus: byStatus(store.refunds), notificationsByStatus: byStatus(store.notifications),
     whatsappOptIns: [...store.users.values()].filter((u) => u.whatsappOptIn).length,
     phoneVerified: [...store.users.values()].filter((u) => u.phoneVerifiedAt).length,
+    emailVerified: [...store.users.values()].filter((u) => u.emailVerifiedAt).length,
+    manualUpiPending: store.payments.filter((x) => x.status === "manual_upi_pending_verification").length,
+    snapshot: snapshotSizeInfo(store, env), snapshotMigrationPlan: SNAPSHOT_MIGRATION_PLAN,
     metrics: store.metrics, webhookEvents: store.webhookEvents.length,
     lastBackup: store.backupRecords.at(-1) || null, backupRecords: store.backupRecords.slice(-10).reverse(),
     whatsappQueue: notificationQueueSummary(store),
     providerSetupChecklist: providerSetupChecklist(env),
     health: { ok: true, label: "App health panel — provider/SNS owner-pending items are labelled, not hidden",
-      checks: { store: "ok", providersConfigured: providerStatus(env),
+      checks: { store: "ok", snapshot: snapshotSizeInfo(store, env), providersConfigured: providerStatus(env),
         backup: store.backupRecords.length ? "scheduled artifact recorded" : "no scheduled backup recorded yet",
         whatsappQueue: notificationQueueSummary(store),
         alerts: providerStatus(env).alerts } },
