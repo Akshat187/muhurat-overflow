@@ -296,7 +296,7 @@
             <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
             <label>Password<input name="password" type="password" autocomplete="current-password" required minlength="10" placeholder="Your password"></label>
             <button type="submit" class="primary auth-submit">Login</button>
-            <p class="hint otp-coming" id="otpComingSoon">OTP login coming soon — SMS provider is not configured yet. Please use password login.</p>
+            <p class="hint otp-coming" id="otpComingSoon" role="status"><span class="status-badge pending">OTP disabled</span> OTP login coming soon — SMS provider is not configured yet. Owner SMS provider keys pending — no OTP is sent yet. Please use password login.</p>
             <section id="otpSection" hidden aria-label="OTP login">
             <p class="auth-divider" aria-hidden="true"><span>or login with OTP</span></p>
             <div class="pair">
@@ -374,7 +374,7 @@
         </div>
 
         <p id="authMsg" role="status" aria-live="polite"></p>
-        <p class="auth-foot">OTP and Razorpay are provider-ready; if keys are absent the site says disabled and sends/takes nothing.</p>
+        <p class="auth-foot">OTP and Razorpay are code-ready but disabled until owner keys are set: no SMS is sent and no real money is taken.</p>
       </div>
     </div>
   </div>
@@ -530,9 +530,10 @@
     <div id="adminFeeApproval"></div>
     <h3 data-i18n="adminPools"></h3><div id="adminPools"></div>
     <h3 data-i18n="adminVerify"></h3><div id="adminVerify"></div><h3>Payments, payouts and refunds</h3><div id="adminPayments"></div>
-    <h3>WhatsApp notification queue (opt-in, manual send)</h3><p class="hint" data-i18n="notifExpect"></p><div id="adminNotifications"></div>
-    <h3>Travel matching</h3><div id="adminTravel"></div>
-    <h3>Backup and monitoring</h3><div id="adminMonitoring"></div>
+    <h3>WhatsApp notification queue (opt-in, manual send + retry)</h3><p class="hint" data-i18n="notifExpect"></p><p class="hint">Retry status only tracks manual sends. Nothing auto-sends; failed items stop after 3 attempts.</p><div id="adminNotifications"></div>
+    <h3>Travel matching — estimate only</h3><p class="hint">Planning estimate, not live traffic. Check work time + travel estimate + 15 min buffer against the slot gap, then confirm salon locations.</p><div id="adminTravel"></div>
+    <h3>Monitoring health</h3><div id="adminMonitoring"></div>
+    <h3>Provider setup checklist (owner keys pending)</h3><div id="adminProviderChecklist"></div>
     <div class="hero-cta"><button type="button" id="adminBackupBtn" class="primary">Download backup JSON</button><button type="button" id="adminTravelBtn">Check route travel</button></div>
     <h3>Audit activity</h3><div id="adminAudit"></div>
     <div class="hero-cta"><button type="button" data-go="vendor" data-i18n="reviewVerification"></button><button type="button" id="adminActivityBtn" data-i18n="viewActivity"></button><button type="button" id="adminSeedBtn" data-i18n="seed"></button><button type="button" class="ghost" id="adminResetBtn" data-i18n="reset"></button></div>

@@ -234,10 +234,10 @@ function routeTimelineHtml(p) {
   const stops = a?.route?.length ? a.route : [...(p?.bookings || [])].sort((x, y) => x.slot.localeCompare(y.slot));
   if (!stops.length) return `<p class="hint">Route timeline appears when the first salon adds bookings. Stops will show time, salon, makeups, travel estimate and buffer.</p>`;
   const legs = stops.map((r, i) => {
-    const travel = i === 0 ? "Start here" : "Travel estimate shown after route check · no live traffic";
+    const travel = i === 0 ? "Start here" : "Then travel estimate (admin route check) · not live traffic";
     return `<li class="route-stop ${a?.status === "accepted" ? "confirmed" : "reserved"}"><span class="route-dot">${i + 1}</span><div><b>${esc(r.slot)} · ${esc(r.vendor)}</b><small>${r.count} party makeups · about ${r.count * 60} min work · ${travel} · 15 min buffer</small></div><span class="route-state">${a?.status === "accepted" ? "Confirmed" : a ? "Reserved" : "Collecting"}</span></li>`;
   }).join("");
-  return `<ol class="route-timeline" aria-label="Artist route timeline">${legs}</ol><p class="hint">Estimate only, not live traffic. Artist: ${esc(a?.artist?.name || "invited at 6/6")} · ${esc(a ? (t().assignStatus[a.status] || a.status) : "Collecting " + p.counter + "/" + p.threshold)}</p>`;
+  return `<ol class="route-timeline" aria-label="Artist route timeline">${legs}</ol><p class="hint">How to read: slot gap must fit makeup work (about 60 min each) + travel estimate + 15 min buffer. Estimate only, not live traffic; confirm salon locations. Artist: ${esc(a?.artist?.name || "invited at 6/6")} · ${esc(a ? (t().assignStatus[a.status] || a.status) : "Collecting " + p.counter + "/" + p.threshold)}</p>`;
 }
 function paymentTrackingHtml(state, p, salonId, fee, myShare) {
   const payment = (state.payments || []).find((x) => x.poolId === p?.id && x.vendorId === salonId)
@@ -252,7 +252,10 @@ function paymentTrackingHtml(state, p, salonId, fee, myShare) {
     ["Refund status", refund ? `${refund.status}${refund.razorpayRefundId ? " · " + refund.razorpayRefundId : ""}` : "No refund"],
     ["Artist settlement", payout ? `${payout.status} · ${inr(payout.amount)}` : "Manual settlement after route"],
   ];
-  return `<div class="table-wrap"><table class="payment-table"><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table></div><p class="hint">${state.backend?.providers?.razorpay?.configured ? "Razorpay configured." : "Razorpay keys absent — TEST simulation only, no real money."}</p>`;
+  const rz = state.backend?.providers?.razorpay;
+  return `<div class="table-wrap"><table class="payment-table"><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table></div>` +
+    (rz?.configured ? `<p class="hint"><span class="status-badge ok">Razorpay configured</span> Real checkout opens only for a confirmed pool.</p>`
+      : `<p class="hint"><span class="status-badge pending">Real payment disabled</span> Owner Razorpay keys pending — Razorpay keys absent — TEST simulation only, no real money is taken.</p><button type="button" disabled aria-disabled="true" title="Owner Razorpay keys pending">Real payment disabled — keys pending</button>`);
 }
 function availabilityCalendarHtml(state, artist, pools) {
   const base = pools[0]?.date || "2026-12-25";
@@ -273,7 +276,11 @@ function renderOtpVisibility(state) {
   const configured = Boolean(state?.backend?.providers?.otp?.configured);
   const section = $("#otpSection"), soon = $("#otpComingSoon");
   if (section) section.hidden = !configured;
-  if (soon) soon.hidden = configured;
+  if (soon) {
+    soon.hidden = configured;
+    if (!configured) soon.innerHTML = `<span class="status-badge pending">OTP disabled</span> ${esc(state?.backend?.providers?.otp?.label || "Owner SMS provider keys pending — no OTP is sent yet. Please use password login.")}`;
+  }
+  ["#otpRequestBtn", "#otpLoginBtn"].forEach((sel) => { const b = $(sel); if (b) { b.disabled = !configured; b.setAttribute("aria-disabled", String(!configured)); } });
 }
 function renderDashboards(state) {
   const pools = state.pools || [], vendors = state.vendors || [], trace = state.trace || [];
@@ -360,7 +367,7 @@ function renderDashboards(state) {
     : myPayment?.status === "PAID_SIMULATION"
       ? `<p class="hint">✓ ${esc(t().paySimPaid)} (${inr(myPayment.amount)})</p>`
       : myPayment ? `<button type="button" class="primary" data-pay-sim="${esc(salonId)}">${esc(t().paySimBtn(inr(myPayment.amount)))}</button>` +
-        (state.backend?.providers?.razorpay?.configured && currentUser ? ` <button type="button" class="primary" data-pay-real="${esc(salonId)}">Pay ${esc(inr(myPayment.amount))} with Razorpay</button>` : `<p class="hint">Razorpay keys absent — real payment disabled, simulation only.</p>`)
+        (state.backend?.providers?.razorpay?.configured && currentUser ? ` <button type="button" class="primary" data-pay-real="${esc(salonId)}">Pay ${esc(inr(myPayment.amount))} with Razorpay</button>` : ` <button type="button" disabled aria-disabled="true" title="Owner Razorpay keys pending">Real payment disabled — keys pending</button><p class="hint"><span class="status-badge pending">Disabled</span> Owner Razorpay keys pending — simulation only, no real money.</p>`)
       : `<p class="hint">${esc(t().paySimPending)}</p>`;
   document.querySelectorAll("[data-pay-sim]").forEach((b) => b.onclick = async () => {
     try { await withBusy(b, "…", () => api("/api/pay-simulation", { poolId: pool.id, vendorId: b.dataset.paySim })); setMsg(t().paySimPaid); await refresh(); }
@@ -422,17 +429,30 @@ function renderDashboards(state) {
   document.querySelectorAll("[data-admin-reject]").forEach((b) => b.onclick = () => review(b.dataset.adminReject, false, b));
   const payEl=$("#adminPayments");
   if(payEl) payEl.innerHTML = currentUser?.role!=="admin" ? `<p class="hint">Login as admin for payments.</p>` :
-    `<p class="hint">Razorpay: ${state.backend?.providers?.razorpay?.configured?"configured":"keys absent — disabled, no money taken"} · OTP: ${state.backend?.providers?.otp?.configured?"configured":"provider not configured"}</p>`+
+    `<p class="hint"><span class="status-badge ${state.backend?.providers?.razorpay?.configured?"ok":"pending"}">${state.backend?.providers?.razorpay?.configured?"Razorpay configured":"Real payment disabled"}</span> ${esc(state.backend?.providers?.razorpay?.label || "Owner Razorpay keys pending — no money taken")} · <span class="status-badge ${state.backend?.providers?.otp?.configured?"ok":"pending"}">${state.backend?.providers?.otp?.configured?"OTP configured":"OTP disabled"}</span> ${esc(state.backend?.providers?.otp?.label || "Owner SMS keys pending")}</p>`+
     ((state.payments||[]).map(x=>`<p>${esc(x.vendor)} · ${inr(x.amount)} · <b>${esc(x.status)}</b></p>`).join("")||`<p class="hint">No payment orders yet.</p>`)+
     (state.payouts||[]).map(x=>`<p>Payout ${esc(x.artistName||"artist")} · ${inr(x.amount)} · <b>${esc(x.status)}</b> ${x.status!=="paid_manual"?`<button type="button" data-payout-paid="${esc(x.id)}">Mark paid</button>`:""}</p>`).join("")+
     (state.refunds||[]).map(x=>`<p>Refund ${inr(x.amount)} · <b>${esc(x.status)}</b></p>`).join("");
   document.querySelectorAll("[data-payout-paid]").forEach(b=>b.onclick=async()=>{await api("/api/payouts/mark-paid",{payoutId:b.dataset.payoutPaid,reference:"manual"});await refresh();});
+  const waLabel = (x) => ({queued_manual_send:"Queued — manual send",retry_queued_manual_send:"Retry queued — manual send",failed_manual:"Failed — retry limit reached",sent_manual:"Sent manually"}[x.status] || x.status);
   const notEl=$("#adminNotifications");
   if(notEl) notEl.innerHTML = currentUser?.role!=="admin" ? `<p class="hint">Login as admin for WhatsApp queue.</p>` :
-    ((state.notifications||[]).map(x=>`<p>${esc(x.template)} · ${esc(x.phoneMasked)} · <b>${esc(x.status)}</b> <a href="${esc(x.waLink)}" target="_blank" rel="noopener noreferrer">Open wa.me</a> ${x.status!=="sent_manual"?`<button type="button" data-wa-sent="${esc(x.id)}">Mark sent</button>`:""}<br><span class="hint">${esc(x.message)}</span></p>`).join("")||`<p class="hint">Queue empty. Only opted-in users are queued; nothing auto-sends.</p>`);
+    ((state.notifications||[]).map(x=>`<div class="queue-item"><p>${esc(x.template)} · ${esc(x.phoneMasked)} · <span class="status-badge ${x.status==="sent_manual"?"ok":x.status==="failed_manual"?"bad":"pending"}">${esc(waLabel(x))}</span> <a href="${esc(x.waLink)}" target="_blank" rel="noopener noreferrer">Open wa.me</a></p><p class="hint">Attempts ${x.attempts||0}/${x.maxAttempts||3}${x.nextRetryAt?` · next retry ${esc(x.nextRetryAt)}`:""}${x.lastAttemptAt?` · last attempt ${esc(x.lastAttemptAt)}`:""}${x.failureReason?` · failure: ${esc(x.failureReason)}`:""}<br>${esc(x.message)}</p>${x.status!=="sent_manual"?`<div class="hero-cta"><button type="button" data-wa-sent="${esc(x.id)}">Mark sent</button><button type="button" data-wa-failed="${esc(x.id)}">Mark failed</button>${(x.attempts||0)<(x.maxAttempts||3)?`<button type="button" data-wa-retry="${esc(x.id)}">Retry queue</button>`:""}</div>`:""}</div>`).join("")||`<p class="hint">Queue empty. Only opted-in users are queued; nothing auto-sends.</p>`);
   document.querySelectorAll("[data-wa-sent]").forEach(b=>b.onclick=async()=>{await api("/api/notifications/mark-sent",{notificationId:b.dataset.waSent});await refresh();});
+  document.querySelectorAll("[data-wa-failed]").forEach(b=>b.onclick=async()=>{await api("/api/notifications/mark-failed",{notificationId:b.dataset.waFailed,reason:"Manual WhatsApp send failed"});await refresh();});
+  document.querySelectorAll("[data-wa-retry]").forEach(b=>b.onclick=async()=>{try{await api("/api/notifications/retry",{notificationId:b.dataset.waRetry});await refresh();}catch(e){setMsg("⚠ "+e.message);}});
   const monEl=$("#adminMonitoring");
-  if(monEl) monEl.innerHTML = currentUser?.role === "admin" && state.production ? `<p>Users ${state.production.counts.users} · Vendors ${state.production.counts.vendors} · Pools ${state.production.counts.pools} · WhatsApp opt-ins ${state.production.whatsappOptIns} · Phone verified ${state.production.phoneVerified}</p><p class="hint">Payments ${esc(JSON.stringify(state.production.paymentsByStatus))} · Notifications ${esc(JSON.stringify(state.production.notificationsByStatus))}</p><p class="hint">Metrics OTP sent ${state.production.metrics?.otpSent||0}/failed ${state.production.metrics?.otpFailed||0} · Orders ${state.production.metrics?.ordersCreated||0} · Webhooks ${state.production.metrics?.webhooks||0} (dup ${state.production.metrics?.webhookDuplicates||0}) · OSRM ${state.production.metrics?.osrmHits||0}/fallback ${state.production.metrics?.osrmFallbacks||0} · Backups ${state.production.metrics?.backups||0}${state.production.lastBackup?` · Last backup ${esc(state.production.lastBackup.at)} checksum ${esc(state.production.lastBackup.checksumSha256.slice(0,12))}`:""}</p>` : `<p class="hint">Login as admin for monitoring and backup.</p>`;
+  if(monEl) monEl.innerHTML = currentUser?.role === "admin" && state.production ? (() => {
+    const prod = state.production, q = prod.whatsappQueue || {}, alerts = prod.health?.checks?.alerts || state.backend?.providers?.alerts || {};
+    const healthCard = (label, value, cls="") => `<div class="dash-card health-card"><span class="status-badge ${cls}">${esc(label)}</span><b>${esc(value)}</b></div>`;
+    return `<div class="dash-grid summary-cards">${healthCard("Store", prod.health?.checks?.store || "ok", "ok")}${healthCard("Backup", prod.lastBackup ? "Recorded" : "Not recorded yet", prod.lastBackup ? "ok" : "pending")}${healthCard("WhatsApp queue", `${q.queued||0} queued · ${q.retryQueued||0} retry · ${q.failed||0} failed`, q.failed ? "bad" : "pending")}${healthCard("Alarm email/SNS", alerts.snsEmailConfigured ? "Configured" : "Owner pending", alerts.snsEmailConfigured ? "ok" : "pending")}</div>
+    <p class="hint">${esc(alerts.label || "CloudWatch alarms record state; SNS/email notification owner-pending")}</p>
+    <p>Users ${prod.counts.users} · Vendors ${prod.counts.vendors} · Pools ${prod.counts.pools} · WhatsApp opt-ins ${prod.whatsappOptIns} · Phone verified ${prod.phoneVerified}</p><p class="hint">Payments ${esc(JSON.stringify(prod.paymentsByStatus))} · Notifications ${esc(JSON.stringify(prod.notificationsByStatus))}</p><p class="hint">Metrics OTP sent ${prod.metrics?.otpSent||0}/failed ${prod.metrics?.otpFailed||0} · Orders ${prod.metrics?.ordersCreated||0} · Webhooks ${prod.metrics?.webhooks||0} (dup ${prod.metrics?.webhookDuplicates||0}) · WhatsApp retries ${prod.metrics?.notificationsRetried||0}/failed ${prod.metrics?.notificationsFailed||0} · OSRM ${prod.metrics?.osrmHits||0}/fallback ${prod.metrics?.osrmFallbacks||0} · Backups ${prod.metrics?.backups||0}${prod.lastBackup?` · Last backup ${esc(prod.lastBackup.at)} checksum ${esc(prod.lastBackup.checksumSha256.slice(0,12))}`:""}</p>`;
+  })() : `<p class="hint">Login as admin for monitoring health and backup. SNS/email alarm notification is owner-pending until verified.</p>`;
+  const checklistEl=$("#adminProviderChecklist");
+  if(checklistEl) checklistEl.innerHTML = currentUser?.role === "admin" && state.production?.providerSetupChecklist
+    ? `<ul class="dash-list checklist">${state.production.providerSetupChecklist.map(x=>`<li><span class="status-badge ${x.status==="configured"?"ok":"pending"}">${esc(x.status.replaceAll("_"," "))}</span> <b>${esc(x.title)}</b><br><span class="hint">Owner action: ${esc(x.nextStep)}${x.envVars?.length?`<br>Lambda env names: ${esc(x.envVars.join(", "))}`:""}<br>Until then: ${esc(x.blocks)}</span></li>`).join("")}</ul><p class="hint">Checklist shows env var names only — never paste secret values in chat or this page.</p>`
+    : `<p class="hint">Login as admin for the provider setup checklist. OTP/Razorpay keys and SNS/email are owner-pending.</p>`;
   const auditEl = $("#adminAudit");
   if (auditEl) auditEl.innerHTML = currentUser?.role === "admin" && state.audit?.length
     ? `<ul class="dash-list">${state.audit.slice(0, 12).map((x) => `<li><b>${esc(x.action)}</b> · ${esc(x.actorRole)} · ${esc(x.target || "")}<br><small>${esc(x.at)}</small></li>`).join("")}</ul>`
@@ -735,7 +755,7 @@ $("#adminResetBtn").onclick = async () => { render(await api("/api/reset", {}));
 $("#otpRequestBtn") && ($("#otpRequestBtn").onclick = async () => { try { const r = await api("/api/auth/otp/request", { phone: $("#otpPhone").value, purpose: "login" }); $("#otpMsg").textContent = r.message + (r.devCode ? " Dev code: " + r.devCode : ""); } catch(e){ $("#otpMsg").textContent = "⚠ " + e.message; } });
 $("#otpLoginBtn") && ($("#otpLoginBtn").onclick = async () => { try { await finishAuth(await api("/api/auth/otp/login", { phone: $("#otpPhone").value, code: $("#otpCode").value }), "OTP login successful."); } catch(e){ authMsg("⚠ " + e.message); } });
 $("#adminBackupBtn") && ($("#adminBackupBtn").onclick = async () => { if (currentUser?.role !== "admin") { setMsg(t().demoIsolated); return; } try { const r = await api("/api/admin/backup"); const blob = new Blob([JSON.stringify(r,null,2)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="muhurat-backup.json"; a.click(); setMsg("Backup downloaded · checksum " + r.checksumSha256.slice(0,12)); } catch(e){ setMsg("⚠ "+e.message); } });
-$("#adminTravelBtn") && ($("#adminTravelBtn").onclick = async () => { try { const r = await api("/api/travel/match", { poolId: pool?.id }); $("#adminTravel").innerHTML = `<p><b>${r.feasible?"Route feasible":"Route needs check"}</b> · ${esc(r.routingSource||"estimate")}, not live traffic</p>` + r.legs.map(l=>`<p class="hint">${esc(l.from)} → ${esc(l.to)} · ${l.distanceKm ?? "?"} km · travel ${l.travelMins ?? "?"} min · slack ${l.slackMins ?? "?"} min</p>`).join(""); } catch(e){ setMsg("⚠ "+e.message); } });
+$("#adminTravelBtn") && ($("#adminTravelBtn").onclick = async () => { try { const r = await api("/api/travel/match", { poolId: pool?.id }); $("#adminTravel").innerHTML = `<p><b>${r.feasible?"Route feasible on estimate":"Route needs check"}</b> · <span class="status-badge pending">Estimate only</span> ${esc(r.estimateLabel || "Travel estimate only — not live traffic")} · source ${esc(r.routingSource||"estimate")}</p><p class="hint">${esc(r.note || "")} Total travel estimate ${r.summary?.totalTravelMins ?? "?"} min · minimum spare ${r.summary?.minSlackMins ?? "unknown"} min · tight legs ${r.summary?.tightLegs ?? 0} · unknown legs ${r.summary?.unknownLegs ?? 0}</p>` + r.legs.map(l=>`<div class="queue-item"><p><b>${esc(l.from)} → ${esc(l.to)}</b> <span class="status-badge ${l.risk==="comfortable"?"ok":l.risk==="tight"?"pending":"bad"}">${esc((l.risk||"unknown").replaceAll("_"," "))}</span></p><p class="hint">${l.distanceKm ?? "unknown"} km · travel estimate ${l.travelMins ?? "unknown"} min · spare ${l.slackMins ?? "unknown"} min · work ends ${esc(l.workEndsAt || "?")} · latest leave ${esc(l.latestLeaveAt || "unknown")}<br>${esc(l.formula || "")}<br>${esc(l.assumptions || "")}</p></div>`).join(""); } catch(e){ setMsg("⚠ "+e.message); } });
 $("#adminActivityBtn").onclick = () => { showView("pool"); $("#traceCard").scrollIntoView({ behavior: "smooth" }); };
 if ("IntersectionObserver" in window) {
   new IntersectionObserver(([e]) => { $("#stickySummary").classList.toggle("hide", e.isIntersecting); }, { threshold: 0.25 }).observe($("#poolCard"));

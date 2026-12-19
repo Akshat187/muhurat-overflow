@@ -9,7 +9,8 @@ import { createRazorpayOrder, createRazorpayRefund, osrmRoute, sendOtpSms, verif
 export function ensureProductionStore(store) {
   store.otps ||= new Map(); store.payments ||= []; store.payouts ||= [];
   store.refunds ||= []; store.notifications ||= []; store.productionSeq ||= 0;
-  store.webhookEvents ||= []; store.backupRecords ||= []; store.metrics ||= { otpSent:0, otpFailed:0, ordersCreated:0, ordersFailed:0, webhooks:0, webhookDuplicates:0, refundsCreated:0, refundsFailed:0, osrmHits:0, osrmFallbacks:0, backups:0, backupArtifacts:0, startedAt:new Date().toISOString() };
+  store.webhookEvents ||= []; store.backupRecords ||= []; store.metrics ||= { otpSent:0, otpFailed:0, ordersCreated:0, ordersFailed:0, webhooks:0, webhookDuplicates:0, refundsCreated:0, refundsFailed:0, osrmHits:0, osrmFallbacks:0, backups:0, backupArtifacts:0, notificationsRetried:0, notificationsFailed:0, startedAt:new Date().toISOString() };
+  for (const k of ["otpSent","otpFailed","ordersCreated","ordersFailed","webhooks","webhookDuplicates","refundsCreated","refundsFailed","osrmHits","osrmFallbacks","backups","backupArtifacts","notificationsRetried","notificationsFailed"]) store.metrics[k] ??= 0;
   return store;
 }
 const id = (store, p) => `${p}-${++store.productionSeq}`;
@@ -18,14 +19,47 @@ const phoneOf = (v) => String(v || "").replace(/\D/g, "").replace(/^91(?=\d{10}$
 const err = (code, msg, status = 422) => { const e = new RuleError(code, msg); e.status = status; return e; };
 
 export function providerStatus(env = process.env) {
+  const otpConfigured = !!(env.OTP_PROVIDER && env.OTP_API_KEY && (String(env.OTP_PROVIDER).toLowerCase()!=="msg91" || env.OTP_TEMPLATE_ID) && (String(env.OTP_PROVIDER).toLowerCase()!=="twilio" || (env.OTP_ACCOUNT_SID && env.OTP_FROM)));
+  const razorpayConfigured = !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
+  const snsConfigured = env.ALERT_SNS_CONFIGURED === "1" || !!env.ALERT_SNS_TOPIC_ARN;
   return {
-    otp: { configured: !!(env.OTP_PROVIDER && env.OTP_API_KEY && (String(env.OTP_PROVIDER).toLowerCase()!=="msg91" || env.OTP_TEMPLATE_ID) && (String(env.OTP_PROVIDER).toLowerCase()!=="twilio" || (env.OTP_ACCOUNT_SID && env.OTP_FROM))), provider: env.OTP_PROVIDER || null,
-      devCodeEnabled: env.OTP_DEV_CODE_ENABLED === "1", required: env.OTP_REQUIRED === "1" },
-    razorpay: { configured: !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET),
-      webhookConfigured: !!env.RAZORPAY_WEBHOOK_SECRET, keyIdPresent: !!env.RAZORPAY_KEY_ID },
-    whatsapp: { mode: "manual_wa_me_opt_in_only", autoSend: false },
-    routing: { provider: env.OSRM_ENABLED === "0" ? "haversine-estimate" : "osrm-road-no-traffic", fallback: "haversine-estimate" },
+    otp: { configured: otpConfigured, provider: env.OTP_PROVIDER || null,
+      devCodeEnabled: env.OTP_DEV_CODE_ENABLED === "1", required: env.OTP_REQUIRED === "1",
+      state: otpConfigured ? "configured" : "disabled_owner_keys_pending",
+      label: otpConfigured ? "OTP provider configured" : "Owner SMS provider keys pending; use password login" },
+    razorpay: { configured: razorpayConfigured,
+      webhookConfigured: !!env.RAZORPAY_WEBHOOK_SECRET, keyIdPresent: !!env.RAZORPAY_KEY_ID,
+      state: razorpayConfigured ? "configured" : "disabled_owner_keys_pending",
+      label: razorpayConfigured ? "Razorpay configured" : "Owner Razorpay keys pending; TEST simulation only" },
+    whatsapp: { mode: "manual_wa_me_opt_in_only", autoSend: false, maxAttempts: 3,
+      state: "manual_opt_in_only", label: "WhatsApp manual opt-in only — no auto-send; admin retry queue tracks failed manual sends" },
+    routing: { provider: env.OSRM_ENABLED === "0" ? "haversine-estimate" : "osrm-road-no-traffic", fallback: "haversine-estimate",
+      label: "Travel is an estimate only, not live traffic" },
+    alerts: { cloudWatchAlarms: "configured_infra", snsEmailConfigured: snsConfigured,
+      state: snsConfigured ? "configured" : "owner_pending",
+      label: snsConfigured ? "CloudWatch alarms + SNS/email configured" : "CloudWatch alarms record state; SNS/email notification owner-pending" },
   };
+}
+// Admin-only setup checklist. Env var NAMES only — never values/secrets.
+export function providerSetupChecklist(env = process.env) {
+  const st = providerStatus(env);
+  const item = (key, title, status, envVars, nextStep, blocks) =>
+    ({ key, title, status, ownerActionRequired: status !== "configured", envVars, nextStep, blocks });
+  return [
+    item("otp", "OTP SMS (MSG91/Twilio)", st.otp.configured ? "configured" : "owner_keys_pending",
+      ["OTP_PROVIDER", "OTP_API_KEY", "OTP_TEMPLATE_ID (MSG91) or OTP_ACCOUNT_SID + OTP_FROM (Twilio)"],
+      "Owner sets provider keys in Lambda env, then live-test OTP on own number.", "OTP login stays hidden; password login works."),
+    item("razorpay", "Razorpay payments + webhook", st.razorpay.configured && st.razorpay.webhookConfigured ? "configured" : "owner_keys_pending",
+      ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"],
+      "Owner sets test keys first; test payment, failure, refund and webhook; then live keys.", "Real payment disabled; TEST simulation only, no money taken."),
+    item("whatsapp", "WhatsApp auto-send (BSP/template)", "manual_only_owner_pending", [],
+      "Owner approves a WhatsApp BSP + message templates before any auto-send is built/enabled.", "Manual wa.me opt-in queue with retry status only; nothing auto-sends."),
+    item("alerts", "CloudWatch alarm SNS/email", st.alerts.snsEmailConfigured ? "configured" : "owner_pending",
+      ["ALERT_SNS_TOPIC_ARN or ALERT_SNS_CONFIGURED=1 (after SNS subscription is verified)"],
+      "Owner creates/verifies SNS email subscription and attaches it to the three alarms.", "Alarms record OK/ALARM in console but do not email/page anyone."),
+    item("bedrock", "Bedrock Hinglish parsing", env.USE_BEDROCK === "1" ? "configured" : "off_labelled", ["USE_BEDROCK", "BEDROCK_MODEL_ID"],
+      "Enable only after model access is live-tested; rules still decide money.", "Labelled local Hinglish parser is used."),
+  ];
 }
 
 // ---- OTP: hashed, expiring, attempt + rate limited ----
@@ -318,18 +352,66 @@ export function enqueueWhatsapp(store, { user, template, message, target = null 
   const text = String(message || "").slice(0, 500);
   const item = { id: id(store, "wa"), userId: user.id, role: user.role, phoneMasked: "••••••" + user.phone.slice(-4),
     template, message: text, target, status: "queued_manual_send",
+    attempts: 0, maxAttempts: 3, lastAttemptAt: null, nextRetryAt: null, failureReason: null,
     waLink: `https://wa.me/91${user.phone}?text=${encodeURIComponent(text)}`,
     createdAt: new Date().toISOString(), sentAt: null };
   store.notifications.push(item);
   return item;
 }
-export function markNotificationSent(store, actor, notificationId) {
+const notificationOf = (store, notificationId) => {
   ensureProductionStore(store);
   const item = store.notifications.find((n) => n.id === notificationId);
   if (!item) throw err("NO_NOTIFICATION", "Notification not found", 404);
-  item.status = "sent_manual"; item.sentAt = new Date().toISOString(); item.sentBy = actor.id;
-  audit(store, actor, "whatsapp_sent_manual", item.id, { template: item.template });
+  item.attempts ??= 0; item.maxAttempts ??= 3; item.lastAttemptAt ??= null;
+  item.nextRetryAt ??= null; item.failureReason ??= null;
   return item;
+};
+export function markNotificationSent(store, actor, notificationId, now = new Date()) {
+  const item = notificationOf(store, notificationId);
+  if (item.status === "sent_manual") return item; // idempotent admin double-click
+  item.attempts += 1; item.lastAttemptAt = now.toISOString();
+  item.status = "sent_manual"; item.sentAt = now.toISOString(); item.sentBy = actor.id;
+  item.nextRetryAt = null; item.failureReason = null;
+  audit(store, actor, "whatsapp_sent_manual", item.id, { template: item.template, attempts: item.attempts });
+  return item;
+}
+// Manual-send failure/retry tracking. This never auto-sends: it only moves
+// the opt-in item back into the admin queue with a backoff hint, and stops
+// after maxAttempts so a bad number is not retried forever.
+export function markNotificationFailed(store, actor, notificationId, reason = "", now = new Date()) {
+  const item = notificationOf(store, notificationId);
+  if (item.status === "sent_manual") throw err("ALREADY_SENT", "Notification already marked sent", 409);
+  item.attempts += 1; item.lastAttemptAt = now.toISOString();
+  item.failureReason = String(reason || "Manual WhatsApp send failed").slice(0, 160);
+  const backoffMins = [15, 60, 240][Math.min(item.attempts - 1, 2)];
+  if (item.attempts >= item.maxAttempts) {
+    item.status = "failed_manual"; item.nextRetryAt = null;
+  } else {
+    item.status = "retry_queued_manual_send";
+    item.nextRetryAt = new Date(now.getTime() + backoffMins * 60e3).toISOString();
+  }
+  store.metrics.notificationsFailed++;
+  audit(store, actor, "whatsapp_send_failed_manual", item.id,
+    { template: item.template, attempts: item.attempts, status: item.status });
+  return item;
+}
+export function retryNotification(store, actor, notificationId, now = new Date()) {
+  const item = notificationOf(store, notificationId);
+  if (item.status === "sent_manual") throw err("ALREADY_SENT", "Notification already marked sent", 409);
+  if (item.attempts >= item.maxAttempts)
+    throw err("RETRY_EXHAUSTED", "WhatsApp retry limit reached. Check the number/opt-in before creating a new message.", 409);
+  item.status = "retry_queued_manual_send"; item.nextRetryAt = now.toISOString();
+  store.metrics.notificationsRetried++;
+  audit(store, actor, "whatsapp_retry_queued_manual", item.id,
+    { template: item.template, attempts: item.attempts, maxAttempts: item.maxAttempts });
+  return item;
+}
+export function notificationQueueSummary(store) {
+  ensureProductionStore(store);
+  const by = (status) => store.notifications.filter((n) => n.status === status).length;
+  return { total: store.notifications.length, queued: by("queued_manual_send"),
+    retryQueued: by("retry_queued_manual_send"), failed: by("failed_manual"), sent: by("sent_manual"),
+    autoSend: false, label: "Manual opt-in queue only — nothing auto-sends" };
 }
 
 // ---- Travel matching (Hyderabad areas, haversine, no maps claim) ----
@@ -354,6 +436,25 @@ export function distanceKm(a, b) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLng / 2) ** 2;
   return Math.round(6371 * 2 * Math.asin(Math.sqrt(h)) * 10) / 10;
 }
+
+const slotMins = (slot) => Number(String(slot).slice(0, 2)) * 60 + Number(String(slot).slice(3, 5) || 0);
+const fmtMins = (mins) => mins === null || !Number.isFinite(mins) ? null :
+  `${String(Math.floor(((mins % 1440) + 1440) % 1440 / 60)).padStart(2, "0")}:${String(((mins % 60) + 60) % 60).padStart(2, "0")}`;
+// Plain-language travel maths so salon/artist/admin see WHY a leg fits.
+export function travelLegClarity({ fromSlot, toSlot, workMins, travelMins, bufferMins, slotGap, slackMins, km, speedKmh = 25 }) {
+  const risk = slackMins === null ? "unknown" : slackMins < 0 ? "does_not_fit" : slackMins < 30 ? "tight" : "comfortable";
+  return {
+    risk,
+    workEndsAt: fmtMins(slotMins(fromSlot) + workMins),
+    latestLeaveAt: travelMins === null ? null : fmtMins(slotMins(toSlot) - travelMins - bufferMins),
+    formula: travelMins === null
+      ? `${slotGap} min gap − ${workMins} min makeup work − travel unknown − ${bufferMins} min buffer`
+      : `${slotGap} min gap − ${workMins} min makeup work − ${travelMins} min travel estimate − ${bufferMins} min buffer = ${slackMins} min spare`,
+    assumptions: km === null
+      ? "Salon area/coords unknown, so distance is not guessed. Confirm both salon locations."
+      : `Estimate only: ${km} km at about ${speedKmh} km/h planning speed, makeup work ${workMins} min total, ${bufferMins} min buffer. Not live traffic; confirm salon locations.`,
+  };
+}
 export function travelMatch(store, input = {}) {
   ensureProductionStore(store);
   const pool = input.poolId ? store.pools.get(input.poolId) : null;
@@ -372,7 +473,9 @@ export function travelMatch(store, input = {}) {
     const slackMins = travelMins === null ? null : slotGap - workMins - travelMins - bufferMins;
     legs.push({ from: stops[i].vendor, to: stops[i + 1].vendor, fromSlot: stops[i].slot, toSlot: stops[i + 1].slot,
       distanceKm: km, workMins, travelMins, bufferMins, slotGapMins: slotGap, slackMins,
-      feasible: slackMins !== null && slackMins >= 0, unknownDistance: km === null });
+      feasible: slackMins !== null && slackMins >= 0, unknownDistance: km === null,
+      source: km === null ? "unknown-area" : "haversine-estimate",
+      ...travelLegClarity({ fromSlot: stops[i].slot, toSlot: stops[i + 1].slot, workMins, travelMins, bufferMins, slotGap, slackMins, km, speedKmh }) });
   }
   const first = coordsOf(stops[0].area || pool?.area, stops[0].lat, stops[0].lng);
   const artists = [...store.vendors.values()]
@@ -381,8 +484,15 @@ export function travelMatch(store, input = {}) {
       return { artistId: v.ownerUserId, name: v.shopName, area: v.area, dayRate: v.dayRate,
         distanceToFirstSalonKm: km, score: (km ?? 25) + v.dayRate / 1000 }; })
     .sort((a, b) => a.score - b.score);
+  const knownSlack = legs.map((l) => l.slackMins).filter((x) => x !== null);
   return { feasible: legs.every((l) => l.feasible), legs, artists, manualEstimate: true,
-    note: "Area-coordinate estimate only, not live traffic/maps." };
+    routingSource: legs.some((l) => l.unknownDistance) ? "unknown-area" : "haversine-estimate",
+    estimateLabel: "Travel estimate only — not live traffic",
+    summary: { totalTravelMins: legs.reduce((n, l) => n + (l.travelMins || 0), 0),
+      minSlackMins: knownSlack.length ? Math.min(...knownSlack) : null,
+      tightLegs: legs.filter((l) => l.risk === "tight" || l.risk === "does_not_fit").length,
+      unknownLegs: legs.filter((l) => l.unknownDistance).length },
+    note: "Area-coordinate estimate only, not live traffic/maps. Confirm salon locations before confirming the route." };
 }
 
 export async function travelMatchAsync(store, input = {}, env = process.env, fetchImpl = globalThis.fetch) {
@@ -402,13 +512,23 @@ export async function travelMatchAsync(store, input = {}, env = process.env, fet
       leg.distanceKm = route.distanceKm; leg.travelMins = route.travelMins; leg.source = route.source;
       leg.slackMins = leg.slotGapMins - leg.workMins - leg.travelMins - leg.bufferMins;
       leg.feasible = leg.slackMins >= 0; leg.unknownDistance = false;
+      Object.assign(leg, travelLegClarity({ fromSlot: leg.fromSlot, toSlot: leg.toSlot, workMins: leg.workMins,
+        travelMins: leg.travelMins, bufferMins: leg.bufferMins, slotGap: leg.slotGapMins,
+        slackMins: leg.slackMins, km: leg.distanceKm }));
+      leg.assumptions = `Estimate only: OSRM road distance/time with no live traffic, makeup work ${leg.workMins} min, buffer ${leg.bufferMins} min. Confirm salon locations.`;
     } else { store.metrics.osrmFallbacks++; base.legs[i].source = "haversine-estimate"; }
   }
   base.feasible = base.legs.every((l) => l.feasible);
   base.manualEstimate = !osrmUsed;
   base.routingSource = osrmUsed ? "osrm-road-no-traffic" : "haversine-estimate";
+  const knownSlack = base.legs.map((l) => l.slackMins).filter((x) => x !== null);
+  base.summary = { totalTravelMins: base.legs.reduce((n, l) => n + (l.travelMins || 0), 0),
+    minSlackMins: knownSlack.length ? Math.min(...knownSlack) : null,
+    tightLegs: base.legs.filter((l) => l.risk === "tight" || l.risk === "does_not_fit").length,
+    unknownLegs: base.legs.filter((l) => l.unknownDistance).length };
+  base.estimateLabel = "Travel estimate only — not live traffic";
   base.note = osrmUsed ? "OSRM road route, no live traffic. Confirm salon locations."
-    : "Area-coordinate estimate only, not live traffic/maps.";
+    : "Area-coordinate estimate only, not live traffic/maps. Confirm salon locations before confirming the route.";
   return base;
 }
 // ---- Backup + monitoring ----
@@ -468,6 +588,12 @@ export function monitoring(store, env = process.env) {
     phoneVerified: [...store.users.values()].filter((u) => u.phoneVerifiedAt).length,
     metrics: store.metrics, webhookEvents: store.webhookEvents.length,
     lastBackup: store.backupRecords.at(-1) || null, backupRecords: store.backupRecords.slice(-10).reverse(),
-    health: { ok: true, checks: { store: "ok", providersConfigured: providerStatus(env) } },
+    whatsappQueue: notificationQueueSummary(store),
+    providerSetupChecklist: providerSetupChecklist(env),
+    health: { ok: true, label: "App health panel — provider/SNS owner-pending items are labelled, not hidden",
+      checks: { store: "ok", providersConfigured: providerStatus(env),
+        backup: store.backupRecords.length ? "scheduled artifact recorded" : "no scheduled backup recorded yet",
+        whatsappQueue: notificationQueueSummary(store),
+        alerts: providerStatus(env).alerts } },
     recentAudit: store.audit.slice(-20).reverse() };
 }

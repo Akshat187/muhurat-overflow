@@ -12,7 +12,7 @@ import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
 import { checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
-  handleRazorpayWebhook, loginWithOtp, markNotificationSent, markPayoutPaid, monitoring,
+  handleRazorpayWebhook, loginWithOtp, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
   providerStatus, requestOtp, requestOtpAsync, scheduledBackupRecord, setWhatsappOptIn, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
 
 export const DEMO_DATE = "2026-12-25";
@@ -20,7 +20,7 @@ const POST_ROUTES = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout",
   "/api/auth/otp/request", "/api/auth/otp/login", "/api/auth/otp/verify", "/api/auth/whatsapp-opt-in",
   "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payouts/mark-paid",
-  "/api/notifications/mark-sent", "/api/travel/match", "/api/admin/recover-production",
+  "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry", "/api/travel/match", "/api/admin/recover-production",
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability",
   "/api/jobs/run",
@@ -206,6 +206,14 @@ export function createApi(options = {}) {
       if (path === "/api/notifications/mark-sent") {
         requireRole(actor, ["admin"]);
         return ok(200, { notification: markNotificationSent(store, actor, body.notificationId), state: state(actor) });
+      }
+      if (path === "/api/notifications/mark-failed") {
+        requireRole(actor, ["admin"]);
+        return ok(200, { notification: markNotificationFailed(store, actor, body.notificationId, body.reason), state: state(actor) });
+      }
+      if (path === "/api/notifications/retry") {
+        requireRole(actor, ["admin"]);
+        return ok(200, { notification: retryNotification(store, actor, body.notificationId), state: state(actor) });
       }
       if (path === "/api/travel/match") { assertTravelAccess(actor, body, normalizedHeaders); return ok(200, travelMatch(store, body)); }
       if (path === "/api/auth/register") {
