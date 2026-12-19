@@ -70,6 +70,32 @@ export async function createRazorpayOrder({ amountPaise, receipt, notes, env = p
   }
 }
 
+// ---- Razorpay Refunds API ----
+// POST /v1/payments/{payment_id}/refund. Response is validated by caller
+// against the local payment (id, payment_id, amount, currency, status).
+export async function createRazorpayRefund({ razorpayPaymentId, amountPaise, receipt, notes, env = process.env, fetchImpl = globalThis.fetch }) {
+  if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET)
+    return { ok: false, status: "provider_disabled" };
+  if (!razorpayPaymentId) return { ok: false, status: "provider_error", error: "Missing Razorpay payment id" };
+  try {
+    const auth = Buffer.from(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`).toString("base64");
+    const base = (env.RAZORPAY_API_BASE || "https://api.razorpay.com/v1").replace(/\/$/, "");
+    const url = env.RAZORPAY_REFUND_API_URL ||
+      `${base}/payments/${encodeURIComponent(razorpayPaymentId)}/refund`;
+    const res = await timeoutFetch(fetchImpl, url, {
+      method: "POST",
+      headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
+      body: JSON.stringify({ amount: amountPaise, speed: "normal", receipt, notes }),
+    });
+    const data = await jsonBody(res);
+    if (!res.ok || !data.id) return { ok: false, status: "provider_error", httpStatus: res.status,
+      error: data.error?.description || "Razorpay refund failed" };
+    return { ok: true, status: data.status || "pending", refund: data };
+  } catch (e) {
+    return { ok: false, status: "provider_error", error: e.name === "AbortError" ? "timeout" : "network" };
+  }
+}
+
 // Checkout success signature: HMAC_SHA256(order_id + "|" + payment_id, secret)
 export function verifyCheckoutSignature({ orderId, paymentId, signature, secret }) {
   if (!orderId || !paymentId || !signature || !secret) return false;

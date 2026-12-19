@@ -10,7 +10,7 @@ import { audit, authenticate, ensureAuthStore, loginUser, logoutUser, publicUser
 import { parseWithFallback } from "./aws-plan.js";
 import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
-import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
+import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markNotificationSent, markPayoutPaid, monitoring,
   providerStatus, requestOtp, requestOtpAsync, scheduledBackupRecord, setWhatsappOptIn, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
 
@@ -106,6 +106,26 @@ export function createApi(options = {}) {
     throw forbidden("Only an admin or a participating salon can cancel or recover this pool");
   }
 
+  function assertTravelAccess(actor, body, headers) {
+    if (body?.poolId) {
+      const pool = store.pools.get(body.poolId);
+      if (!pool) { const e = new RuleError("NO_POOL", "Pool not found"); e.status = 404; throw e; }
+      // Labelled demo pool only, inside its isolated demo session.
+      if (isDemoPool(pool) && !actor && headers["x-demo-session"]) return pool;
+      requireUser(actor);
+      if (actor.role === "admin") return pool;
+      if (actor.role === "salon" && pool.bookings.some((b) => b.ownerUserId === actor.id)) return pool;
+      const artistId = pool.assignment?.artist?.id || pool.assignment?.artist?.userId;
+      if (actor.role === "artist" && artistId === actor.id) return pool;
+      throw forbidden("You can only view travel matching for your own pool");
+    }
+    // Caller-supplied stops contain no stored pool data, but still require a
+    // real login or an isolated demo session so the route/OSRM cannot be
+    // abused anonymously.
+    if (!actor && !headers["x-demo-session"]) requireUser(actor);
+    return null;
+  }
+
   function handle(method = "GET", path = "/", body = {}, headers = {}, rawBody = null) {
     const verb = String(method).toUpperCase();
     const normalizedHeaders = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k).toLowerCase(), v]));
@@ -182,7 +202,7 @@ export function createApi(options = {}) {
         requireRole(actor, ["admin"]);
         return ok(200, { notification: markNotificationSent(store, actor, body.notificationId), state: state(actor) });
       }
-      if (path === "/api/travel/match") return ok(200, travelMatch(store, body));
+      if (path === "/api/travel/match") { assertTravelAccess(actor, body, normalizedHeaders); return ok(200, travelMatch(store, body)); }
       if (path === "/api/auth/register") {
         if (process.env.OTP_REQUIRED === "1") verifyOtp(store, { phone: body.phone, code: body.otpCode, purpose: "register" });
         const user = registerUser(store, body, actor);
@@ -306,7 +326,9 @@ export function createApi(options = {}) {
         const jobs = runScheduledJobs(store, now);
         const backup = scheduledBackupRecord(store, serializeStore, now);
         audit(store, actor, "scheduled_jobs_run", null, { count: jobs.length });
-        return ok(200, { jobs, backup, state: state(actor) });
+        const result = ok(200, { jobs, backup, state: state(actor) });
+        result.backupArtifact = backup.artifact; // storage layer only, not in body
+        return result;
       }
       return ok(404, { error: "NOT_FOUND", message: "Route not found" });
     } catch (e) {
@@ -326,8 +348,17 @@ export function createApi(options = {}) {
         const payment = await createPaymentOrderAsync(store, actor, body, options.env || process.env, options.fetch || globalThis.fetch);
         return ok(201, { payment, state: state(actor) });
       }
-      if (verb === "POST" && path === "/api/travel/match")
+      if (verb === "POST" && path === "/api/payments/refund") {
+        const actor = authenticate(store, normalizedHeaders);
+        requireRole(actor, ["admin"]);
+        const refund = await createRefundAsync(store, actor, body, options.env || process.env, options.fetch || globalThis.fetch);
+        return ok(201, { refund, state: state(actor) });
+      }
+      if (verb === "POST" && path === "/api/travel/match") {
+        const actor = authenticate(store, normalizedHeaders);
+        assertTravelAccess(actor, body, normalizedHeaders);
         return ok(200, await travelMatchAsync(store, body, options.env || process.env, options.fetch || globalThis.fetch));
+      }
     } catch (e) {
       if (e instanceof RuleError) return ok(e.status || 422, { error: e.code, message: e.message });
       throw e;

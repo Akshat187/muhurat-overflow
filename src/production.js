@@ -4,12 +4,12 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { RuleError } from "./rules.js";
 import { audit, createSession } from "./auth.js";
-import { createRazorpayOrder, osrmRoute, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
+import { createRazorpayOrder, createRazorpayRefund, osrmRoute, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
 
 export function ensureProductionStore(store) {
   store.otps ||= new Map(); store.payments ||= []; store.payouts ||= [];
   store.refunds ||= []; store.notifications ||= []; store.productionSeq ||= 0;
-  store.webhookEvents ||= []; store.backupRecords ||= []; store.metrics ||= { otpSent:0, otpFailed:0, ordersCreated:0, ordersFailed:0, webhooks:0, webhookDuplicates:0, osrmHits:0, osrmFallbacks:0, backups:0, startedAt:new Date().toISOString() };
+  store.webhookEvents ||= []; store.backupRecords ||= []; store.metrics ||= { otpSent:0, otpFailed:0, ordersCreated:0, ordersFailed:0, webhooks:0, webhookDuplicates:0, refundsCreated:0, refundsFailed:0, osrmHits:0, osrmFallbacks:0, backups:0, backupArtifacts:0, startedAt:new Date().toISOString() };
   return store;
 }
 const id = (store, p) => `${p}-${++store.productionSeq}`;
@@ -183,7 +183,9 @@ export function handleRazorpayWebhook(store, body, signature, env = process.env,
     throw err("BAD_SIGNATURE", "Invalid Razorpay webhook signature.", 401);
   const event = body?.event || "";
   const entity = body?.payload?.payment?.entity || body?.payload?.refund?.entity || {};
-  const payment = store.payments.find((p) => p.id === entity.notes?.paymentId || p.razorpayPaymentId === entity.id || p.razorpayOrderId === (entity.order_id || body?.payload?.order?.entity?.id) ||
+  const payment = store.payments.find((p) => p.id === entity.notes?.paymentId ||
+    (event.startsWith("refund.") ? p.razorpayPaymentId === entity.payment_id : p.razorpayPaymentId === entity.id) ||
+    p.razorpayOrderId === (entity.order_id || body?.payload?.order?.entity?.id) ||
     (entity.notes?.poolId === p.poolId && entity.notes?.vendorId === p.vendorId));
   if (!payment) throw err("NO_PAYMENT", "Payment record not found for webhook.", 404);
   const eventId = body?.id || `${event}:${entity.id || ""}:${entity.status || ""}`;
@@ -206,24 +208,91 @@ export function handleRazorpayWebhook(store, body, signature, env = process.env,
     }
   } else if (event === "payment.failed") payment.status = "failed";
   else if (event.startsWith("refund.")) {
-    payment.status = "refunded";
-    if (!store.refunds.some((r) => r.razorpayRefundId && r.razorpayRefundId === entity.id)) store.refunds.push({ id: id(store, "refund"), paymentId: payment.id, amount: (entity.amount || payment.amountPaise) / 100,
-      status: entity.status || "processed", razorpayRefundId: entity.id || null, createdAt: new Date().toISOString() });
+    // Reconcile the API-created refund record; never create a duplicate.
+    let refund = store.refunds.find((r) => r.razorpayRefundId && r.razorpayRefundId === entity.id) ||
+      store.refunds.find((r) => r.id === entity.notes?.refundId && r.paymentId === payment.id) ||
+      store.refunds.find((r) => r.paymentId === payment.id && ["refund_requested", "pending", "provider_error"].includes(r.status));
+    if (!refund) {
+      refund = { id: id(store, "refund"), paymentId: payment.id, amount: (entity.amount || payment.amountPaise) / 100,
+        createdAt: new Date().toISOString() };
+      store.refunds.push(refund);
+    }
+    refund.razorpayRefundId = entity.id || refund.razorpayRefundId || null;
+    refund.amount = (entity.amount || refund.amount * 100) / 100;
+    refund.status = event === "refund.failed" ? "failed" : (entity.status || (event === "refund.processed" ? "processed" : "pending"));
+    refund.webhookEvent = event; refund.reconciledAt = new Date().toISOString();
+    if (refund.status === "processed") payment.status = refund.amount >= payment.amount ? "refunded" : "partially_refunded";
+    else if (refund.status === "failed" && payment.status !== "refunded") payment.status = "paid";
+    else if (payment.status === "paid") payment.status = "refund_pending";
   }
   audit(store, null, "razorpay_webhook", payment.id, { event, status: payment.status });
   return payment;
 }
-export function createRefundRecord(store, actor, input) {
+export function createRefundRecord(store, actor, input, env = process.env) {
   ensureProductionStore(store);
   const payment = store.payments.find((p) => p.id === input?.paymentId);
   if (!payment) throw err("NO_PAYMENT", "Payment not found", 404);
-  if (payment.status !== "paid") throw err("NOT_PAID", "Only a paid payment can be refunded");
+  if (!["paid", "partially_refunded", "refund_pending"].includes(payment.status))
+    throw err("NOT_PAID", "Only a paid payment can be refunded");
   const amount = Number(input.amount || payment.amount);
   if (!(amount > 0) || amount > payment.amount) throw err("BAD_AMOUNT", "Refund amount must be within paid amount");
-  const refund = { id: id(store, "refund"), paymentId: payment.id, amount, status: "refund_requested",
+  const active = store.refunds.filter((r) => r.paymentId === payment.id &&
+    ["refund_requested", "pending", "processed"].includes(r.status));
+  const duplicate = active.find((r) => r.amount === amount);
+  if (duplicate) return duplicate; // admin retry / double-click is idempotent
+  const already = active.reduce((sum, r) => sum + r.amount, 0);
+  if (already + amount > payment.amount)
+    throw err("REFUND_EXCEEDS_PAID", "Total refunds cannot exceed the paid amount");
+  const configured = providerStatus(env).razorpay.configured;
+  const refund = { id: id(store, "refund"), paymentId: payment.id, amount,
+    amountPaise: Math.round(amount * 100), currency: "INR",
+    status: configured ? "refund_requested" : "provider_disabled",
+    message: configured ? "Refund requested from Razorpay." :
+      "Razorpay keys not configured — refund was NOT sent to Razorpay.",
     reason: String(input.reason || "").slice(0, 200), createdAt: new Date().toISOString(), createdBy: actor.id };
   store.refunds.push(refund);
-  audit(store, actor, "refund_requested", refund.id, { paymentId: payment.id, amount });
+  audit(store, actor, "refund_requested", refund.id, { paymentId: payment.id, amount, status: refund.status });
+  return refund;
+}
+export async function createRefundAsync(store, actor, input, env = process.env, fetchImpl = globalThis.fetch) {
+  ensureProductionStore(store);
+  const refund = createRefundRecord(store, actor, input, env);
+  if (refund.razorpayRefundId || ["pending", "processed"].includes(refund.status)) return refund;
+  if (!providerStatus(env).razorpay.configured) return refund;
+  const payment = store.payments.find((p) => p.id === refund.paymentId);
+  if (!payment?.razorpayPaymentId) {
+    refund.status = "provider_error";
+    refund.message = "No Razorpay payment id on this payment — refund was NOT sent.";
+    store.metrics.refundsFailed++;
+    audit(store, actor, "razorpay_refund_api", refund.id, { status: refund.status });
+    return refund;
+  }
+  const result = await createRazorpayRefund({ razorpayPaymentId: payment.razorpayPaymentId,
+    amountPaise: refund.amountPaise, receipt: `muhurat_${refund.id}`.slice(0, 40),
+    notes: { paymentId: payment.id, refundId: refund.id, poolId: payment.poolId, vendorId: payment.vendorId },
+    env, fetchImpl });
+  const entity = result.refund || {};
+  const valid = result.ok && /^rfnd_/.test(String(entity.id || "")) &&
+    entity.payment_id === payment.razorpayPaymentId &&
+    Number(entity.amount) === refund.amountPaise &&
+    String(entity.currency || "INR").toUpperCase() === "INR" &&
+    ["pending", "processed"].includes(entity.status);
+  if (valid) {
+    refund.razorpayRefundId = entity.id;
+    refund.status = entity.status;
+    refund.message = entity.status === "processed" ? "Razorpay refund processed." :
+      "Razorpay refund accepted and pending; webhook will reconcile it.";
+    refund.providerCreatedAt = entity.created_at || null;
+    payment.status = entity.status === "processed" ?
+      (refund.amount >= payment.amount ? "refunded" : "partially_refunded") : "refund_pending";
+    store.metrics.refundsCreated++;
+  } else {
+    refund.status = "provider_error";
+    refund.message = "Razorpay refund could not be validated. No refund is claimed.";
+    refund.providerError = result.error || "invalid_refund_response";
+    store.metrics.refundsFailed++;
+  }
+  audit(store, actor, "razorpay_refund_api", refund.id, { status: refund.status, amount: refund.amount });
   return refund;
 }
 export function markPayoutPaid(store, actor, input) {
@@ -355,20 +424,34 @@ export function backupExport(store, actor, serializeStore) {
   audit(store, actor, "backup_exported", null, { checksum: backup.checksumSha256.slice(0, 12) });
   return backup;
 }
-export function scheduledBackupRecord(store, serializeStore, now = new Date()) {
+export function createIndependentBackup(store, serializeStore, now = new Date()) {
   ensureProductionStore(store);
   const snapshot = serializeStore(store);
+  const counts = { users: store.users.size, vendors: store.vendors.size, pools: store.pools.size,
+    payments: store.payments.length, payouts: store.payouts.length, refunds: store.refunds.length,
+    notifications: store.notifications.length, audit: store.audit.length };
+  const backup = { format: "muhurat-overflow-backup-v1", exportedAt: now.toISOString(),
+    exportedBy: "scheduled-job", checksumSha256: sha(snapshot), counts, snapshot };
+  const content = JSON.stringify(backup);
+  const stamp = now.toISOString().replace(/[:.]/g, "-");
+  return { backup, content, fileName: `muhurat-backup-${stamp}.json`,
+    checksumSha256: backup.checksumSha256, bytes: Buffer.byteLength(content), counts };
+}
+export function scheduledBackupRecord(store, serializeStore, now = new Date()) {
+  ensureProductionStore(store);
+  const artifact = createIndependentBackup(store, serializeStore, now);
   const record = { id: id(store, "backup"), at: now.toISOString(), scheduled: true,
-    checksumSha256: sha(snapshot), bytes: Buffer.byteLength(snapshot),
-    counts: { users: store.users.size, vendors: store.vendors.size, pools: store.pools.size,
-      payments: store.payments.length, audit: store.audit.length },
-    // Snapshot itself stays in DynamoDB versioned state; record proves the
-    // hourly job ran and checksum matches a restore-check export.
-    restoreTest: "run scripts/restore-backup-check.mjs on admin export" };
+    independent: true, storage: "separate-backup-artifact",
+    fileName: artifact.fileName, checksumSha256: artifact.checksumSha256, bytes: artifact.bytes,
+    counts: artifact.counts,
+    restoreTest: "node scripts/restore-backup-check.mjs <downloaded-backup.json>" };
   store.backupRecords.push(record);
   if (store.backupRecords.length > 48) store.backupRecords = store.backupRecords.slice(-48);
-  store.metrics.backups++;
-  audit(store, null, "scheduled_backup_recorded", record.id, { checksum: record.checksumSha256.slice(0, 12), bytes: record.bytes });
+  store.metrics.backups++; store.metrics.backupArtifacts++;
+  audit(store, null, "scheduled_backup_recorded", record.id, { checksum: record.checksumSha256.slice(0, 12), bytes: record.bytes, independent: true });
+  // Non-enumerable: Lambda/server storage layer persists this separate
+  // artifact; it is never serialized into the API response or main snapshot.
+  Object.defineProperty(record, "artifact", { value: artifact, enumerable: false });
   return record;
 }
 export function monitoring(store, env = process.env) {

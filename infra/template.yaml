@@ -12,6 +12,8 @@ Globals:
     Environment:
       Variables:
         TABLE_NAME: !Ref MuhuratTable
+        ALLOWED_ORIGIN: https://muhurat.amplify.app
+        BACKUP_BUCKET: !Ref MuhuratBackupBucket
         BEDROCK_MODEL_ID: amazon.nova-micro-v1:0
         USE_BEDROCK: '0'
 
@@ -37,11 +39,34 @@ Resources:
   MuhuratApi:
     Type: AWS::Serverless::HttpApi
     Properties:
+      # Must match Lambda preflight in src/lambda.js exactly: one frontend
+      # origin only, never '*', with every header the frontend/webhook uses.
       CorsConfiguration:
-        AllowOrigins: ['*']
+        AllowOrigins: ['https://muhurat.amplify.app']
         AllowMethods: [GET, POST, OPTIONS]
-        AllowHeaders: [content-type, idempotency-key]
+        AllowHeaders: [content-type, idempotency-key, x-demo-session, authorization, x-razorpay-signature]
         MaxAge: 300
+
+  # Independent scheduled-backup artifacts (separate from DynamoDB state).
+  # Private, encrypted, 30-day lifecycle keeps pilot cost tiny.
+  MuhuratBackupBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-backups-30d
+            Status: Enabled
+            Prefix: backups/
+            ExpirationInDays: 30
 
   MuhuratFunction:
     Type: AWS::Serverless::Function
@@ -51,6 +76,8 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref MuhuratTable
+        - S3WritePolicy:
+            BucketName: !Ref MuhuratBackupBucket
         - Statement:
             - Sid: BedrockParseOnly
               Effect: Allow
@@ -75,9 +102,82 @@ Resources:
             ScheduleExpression: rate(1 hour)
             Input: '{"source":"muhurat.scheduler","job":"tick"}'
 
+  # CloudWatch alarms (already created live 19 Dec 2026, all OK, no SNS/
+  # email attached; this keeps IaC in sync). ~$0.10/alarm-metric/month.
+  MuhuratLambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: MuhuratOverflow-Lambda-Errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref MuhuratFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  MuhuratApi5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: MuhuratOverflow-APIGateway-5xx
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref MuhuratApi
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  MuhuratDynamoThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: MuhuratOverflow-DynamoDB-ThrottledRequests
+      Metrics:
+        - Id: readThrottles
+          MetricStat:
+            Metric:
+              Namespace: AWS/DynamoDB
+              MetricName: ReadThrottleEvents
+              Dimensions:
+                - Name: TableName
+                  Value: !Ref MuhuratTable
+            Period: 300
+            Stat: Sum
+          ReturnData: false
+        - Id: writeThrottles
+          MetricStat:
+            Metric:
+              Namespace: AWS/DynamoDB
+              MetricName: WriteThrottleEvents
+              Dimensions:
+                - Name: TableName
+                  Value: !Ref MuhuratTable
+            Period: 300
+            Stat: Sum
+          ReturnData: false
+        - Id: throttles
+          Expression: readThrottles + writeThrottles
+          Label: DynamoDB throttled requests
+          ReturnData: true
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
 Outputs:
   ApiUrl:
     Description: API Gateway base URL (frontend goes to Amplify after approval)
     Value: !Sub https://${MuhuratApi}.execute-api.${AWS::Region}.amazonaws.com
   TableName:
     Value: !Ref MuhuratTable
+  BackupBucket:
+    Description: Independent scheduled-backup artifact bucket
+    Value: !Ref MuhuratBackupBucket

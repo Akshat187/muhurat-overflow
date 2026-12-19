@@ -26,12 +26,17 @@ SMS for India; verify India sender/DLT rules and price first.
    `RAZORPAY_KEY_SECRET=<secret>`.
 3. Razorpay Dashboard → Webhooks: URL
    `https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com/api/payments/webhook`,
-   events `payment.captured`, `payment.failed`, `refund.processed`;
+   events `payment.captured`, `payment.failed`, `refund.created`, `refund.processed`, `refund.failed`;
    set its secret as Lambda env `RAZORPAY_WEBHOOK_SECRET`.
 4. Test: confirm a pool → Pay with Razorpay (test card/UPI) → checkout
    signature verified server-side → webhook duplicate is ignored
    (idempotency) → payout appears pending manual payout.
-5. Switch to live keys only after test-mode success + refund test.
+5. Refund test (admin): refund a paid test payment. Code calls
+   `POST /v1/payments/{payment_id}/refund`, validates id/payment/amount/
+   currency/status, is idempotent on admin retry, and reconciles
+   `refund.*` webhooks into the same record (no duplicate). Without keys
+   the refund is `provider_disabled` and explicitly NOT sent.
+6. Switch to live keys only after test-mode success + refund test.
 Cost: Razorpay charges a percentage per successful transaction (verify
 current domestic rate, commonly ~2% + GST); no monthly fee for standard
 checkout. Payouts to artist remain manual until RazorpayX/payout account
@@ -45,10 +50,17 @@ provider later. Set `OSRM_ENABLED=0` to force estimate only.
 Cost: ₹0 public server for pilot volume.
 
 ## 4. Scheduled backup + monitoring
-Hourly EventBridge job now also records a scheduled backup record
-(checksum + counts + bytes, last 48 kept) visible in admin monitoring.
-Admin export JSON + `node scripts/restore-backup-check.mjs backup.json`
-is the isolated restore test. Monitoring panel shows OTP/order/webhook/
-OSRM/backup metrics. CloudWatch alarms (Lambda errors, API 5xx) still
-need one-time console setup within the under-$1 AWS budget; alarm email
-must be verified by Akshat.
+Hourly EventBridge job writes an INDEPENDENT backup artifact (full backup
+JSON + checksum + counts), separate from the main state snapshot: S3
+`backups/<file>` when `BACKUP_BUCKET` is set (infra template creates a
+private encrypted bucket, 30-day lifecycle), otherwise a separate
+DynamoDB `BACKUP#production` item; local server writes `backups/<file>`.
+The main snapshot keeps only the last 48 backup records (metadata).
+Restore drill: download/export the artifact, run
+`node scripts/restore-backup-check.mjs backup.json` (isolated, no AWS).
+CloudWatch alarms are ALREADY created live in Sydney (19 Dec 2026, all
+OK): MuhuratOverflow-Lambda-Errors, MuhuratOverflow-APIGateway-5xx,
+MuhuratOverflow-DynamoDB-ThrottledRequests (read+write throttle events),
+~$0.40/month estimate, console-visible only — no SNS/email attached yet;
+alarm email still needs Akshat verification. Same alarms are now in
+infra/template.yaml so IaC matches live.

@@ -1,6 +1,6 @@
 // Local HTTP server. API behaviour lives in src/api.js so Lambda matches it.
 import http from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createApi } from "./api.js";
@@ -31,6 +31,15 @@ export const server = http.createServer(async (req, res) => {
         catch { return send(res, 400, { error: "BAD_JSON", message: "Request was not valid JSON" }); }
       }
       const result = await api.handleAsync(req.method, url.pathname, body, req.headers, rawBody);
+      if (result.backupArtifact && result.body?.backup) {
+        // Independent local backup file, separate from in-memory state.
+        const dir = process.env.BACKUP_DIR || join(root, "..", "backups");
+        await mkdir(dir, { recursive: true });
+        const file = join(dir, result.backupArtifact.fileName);
+        await writeFile(file, result.backupArtifact.content);
+        result.body.backup.storage = file;
+        result.body.backup.independentStored = true;
+      }
       return send(res, result.status, result.body, "application/json", result.headers || {});
     }
     if (req.method !== "GET") return send(res, 405, { error: "METHOD_NOT_ALLOWED", message: "Use GET" }, "application/json", { allow: "GET" });

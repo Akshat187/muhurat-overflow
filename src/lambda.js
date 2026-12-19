@@ -64,6 +64,9 @@ export function chooseSnapshotScope(method, path, headers = {}, body = {}, sched
   if (/^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path)) return "production";
   if (path === "/api/vendors" && method === "POST") return "production"; // real application, admin must see it
   if (path === "/api/vendors/find") return "production";
+  // Travel: real-pool access needs production auth; only an explicit demo
+  // session may read the labelled demo pool from its isolated snapshot.
+  if (path === "/api/travel/match" && !h["x-demo-session"]) return "production";
   const demoVendor = /^demo-/.test(String(body?.vendorId || ""));
   const demoArtist = ["priya", "neha"].includes(String(body?.artistId || ""));
   if (["/api/bookings", "/api/bookings/cancel", "/api/commit-share", "/api/pay-simulation", "/api/approve-fee"].includes(path) && body?.vendorId && !demoVendor) return "production";
@@ -114,6 +117,35 @@ function dynamoPersistence(tableName, sessionId, scope = "demo") {
           ? undefined
           : { ":expected": { N: String(expectedVersion) } },
       }));
+    },
+    // Independent backup artifact: separate S3 object when BACKUP_BUCKET is
+    // configured, otherwise a separate DynamoDB item (BACKUP#<scope>) that
+    // is never part of, or overwritten by, the main STATE snapshot item.
+    async saveBackup(artifact) {
+      if (!artifact?.content || !artifact?.fileName) throw new Error("backup artifact missing");
+      if (process.env.BACKUP_BUCKET && scope === "production") {
+        const sdk = await import("@aws-sdk/client-s3");
+        const s3 = new sdk.S3Client({});
+        const key = `backups/${artifact.fileName}`;
+        await s3.send(new sdk.PutObjectCommand({ Bucket: process.env.BACKUP_BUCKET, Key: key,
+          Body: artifact.content, ContentType: "application/json",
+          Metadata: { checksumSha256: artifact.checksumSha256 } }));
+        return `s3://${process.env.BACKUP_BUCKET}/${key}`;
+      }
+      const { sdk, db } = await client();
+      const pk = `BACKUP#${scope}`;
+      await db.send(new sdk.PutItemCommand({
+        TableName: tableName,
+        Item: {
+          PK: { S: pk }, SK: { S: artifact.fileName },
+          payload: { S: artifact.content },
+          checksumSha256: { S: artifact.checksumSha256 },
+          bytes: { N: String(artifact.bytes) },
+          counts: { S: JSON.stringify(artifact.counts) },
+          createdAt: { S: new Date().toISOString() },
+        },
+      }));
+      return `dynamodb://${tableName}/${pk}/${artifact.fileName}`;
     },
   };
 }
@@ -232,6 +264,10 @@ export function createHandler(options = {}) {
       const persistence = persistenceFor(scope, headers["x-demo-session"]);
       if (!persistence) {
         const result = await memoryApi.handleAsync(method, path, body, headers, rawBody);
+        if (result.backupArtifact && result.body?.backup) {
+          result.body.backup.independentStored = false;
+          result.body.backup.storage = "not-stored-memory-mode";
+        }
         return json(result.status, result.body, result.headers || {});
       }
 
@@ -239,6 +275,17 @@ export function createHandler(options = {}) {
         const loaded = await persistence.load();
         const api = loaded ? createApi({ snapshot: loaded.payload, mode: "aws", scope, env }) : createApi({ mode: "aws", scope, env });
         const result = await api.handleAsync(method, path, body, headers, rawBody);
+        if (result.backupArtifact && result.body?.backup) {
+          if (typeof persistence.saveBackup === "function") {
+            result.body.backup.storage = await persistence.saveBackup(result.backupArtifact);
+            result.body.backup.independentStored = true;
+            const rec = api.store.backupRecords.find((r) => r.id === result.body.backup.id);
+            if (rec) { rec.storage = result.body.backup.storage; rec.independentStored = true; }
+          } else {
+            result.body.backup.independentStored = false;
+            result.body.backup.storage = "not-stored-no-backup-writer";
+          }
+        }
         if (!loaded || isMutating(method, path)) {
           try {
             await persistence.save(api.snapshot(), loaded ? loaded.version : null);

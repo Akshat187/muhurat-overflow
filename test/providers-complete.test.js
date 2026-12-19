@@ -99,11 +99,11 @@ test("OSRM road route used, fallback haversine labelled on failure", async () =>
   const route = await osrmRoute({ from: [17.41, 78.43], to: [17.44, 78.39], env: {}, fetchImpl: okFetch });
   assert.deepEqual(route, { distanceKm: 5.2, travelMins: 15, source: "osrm-road-no-traffic" });
   const { api, pool } = confirmedApi({ fetch: okFetch });
-  const match = await api.handleAsync("POST", "/api/travel/match", { poolId: pool.id });
+  const match = await api.handleAsync("POST", "/api/travel/match", { poolId: pool.id }, { "x-demo-session": "demo-test" });
   assert.equal(match.body.routingSource, "osrm-road-no-traffic");
   assert.equal(match.body.legs[0].source, "osrm-road-no-traffic");
   const bad = confirmedApi({ fetch: async () => { throw new Error("down"); } });
-  const fb = await bad.api.handleAsync("POST", "/api/travel/match", { poolId: bad.pool.id });
+  const fb = await bad.api.handleAsync("POST", "/api/travel/match", { poolId: bad.pool.id }, { "x-demo-session": "demo-test" });
   assert.equal(fb.body.routingSource, "haversine-estimate");
   assert.match(fb.body.note, /estimate/);
 });
