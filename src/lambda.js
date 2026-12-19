@@ -248,6 +248,10 @@ export function createHandler(options = {}) {
       let headers = Object.fromEntries(
         Object.entries(event.headers || {}).map(([k, v]) => [k.toLowerCase(), v]),
       );
+      // Real source IP from API Gateway; overwrites any client-supplied
+      // value so rate limiting cannot be spoofed with a header.
+      const sourceIp = event.requestContext?.http?.sourceIp || event.requestContext?.identity?.sourceIp;
+      if (sourceIp) headers["x-source-ip"] = sourceIp; else delete headers["x-source-ip"];
 
       if (path === "/api/parse" && invokeBedrock && body.modelOutput === undefined) {
         try { body = { ...body, modelOutput: await invokeBedrock(body.text || "") }; }

@@ -10,6 +10,7 @@ import { audit, authenticate, createSession, ensureAuthStore, loginUser, logoutU
 import { parseWithFallback } from "./aws-plan.js";
 import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
+import { checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markNotificationSent, markPayoutPaid, monitoring,
   providerStatus, requestOtp, requestOtpAsync, scheduledBackupRecord, setWhatsappOptIn, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
@@ -30,7 +31,7 @@ export function createApi(options = {}) {
   function seed() {
     const prior = store ? ensureAuthStore(store) : null;
     const users = prior?.users, sessions = prior?.sessions, auditLog = prior?.audit, userSeq = prior?.userSeq;
-    const prod = prior ? { otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
+    const prod = prior ? { rateLimits: prior.rateLimits, otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
     store = seedDemoVendors(createStore());
     if (users) { store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; Object.assign(store, prod); }
     const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", pricePer: 5000, _today: "2026-12-17" };
@@ -40,7 +41,7 @@ export function createApi(options = {}) {
   if (options.snapshot) store = restoreStore(options.snapshot);
   else if (options.store) store = options.store;
   else seed();
-  ensureAuthStore(store); ensureProductionStore(store);
+  ensureAuthStore(store); ensureProductionStore(store); ensureRateLimitStore(store);
   const bedrockOn = options.bedrock ?? process.env.USE_BEDROCK === "1";
 
   const artists = () => [
@@ -131,6 +132,10 @@ export function createApi(options = {}) {
     const normalizedHeaders = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k).toLowerCase(), v]));
     try {
       const actor = authenticate(store, normalizedHeaders);
+      const rateLimit = (bucket, extra = "") => {
+        try { checkRateLimit(store, bucket, requestIdentity(normalizedHeaders, extra), options.now ? new Date(options.now) : new Date(), options.rateLimits); }
+        catch (e) { audit(store, actor, "rate_limited", null, { bucket }); throw e; }
+      };
       if (path === "/healthz" || path === "/api/health") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
         return ok(200, { ok: true, service: "muhurat-overflow" });
@@ -204,6 +209,7 @@ export function createApi(options = {}) {
       }
       if (path === "/api/travel/match") { assertTravelAccess(actor, body, normalizedHeaders); return ok(200, travelMatch(store, body)); }
       if (path === "/api/auth/register") {
+        rateLimit("register", String(body.email || "").toLowerCase());
         if (process.env.OTP_REQUIRED === "1") verifyOtp(store, { phone: body.phone, code: body.otpCode, purpose: "register" });
         const user = registerUser(store, body, actor, options.env || process.env);
         const session = loginUser(store, { email: body.email, password: body.password });
@@ -217,6 +223,7 @@ export function createApi(options = {}) {
         return ok(201, { recovered: true, recoveredExisting, user: publicUser(user, store), token: session.token, expiresAt: session.expiresAt, state: state(user) });
       }
       if (path === "/api/auth/login") {
+        rateLimit("login", String(body.email || "").toLowerCase());
         const session = loginUser(store, body);
         return ok(200, { user: publicUser(session.user, store), token: session.token, expiresAt: session.expiresAt, state: state(session.user) });
       }
@@ -265,6 +272,7 @@ export function createApi(options = {}) {
       if (path === "/api/vendors/find")
         return ok(200, { vendors: findVendors([...store.vendors.values()], { budget: Number(body.budget) || 0, area: body.area || "" }) });
       if (path === "/api/vendors") {
+        if (!actor) rateLimit("vendorJoin", String(body.phone || "").replace(/\D/g, ""));
         let ownerUserId = null;
         if (actor) {
           requireRole(actor, ["salon", "artist"]);
@@ -287,6 +295,7 @@ export function createApi(options = {}) {
         return ok(200, { vendor, state: state(actor) });
       }
       if (path === "/api/parse") {
+        rateLimit("parse", normalizedHeaders["x-demo-session"] || actor?.id || "");
         const parsed = parseWithFallback(body.text || "", body.modelOutput, parseChat);
         pushTrace(store, "chat_parsed", { source: parsed.source || "local-parser", slot: parsed.slot || null, count: parsed.count ?? null });
         return ok(200, parsed);
@@ -339,7 +348,11 @@ export function createApi(options = {}) {
       }
       return ok(404, { error: "NOT_FOUND", message: "Route not found" });
     } catch (e) {
-      if (e instanceof RuleError) return ok(e.status || (e.code === "IDEMPOTENCY_CONFLICT" ? 409 : 422), { error: e.code, message: e.message });
+      if (e instanceof RuleError) {
+        const r = ok(e.status || (e.code === "IDEMPOTENCY_CONFLICT" ? 409 : 422), { error: e.code, message: e.message });
+        if (e.retryAfterSeconds) r.headers = { "retry-after": String(e.retryAfterSeconds) };
+        return r;
+      }
       throw e;
     }
   }
@@ -377,7 +390,7 @@ export function createApi(options = {}) {
     state,
     seed,
     snapshot: () => serializeStore(store),
-    restore: (snapshot) => { store = restoreStore(snapshot); ensureAuthStore(store); ensureProductionStore(store); },
+    restore: (snapshot) => { store = restoreStore(snapshot); ensureAuthStore(store); ensureProductionStore(store); ensureRateLimitStore(store); },
     get store() { return store; },
   };
 }

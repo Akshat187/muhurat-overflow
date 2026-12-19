@@ -24,12 +24,13 @@ rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/frontend" "$OUT_DIR/lambda/src"
 
 cp public/index.html public/style.css public/app.js public/i18n.js public/config.js public/demo-engine.js "$OUT_DIR/frontend/"
+mkdir -p "$OUT_DIR/frontend/assets" && cp public/assets/*.webp "$OUT_DIR/frontend/assets/"
 if [[ -n "$API_BASE" ]]; then
   printf 'window.MUHURAT_API_BASE = "%s";\n' "${API_BASE%/}" > "$OUT_DIR/frontend/config.js"
 fi
 
 cp package.json "$OUT_DIR/lambda/"
-cp src/api.js src/auth.js src/aws-plan.js src/lambda.js src/persistence.js src/production.js src/providers.js src/rules.js src/trace.js "$OUT_DIR/lambda/src/"
+cp src/api.js src/auth.js src/aws-plan.js src/lambda.js src/persistence.js src/production.js src/providers.js src/ratelimit.js src/rules.js src/trace.js "$OUT_DIR/lambda/src/"
 
 # SAM template for the package layout (lambda/ sits beside the template).
 sed -e 's#CodeUri: ../#CodeUri: ./lambda#' \

@@ -514,7 +514,8 @@ function render(state) {
     : t().totalsNote(inr(30000), inr(4500), inr(25500));
   $("#moneyPays").textContent = inr(share.feeShare);
   $("#moneyKeeps").textContent = inr(share.keeps);
-  $("#poolReceipt").innerHTML = `<h3>${esc(t().receiptTitle)}</h3><p>${esc(pool.area)} · ${esc(fmtDate(pool.date))} · ${pool.counter}/${pool.threshold}</p>` +
+  $("#poolReceipt").innerHTML = `<h3>${esc(t().receiptTitle)}</h3><p>${esc(pool.area)} · ${esc(fmtDate(pool.date))} · ${pool.counter}/${pool.threshold} · ${esc(t().poolStatusMap[pool.status] || pool.status)}</p>` +
+    (pool.assignment?.artist ? `<p>${esc(pool.assignment.artist.name)} · ${t().fullDayGuarantee} ${inr(pool.assignment.guaranteeFee)}</p>` : "") +
     (pool.assignment ? pool.assignment.split.map((x) => `<p>${esc(x.vendor)}: ${inr(x.revenue)} − ${inr(x.feeShare)} = <b>${inr(x.keeps)}</b> ${esc(t().moneyKeeps)}</p>`).join("")
       : `<p>${inr(10000)} − ${inr(1500)} = <b>${inr(8500)}</b> ${esc(t().moneyKeeps)} (projected)</p>`);
   const a = pool.assignment;
@@ -547,15 +548,17 @@ $("#seedBtn").onclick = () => seed().catch((e) => setMsg("⚠ " + e.message));
 $("#resetBtn").onclick = async () => { render(await api("/api/reset", {})); setMsg(""); };
 $("#shareBtn").onclick = async () => {
   if (!pool) return;
-  const text = t().inviteText(pool.seatsLeft, pool.area, fmtDate(pool.date), (pool.openSlots || []).join(", ") || "—");
+  const text = t().inviteText(pool.seatsLeft, pool.area, fmtDate(pool.date), (pool.openSlots || []).join(", ") || "—") + " " + poolLink();
   try { await navigator.clipboard.writeText(text); setMsg(t().shareCopied); }
   catch { setMsg(text); }
 };
-const poolLink = () => {
+function poolLink() {
   const u = new URL(location.href);
-  u.search = new URLSearchParams({ area: (pool?.area || "Sector 12").replace(/\s+/g, "-"), date: pool?.date || "2026-12-25", session: demoSession }).toString();
+  const openSlot = (pool?.openSlots || [])[0] || "16:00";
+  u.hash = "pool";
+  u.search = new URLSearchParams({ area: (pool?.area || "Sector 12").replace(/\s+/g, "-"), date: pool?.date || "2026-12-25", slot: openSlot, count: String(Math.min(2, Math.max(1, pool?.seatsLeft ?? 2))), session: demoSession }).toString();
   return u.toString();
-};
+}
 $("#copyPoolLinkBtn").onclick = async () => {
   try { await navigator.clipboard.writeText(poolLink()); setMsg(t().poolLinkCopied); }
   catch { setMsg(poolLink()); }
@@ -747,9 +750,24 @@ document.querySelectorAll("[data-pool-mode]").forEach((b) => b.onclick = () => {
   $("#withoutPoolPanel").hidden = !without;
   $("#withPoolText").hidden = without;
 });
-// Shareable pool link prefill: ?area=Sector-12&date=2026-12-25&session=<uuid>
-if (urlParams.get("area")) $("#form").elements.area.value = urlParams.get("area").replace(/-/g, " ");
-if (/^\d{4}-\d{2}-\d{2}$/.test(urlParams.get("date") || "")) $("#form").elements.date.value = urlParams.get("date");
+// Shareable pool link prefill: ?area=Sector-12&date=2026-12-25&slot=16:00&count=2&session=<uuid>
+(() => {
+  const form = $("#form"); if (!form) return;
+  const area = (urlParams.get("area") || "").replace(/-/g, " ").trim().slice(0, 60);
+  const date = urlParams.get("date") || "";
+  const slot = urlParams.get("slot") || "";
+  const count = Number(urlParams.get("count"));
+  if (area) { form.elements.area.value = area; const fa = $("#findArea"); if (fa) fa.value = area; }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date + "T00:00:00Z"))) {
+    form.elements.date.value = date; const fd = $("#findDate"); if (fd) fd.value = date; updateDateHint();
+  }
+  if (["10:00", "13:00", "16:00"].includes(slot)) form.elements.slot.value = slot;
+  if (count === 1 || count === 2) form.elements.count.value = String(count);
+  if (area || date) {
+    const chat = $("#chat");
+    if (chat) chat.value = `${date || "25 Dec"} ${count === 1 || count === 2 ? count : 2} extra makeup ${area || "Sector 12"} ${slot || "16:00"} 5000 each`;
+  }
+})();
 // Savings + route calculators: same formulas as src/rules.js pure functions.
 $("#calcBtn").onclick = () => {
   const bookings = Number($("#calcBookings").value), price = Number($("#calcPrice").value);

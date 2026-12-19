@@ -11,7 +11,7 @@
 <div id="appSkeleton" class="app-skeleton" aria-hidden="true"><div class="sk-hero"><i></i><i></i><i></i></div><div class="sk-grid"><i></i><i></i><i></i><i></i></div></div>
 <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 <header>
-  <p class="demo-banner" data-i18n="demoBanner" role="status"></p>
+  <p class="demo-banner" role="status"><span class="banner-full" data-i18n="demoBanner"></span><span class="banner-short" data-i18n="demoBannerShort"></span></p>
   <p class="offline-banner" id="offlineBanner" role="alert" hidden><span data-i18n="offlineBanner"></span> <button type="button" id="retryBtn" data-i18n="retry"></button></p>
   <p class="demo-account-banner" id="demoAccountBanner" role="status" hidden><span id="demoAccountText"></span> <button type="button" id="exitDemoBtn" data-i18n="exitDemo"></button></p>
   <div class="topbar">
@@ -78,7 +78,7 @@
       <div class="story-progress" aria-hidden="true"><i></i></div>
     </div>
   </section>
-  <section class="party-band reveal"><img src="assets/salon-artist.webp" alt="Makeup artist preparing a bride in a luxury salon"><div><p class="party-kicker">Party makeup, pooled</p><h2>Extra guests. No booking wasted.</h2><p>When three nearby salons each have two extra party-makeup bookings, one artist covers the full route and every salon keeps its customers.</p></div></section>
+  <section class="party-band reveal"><img loading="lazy" src="assets/salon-artist.webp" alt="Makeup artist preparing a bride in a luxury salon"><div><p class="party-kicker">Party makeup, pooled</p><h2>Extra guests. No booking wasted.</h2><p>When three nearby salons each have two extra party-makeup bookings, one artist covers the full route and every salon keeps its customers.</p></div></section>
   <section class="pool-intro reveal">
     <p class="hint" data-i18n="poolExplain"></p>
     <div class="segmented" role="group" aria-label="Without pool / With pool">
@@ -108,7 +108,7 @@
       <div class="bar" id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="6" aria-valuenow="0" aria-label="Bookings pooled">
         <div id="barFill"></div>
       </div>
-      <p id="counterText"></p>
+      <p id="counterText" role="status" aria-live="polite" aria-atomic="true"></p>
     </div>
     <ol id="timeline" class="timeline"></ol>
     <p class="hint" id="cutoffNote"></p>
@@ -117,7 +117,7 @@
     <div class="fill-steps" id="fillSteps">
       <h3 data-i18n="whatHappens"></h3>
       <ol><li data-i18n="fillStep1"></li><li data-i18n="fillStep2"></li><li data-i18n="fillStep3"></li><li data-i18n="fillStep4"></li><li data-i18n="fillStep5"></li></ol>
-      <p class="artist-status" id="artistStatus" role="status"></p>
+      <p class="artist-status" id="artistStatus" role="status" aria-live="polite" aria-atomic="true"></p>
       <div id="poolFeeApproval"></div>
     </div>
     <div class="pool-actions">
@@ -139,7 +139,7 @@
       <div><b id="moneyKeeps" data-count="8500">₹8,500</b><span data-i18n="moneyKeeps"></span></div>
     </div>
     <p class="hint money-note"><span id="totalsNote"></span> <span data-i18n="moneyNote"></span></p>
-    <div id="poolReceipt" class="pool-receipt"></div>
+    <div id="poolReceipt" class="pool-receipt" aria-label="Pool receipt"></div>
   </section>
 
   <section class="card saas" id="addCard">
@@ -466,7 +466,7 @@
 <section data-view="how" id="view-how" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <h2 class="section-title" data-i18n="howTitle"></h2><p class="hint" data-i18n="howSub"></p>
-  <img class="how-photo" src="assets/bride-detail.webp" alt="Open professional makeup kit with brushes and lipsticks">
+  <img loading="lazy" class="how-photo" src="assets/bride-detail.webp" alt="Open professional makeup kit with brushes and lipsticks">
   <section class="steps-grid reveal">
     <div class="step-card"><span class="step-tag">1</span><h3 data-i18n="step1Title"></h3><p data-i18n="step1Sub"></p></div>
     <div class="step-card"><span class="step-tag">2</span><h3 data-i18n="step2Title"></h3><p data-i18n="step2Sub"></p></div>
@@ -509,7 +509,7 @@
 <section data-view="artist" id="view-artist" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas" id="artistDash"><h2 data-i18n="artistDashTitle"></h2><p class="hint" data-i18n="artistDashSub"></p>
-    <img class="dash-photo" src="assets/artist-close.webp" alt="Makeup artist applying party makeup to a client"><div id="artistAccount" class="account-panel"></div><h3 data-i18n="artistRoutes"></h3>
+    <img loading="lazy" class="dash-photo" src="assets/artist-close.webp" alt="Makeup artist applying party makeup to a client"><div id="artistAccount" class="account-panel"></div><h3 data-i18n="artistRoutes"></h3>
     <div class="dash-grid summary-cards" id="artistSummary" aria-label="Artist summary"></div><div id="artistOffer"></div><h3>Route timeline</h3><div id="artistRouteTimeline"></div><div class="live-panel" id="artistLive"></div>
     <div class="hero-cta" id="artistDashActions" hidden>
       <button type="button" class="primary" id="artistDashAccept" data-i18n="artistAccept"></button>
@@ -540,7 +540,7 @@
 </section>
 <footer><p data-i18n="footerNote"></p></footer>
 </main>
-<button type="button" id="stickySummary" aria-label="Live pool status"></button>
+<button type="button" id="stickySummary" aria-label="Live pool status" aria-live="polite" aria-atomic="true"></button>
 <nav class="bottomnav" aria-label="Mobile">
   <button type="button" data-bottom="home" aria-pressed="true" data-i18n="bottomHome"></button>
   <button type="button" data-bottom="pools" aria-pressed="false" data-i18n="bottomPools"></button>

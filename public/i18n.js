@@ -3,7 +3,7 @@ export const STRINGS = {
   en: {
     title: "Muhurat Overflow — peak wedding date, no booking wasted",
     tagline: "Peak winter wedding date. Salon has extra makeup bookings, artist wants a full-day guarantee. Pool 6 bookings across staggered slots — one artist, one route, money split by rules.",
-    demoBanner: "Live AWS backend · Hyderabad pilot real accounts · demo seed/story is labelled illustration · no real payments yet", copyPoolLink: "🔗 Copy pool link", printReceipt: "🖨 Print pool receipt", poolLinkCopied: "Pool link copied. It opens this area/date pool in your demo session.", receiptTitle: "Pool receipt (demo)", badge: "Demo data labelled · Rules decide money, AI only reads language",
+    demoBanner: "Live AWS backend · Hyderabad pilot real accounts · demo seed/story is labelled illustration · no real payments yet", demoBannerShort: "Hyderabad pilot · demo labelled · no real payments yet", copyPoolLink: "🔗 Copy pool link", printReceipt: "🖨 Print pool receipt", poolLinkCopied: "Pool link copied. It opens this area/date pool in your demo session.", receiptTitle: "Pool receipt (demo)", badge: "Demo data labelled · Rules decide money, AI only reads language",
     demoRole: "Demo role",
     seed: "↺ Seed demo (4/6)",
     reset: "Reset pool",
@@ -217,7 +217,7 @@ export const STRINGS = {
   hi: {
     title: "Muhurat Overflow — शादी की सबसे व्यस्त तारीख, कोई बुकिंग बेकार नहीं",
     tagline: "सर्दियों की शादी का सबसे व्यस्त दिन। सैलून के पास अतिरिक्त मेकअप बुकिंग हैं, आर्टिस्ट को पूरे दिन की गारंटी चाहिए। अलग-अलग समय पर 6 बुकिंग जोड़ें — एक आर्टिस्ट, एक रूट, नियमों से पैसा बँटेगा।",
-    demoBanner: "हैदराबाद पायलट · असली खाते · डेमो डेटा पर लेबल · अभी असली भुगतान नहीं", copyPoolLink: "🔗 पूल लिंक कॉपी करें", printReceipt: "🖨 पूल रसीद छापें", poolLinkCopied: "पूल लिंक कॉपी हो गया। यह आपके डेमो सेशन में यही क्षेत्र/तारीख़ पूल खोलता है।", receiptTitle: "पूल रसीद (डेमो)", badge: "डेमो डेटा पर लेबल है · पैसा नियम तय करते हैं, AI केवल भाषा पढ़ता है",
+    demoBanner: "हैदराबाद पायलट · असली खाते · डेमो डेटा पर लेबल · अभी असली भुगतान नहीं", demoBannerShort: "हैदराबाद पायलट · डेमो लेबल · असली भुगतान नहीं", copyPoolLink: "🔗 पूल लिंक कॉपी करें", printReceipt: "🖨 पूल रसीद छापें", poolLinkCopied: "पूल लिंक कॉपी हो गया। यह आपके डेमो सेशन में यही क्षेत्र/तारीख़ पूल खोलता है।", receiptTitle: "पूल रसीद (डेमो)", badge: "डेमो डेटा पर लेबल है · पैसा नियम तय करते हैं, AI केवल भाषा पढ़ता है",
     demoRole: "डेमो भूमिका",
     seed: "↺ डेमो शुरू करें (4/6)",
     reset: "पूल रीसेट करें",

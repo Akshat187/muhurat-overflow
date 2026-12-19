@@ -21,6 +21,7 @@ export function serializeStore(store) {
     payouts: store.payouts || [], refunds: store.refunds || [],
     notifications: store.notifications || [], productionSeq: store.productionSeq || 0,
     webhookEvents: store.webhookEvents || [], backupRecords: store.backupRecords || [], metrics: store.metrics || null,
+    rateLimits: store.rateLimits || {},
   });
 }
 export function restoreStore(payload) {
@@ -42,5 +43,6 @@ export function restoreStore(payload) {
     refunds: data.refunds || [], notifications: data.notifications || [],
     productionSeq: Number(data.productionSeq) || 0,
     webhookEvents: data.webhookEvents || [], backupRecords: data.backupRecords || [], metrics: data.metrics || undefined,
+    rateLimits: data.rateLimits && typeof data.rateLimits === "object" ? data.rateLimits : {},
   };
 }

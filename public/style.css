@@ -844,3 +844,33 @@ body[data-view="auth"] main{max-width:none;margin:0;padding:0}
 .cal-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin:0 4px 0 10px}
 .cal-legend i.available{background:#7fc98f}.cal-legend i.reserved{background:#e8c766}.cal-legend i.confirmed{background:#651d32}.cal-legend i.unavailable{background:#d8c9c0}
 @media(max-width:520px){.route-stop{flex-wrap:wrap}.avail-grid small{display:none}.avail-grid span{min-height:38px}}
+
+/* Remaining audit polish: ticker, banner, safe-area, print receipt */
+.banner-short{display:none}
+.marquee{min-height:54px;display:flex;align-items:center;padding:14px 0;margin-bottom:10px;line-height:1.35}
+.marquee-track{line-height:1.35;padding:2px 0}
+.bottomnav{padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(max-width:1023px){
+  body{padding-bottom:calc(124px + env(safe-area-inset-bottom,0px))}
+  main{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
+  #stickySummary{bottom:calc(57px + env(safe-area-inset-bottom,0px))}
+}
+@media(max-width:640px){
+  .banner-full{display:none}
+  .banner-short{display:inline}
+  header .demo-banner{font-size:11px;line-height:1.35;padding:6px 10px}
+  .marquee{min-height:48px;padding:11px 0;margin-top:44px}
+  .marquee-track{font-size:15px}
+}
+@media print{
+  @page{margin:14mm}
+  body{padding:0!important;background:#fff!important}
+  header,footer,.hero,.marquee,.scroll-story,.party-band,.pool-intro,.calc-grid,.section-title,.steps-grid,.faq-grid,#joinNetwork,#servicesCard,#traceCard,#addCard,.demo-tools,.pool-actions,.roles,#stickySummary,.bottomnav,.subnav,.topbar,.demo-banner,.offline-banner,.demo-account-banner{display:none!important}
+  main{max-width:none;margin:0;padding:0}
+  .pool-grid{display:block}
+  #poolCard{box-shadow:none!important;border:1px solid #999!important;break-inside:avoid}
+  #assignCard{box-shadow:none!important;border:1px solid #999!important;break-inside:avoid;margin-top:14px}
+  #poolReceipt{border:1.5px dashed #651d32;color:#2c2023}
+  #poolReceipt h3{color:#651d32}
+  a{color:#2c2023;text-decoration:none}
+}

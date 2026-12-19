@@ -30,7 +30,7 @@ export const server = http.createServer(async (req, res) => {
         try { body = rawBody.length ? JSON.parse(rawBody.toString("utf8")) : {}; }
         catch { return send(res, 400, { error: "BAD_JSON", message: "Request was not valid JSON" }); }
       }
-      const result = await api.handleAsync(req.method, url.pathname, body, req.headers, rawBody);
+      const result = await api.handleAsync(req.method, url.pathname, body, { ...req.headers, "x-source-ip": req.socket?.remoteAddress || "local" }, rawBody);
       if (result.backupArtifact && result.body?.backup) {
         // Independent local backup file, separate from in-memory state.
         const dir = process.env.BACKUP_DIR || join(root, "..", "backups");
