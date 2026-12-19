@@ -84,7 +84,7 @@ function validateRegistration(input) {
   return { role, name, email, phone, password, area };
 }
 
-const secretMatches = (given, expected) => {
+export const secretMatches = (given, expected) => {
   const a = createHash("sha256").update(String(given || "")).digest();
   const b = createHash("sha256").update(String(expected || "")).digest();
   return timingSafeEqual(a, b);

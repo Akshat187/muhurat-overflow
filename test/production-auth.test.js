@@ -189,13 +189,13 @@ test("judge demo seed still works and is labelled", () => {
 test("demo fallback fail-safe: real account actions never run on demo data", async () => {
   const { readFileSync } = await import("node:fs");
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  assert.match(app, /needsLiveBackend = \(p\) => p\.startsWith\("\/api\/auth\/"\) \|\| Boolean\(authToken \|\| currentUser\)/);
+  assert.match(app, /needsLiveBackend = \(p\) => p\.startsWith\("\/api\/auth\/"\) \|\| p\.startsWith\("\/api\/admin\/"\) \|\| Boolean\(authToken \|\| currentUser\)/);
   assert.match(app, /Live backend required for real accounts\. Demo mode cannot perform this action\./);
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   assert.match(html, /Illustration \(example data, not live bookings\)/);
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
-  assert.match(readme, /rlaesa3ipn/);
-  assert.match(readme, /Tests \*\*124\/124\*\*/);
+  assert.match(readme, /mfoucqrjwm/);
+  assert.match(readme, /Tests \*\*130\/130\*\*/);
 });
 
 test("proofLink server validation: https only, javascript: rejected", () => {

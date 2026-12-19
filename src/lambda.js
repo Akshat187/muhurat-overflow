@@ -5,6 +5,7 @@
 // next version. Bedrock is optional and language-only: invalid/unavailable
 // model output falls back to the local Hinglish parser in src/api.js.
 import { createApi } from "./api.js";
+import { audit, createSession, publicUser, secretMatches, verifyPassword } from "./auth.js";
 
 const json = (statusCode, value, headers = {}) => ({
   statusCode,
@@ -37,7 +38,7 @@ const corsPreflight = () => ({
 
 const MUTATING = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/otp/request", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payouts/mark-paid", "/api/notifications/mark-sent",
-  "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
+  "/api/admin/claim-production", "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);
 const isMutating = (method, path) =>
@@ -47,11 +48,29 @@ export function sanitizeSessionId(v) {
   const s = String(v || "").trim().toLowerCase();
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s) ? s : null;
 }
-export const sessionKey = (v) => {
+export const PRODUCTION_PK = "STATE#production";
+export const sessionKey = (v, scope = "demo") => {
   const id = sanitizeSessionId(v);
-  return { PK: { S: id ? `STATE#demo#${id}` : "STATE#demo" }, SK: { S: "SNAPSHOT" } };
+  return { PK: { S: scope === "production" ? PRODUCTION_PK : (id ? `STATE#demo#${id}` : "STATE#demo") }, SK: { S: "SNAPSHOT" } };
 };
-function dynamoPersistence(tableName, sessionId) {
+// CRITICAL routing: x-demo-session isolates ONLY unauthenticated demo actions.
+// Real accounts are one shared production snapshot for every browser. Any
+// Authorization header, auth/admin/payment route, vendor application/approval,
+// webhook, or scheduler tick therefore ignores x-demo-session completely.
+export function chooseSnapshotScope(method, path, headers = {}, body = {}, scheduled = false) {
+  const h = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k).toLowerCase(), v]));
+  if (scheduled || h.authorization) return "production";
+  if (/^\/api\/(auth|admin|payments|payouts|notifications)\//.test(path)) return "production";
+  if (/^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path)) return "production";
+  if (path === "/api/vendors" && method === "POST") return "production"; // real application, admin must see it
+  if (path === "/api/vendors/find") return "production";
+  const demoVendor = /^demo-/.test(String(body?.vendorId || ""));
+  const demoArtist = ["priya", "neha"].includes(String(body?.artistId || ""));
+  if (["/api/bookings", "/api/bookings/cancel", "/api/commit-share", "/api/pay-simulation", "/api/approve-fee"].includes(path) && body?.vendorId && !demoVendor) return "production";
+  if (["/api/accept", "/api/reject", "/api/availability"].includes(path) && body?.artistId && !demoArtist) return "production";
+  return "demo";
+}
+function dynamoPersistence(tableName, sessionId, scope = "demo") {
   let clientPromise;
   const client = async () => {
     if (!clientPromise) {
@@ -62,7 +81,7 @@ function dynamoPersistence(tableName, sessionId) {
     }
     return clientPromise;
   };
-  const key = sessionKey(sessionId);
+  const key = sessionKey(sessionId, scope);
   return {
     async load() {
       const { sdk, db } = await client();
@@ -126,11 +145,54 @@ async function bedrockModelOutput(text) {
 
 export function createHandler(options = {}) {
   const useDynamo = process.env.TABLE_NAME && process.env.DISABLE_DYNAMODB !== "1";
-  const persistenceFor = (sessionId) => options.persistence ??
-    (useDynamo ? dynamoPersistence(process.env.TABLE_NAME, sessionId) : null);
+  const env = options.env || process.env;
+  const persistenceFor = (scope, sessionId) => options.persistenceFor ? options.persistenceFor(scope, sessionId) :
+    (options.persistence ?? (useDynamo ? dynamoPersistence(process.env.TABLE_NAME, sessionId, scope) : null));
   const invokeBedrock = options.invokeBedrock ??
     (process.env.USE_BEDROCK === "1" ? bedrockModelOutput : null);
-  const memoryApi = (options.persistence || useDynamo) ? null : createApi({ mode: "aws-lambda-memory" });
+  const memoryApi = (options.persistence || options.persistenceFor || useDynamo) ? null : createApi({ mode: "aws-lambda-memory" });
+
+  async function claimProductionAdmin(headers, body) {
+    // Migration for an admin created before this fix inside a browser demo
+    // snapshot. Requires BOTH the admin password and ADMIN_BOOTSTRAP_SECRET
+    // (Lambda env, set by Akshat only); neither is stored or logged.
+    if (!env.ADMIN_BOOTSTRAP_SECRET) return json(503, { error: "CLAIM_NOT_CONFIGURED", message: "Set ADMIN_BOOTSTRAP_SECRET in Lambda env first" });
+    if (!secretMatches(body.bootstrapSecret, env.ADMIN_BOOTSTRAP_SECRET))
+      return json(403, { error: "ADMIN_BOOTSTRAP_SECRET_REQUIRED", message: "Valid admin bootstrap secret required" });
+    const demoId = sanitizeSessionId(headers["x-demo-session"]);
+    if (!demoId) return json(422, { error: "DEMO_SESSION_REQUIRED", message: "Open this in the same browser that created the admin" });
+    const demoPersistence = persistenceFor("demo", demoId);
+    const prodPersistence = persistenceFor("production", null);
+    if (!demoPersistence || !prodPersistence) return json(503, { error: "PERSISTENCE_REQUIRED", message: "Claim needs DynamoDB persistence" });
+    const demoLoaded = await demoPersistence.load();
+    if (!demoLoaded) return json(404, { error: "DEMO_SNAPSHOT_NOT_FOUND", message: "No demo snapshot for this browser" });
+    const demoApi = createApi({ snapshot: demoLoaded.payload, mode: "aws", scope: "demo", env });
+    const email = String(body.email || "").trim().toLowerCase();
+    const source = [...demoApi.store.users.values()].find((u) => u.email === email && u.role === "admin");
+    if (!source || !verifyPassword(body.password || "", source.password))
+      return json(401, { error: "BAD_CREDENTIALS", message: "Admin email or password is incorrect for this browser snapshot" });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const prodLoaded = await prodPersistence.load();
+      const prodApi = prodLoaded ? createApi({ snapshot: prodLoaded.payload, mode: "aws", scope: "production", env }) : createApi({ mode: "aws", scope: "production", env });
+      let user = [...prodApi.store.users.values()].find((u) => u.email === email);
+      if (user && (user.role !== "admin" || !verifyPassword(body.password || "", user.password)))
+        return json(409, { error: "EMAIL_EXISTS", message: "Production already has a different account with this email" });
+      if (!user) {
+        const phoneOwner = [...prodApi.store.users.values()].find((u) => u.phone === source.phone);
+        if (phoneOwner) return json(409, { error: "PHONE_EXISTS", message: "Production already has an account with this phone" });
+        user = { ...structuredClone(source), vendorId: null };
+        if (prodApi.store.users.has(user.id)) user.id = `user-${++prodApi.store.userSeq}`;
+        else prodApi.store.userSeq = Math.max(prodApi.store.userSeq || 0, Number(String(user.id).split("-")[1]) || 0);
+        prodApi.store.users.set(user.id, user);
+        audit(prodApi.store, user, "admin_claimed_from_demo_snapshot", user.id, { migrated: true });
+      }
+      const session = createSession(prodApi.store, user);
+      try { await prodPersistence.save(prodApi.snapshot(), prodLoaded ? prodLoaded.version : null); }
+      catch (error) { if (error?.name === "ConditionalCheckFailedException" && attempt < 2) continue; throw error; }
+      return json(200, { claimed: true, user: publicUser(user, prodApi.store), token: session.token, expiresAt: session.expiresAt, state: prodApi.state(user) });
+    }
+    return json(409, { error: "STATE_CONFLICT", message: "Please retry the request" });
+  }
 
   return async function handler(event = {}) {
     try {
@@ -164,7 +226,10 @@ export function createHandler(options = {}) {
       }
 
       if (scheduled) headers = { ...headers, "x-scheduler": "muhurat" };
-      const persistence = scheduled ? persistenceFor(null) : persistenceFor(headers["x-demo-session"]);
+      if (!scheduled && method === "POST" && path === "/api/admin/claim-production")
+        return claimProductionAdmin(headers, body);
+      const scope = chooseSnapshotScope(method, path, headers, body, scheduled);
+      const persistence = persistenceFor(scope, headers["x-demo-session"]);
       if (!persistence) {
         const result = await memoryApi.handleAsync(method, path, body, headers, rawBody);
         return json(result.status, result.body, result.headers || {});
@@ -172,7 +237,7 @@ export function createHandler(options = {}) {
 
       for (let attempt = 0; attempt < 3; attempt++) {
         const loaded = await persistence.load();
-        const api = loaded ? createApi({ snapshot: loaded.payload, mode: "aws" }) : createApi({ mode: "aws" });
+        const api = loaded ? createApi({ snapshot: loaded.payload, mode: "aws", scope, env }) : createApi({ mode: "aws", scope, env });
         const result = await api.handleAsync(method, path, body, headers, rawBody);
         if (!loaded || isMutating(method, path)) {
           try {

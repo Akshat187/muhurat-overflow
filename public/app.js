@@ -63,10 +63,13 @@ const demoCall = (p, body) => {
   if (r.status >= 400) throw new Error(r.body.message || r.body.error || "Request failed");
   return r.body;
 };
-const needsLiveBackend = (p) => p.startsWith("/api/auth/") || Boolean(authToken || currentUser);
+const needsLiveBackend = (p) => p.startsWith("/api/auth/") || p.startsWith("/api/admin/") || Boolean(authToken || currentUser);
+// Demo-session isolation is ONLY for unauthenticated demo actions. Real
+// accounts must never send it, so every browser shares production state.
+const isProductionPath = (p) => /^\/api\/(auth|admin|payments|payouts|notifications)\//.test(p) || /^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(p) || p === "/api/vendors" || p === "/api/vendors/find";
 const humanError = (e) => /fetch|network|abort|unreachable|required for real/i.test(e?.message || "") ? t().humanError : (e?.message || t().humanError);
 function setOfflineDemo(on) { offlineDemo = on; const b = $("#offlineBanner"); if (b) b.hidden = !on; document.body.classList.toggle("offline-demo", on); }
-const api = async (p, body) => {
+const api = async (p, body, opts = {}) => {
   if (demoApi) {
     // Fail-safe: a real signed-in account must never act on demo data.
     if (needsLiveBackend(p)) throw new Error("Live backend required for real accounts. Demo mode cannot perform this action.");
@@ -77,7 +80,8 @@ const api = async (p, body) => {
     const timer = setTimeout(() => ctl.abort(), 4000);
     let r;
     try {
-      r = await fetch(API_BASE + p, { method: body ? "POST" : "GET", headers: { ...(body ? { "content-type": "application/json" } : {}), "x-demo-session": demoSession, ...(authToken ? { authorization: `Bearer ${authToken}` } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: ctl.signal });
+      const sendDemoSession = opts.demoSession || (!authToken && !currentUser && !isProductionPath(p));
+      r = await fetch(API_BASE + p, { method: body ? "POST" : "GET", headers: { ...(body ? { "content-type": "application/json" } : {}), ...(sendDemoSession ? { "x-demo-session": demoSession } : {}), ...(authToken && !opts.demoSession ? { authorization: `Bearer ${authToken}` } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: ctl.signal });
     } finally { clearTimeout(timer); }
     const d = await r.json().catch(() => null);
     // Static hosting (Amplify zip, no backend yet): /api/* is 403/404/405,
@@ -690,6 +694,11 @@ $("#registerForm").onsubmit = async (e) => {
   catch (err) { authMsg("⚠ " + err.message); }
 };
 
+$("#claimAdminForm") && ($("#claimAdminForm").onsubmit = async (e) => {
+  e.preventDefault(); const f = new FormData(e.target);
+  try { await finishAuth(await api("/api/admin/claim-production", { email: f.get("email"), password: f.get("password"), bootstrapSecret: f.get("bootstrapSecret") }, { demoSession: true }), "Production admin claimed. This admin now works in every browser."); }
+  catch (err) { authMsg("\u26a0 " + err.message); }
+});
 function renderDemoBanner() {
   const b = $("#demoAccountBanner"); if (!b) return;
   b.hidden = !demoRole;

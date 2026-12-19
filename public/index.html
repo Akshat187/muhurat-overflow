@@ -303,6 +303,18 @@
         <p class="hint">Salon and artist accounts start Pending until admin approval.</p>
       </form>
     </div>
+    <details class="claim-admin">
+      <summary>Admin created before the production fix?</summary>
+      <p class="hint">Use the same browser that created that admin. This moves it into shared production. The bootstrap secret is set by the owner in Lambda env and is never stored.</p>
+      <form id="claimAdminForm" class="auth-form">
+        <div class="pair">
+          <label>Admin email<input name="email" type="email" autocomplete="email" required></label>
+          <label>Admin password<input name="password" type="password" autocomplete="current-password" required minlength="10"></label>
+        </div>
+        <label>Bootstrap secret<input name="bootstrapSecret" type="password" autocomplete="off" required></label>
+        <button type="submit" class="primary">Claim production admin</button>
+      </form>
+    </details>
     <p id="authMsg" role="status" aria-live="polite"></p>
   </section>
 </section>

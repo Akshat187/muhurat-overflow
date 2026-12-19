@@ -61,7 +61,7 @@ export function createApi(options = {}) {
     backend: {
       mode: options.mode || "local",
       bedrock: bedrockOn, auth: true, payments: providerStatus(options.env || process.env).razorpay.configured, paymentSimulation: true, providers: providerStatus(options.env || process.env),
-      services: ["Amplify", "API Gateway", "Lambda", "DynamoDB",
+      scope: options.scope || "production", services: ["Amplify", "API Gateway", "Lambda", "DynamoDB",
         ...(bedrockOn ? ["Bedrock Nova Micro"] : []), "EventBridge Scheduler"],
     },
     production: actor?.role === "admin" ? monitoring(store, options.env || process.env) : null,
@@ -218,7 +218,7 @@ export function createApi(options = {}) {
       if (path === "/api/seed" || path === "/api/reset") {
         // Demo seed is isolated by x-demo-session on Lambda. Production reset
         // without that demo session is admin-only and preserves accounts.
-        if (!normalizedHeaders["x-demo-session"]) requireRole(actor, ["admin"]);
+        if (!normalizedHeaders["x-demo-session"] || actor) requireRole(actor, ["admin"]);
         if (path === "/api/seed") seed();
         else {
           const users = store.users, sessions = store.sessions, auditLog = store.audit, userSeq = store.userSeq, prod = { otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
@@ -300,7 +300,7 @@ export function createApi(options = {}) {
         return ok(200, pool);
       }
       if (path === "/api/jobs/run") {
-        if (!normalizedHeaders["x-demo-session"] && normalizedHeaders["x-scheduler"] !== "muhurat") requireRole(actor, ["admin"]);
+        if (normalizedHeaders["x-scheduler"] !== "muhurat" && (!normalizedHeaders["x-demo-session"] || actor)) requireRole(actor, ["admin"]);
         const now = body.now ? new Date(body.now) : new Date();
         if (Number.isNaN(now.getTime())) throw new RuleError("BAD_TIME", "now must be a valid ISO date-time");
         const jobs = runScheduledJobs(store, now);

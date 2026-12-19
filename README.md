@@ -1,9 +1,9 @@
 # Muhurat Overflow — Hyderabad pilot production
 
 **Current state (18 Dec 2026):** Live https://muhurat.amplify.app/ ·
-Amplify deployment **rlaesa3ipn** (providers-complete live; audit/UX/visual fixes live) · AWS Sydney `ap-southeast-2` ·
+Amplify deployment **mfoucqrjwm** (session-isolation fix live; providers-complete, audit/UX/visual fixes live) · AWS Sydney `ap-southeast-2` ·
 API Gateway + Lambda (Node 22) + DynamoDB + EventBridge + CloudWatch.
-Tests **124/124**. Audit fixes deployed: admin bootstrap closed after first admin (optional bootstrap secret for fresh environments), Razorpay webhook raw-body HMAC verification, backup restore check, OTP/routing provider docs. UX/visual fixes live: one-click isolated demo Salon/Artist/Admin, public Admin registration removed, sticky nav, offline banner, hero badges/opaque cards/mobile demo grid. Phase 2 deployed: OTP (hashed, expiring, rate-limited;
+Tests **130/130**. Session-isolation fix deployed: demo sessions isolate only unauthenticated demo actions; real accounts share one production snapshot; pre-fix browser admin claim tool in docs/production-session-migration.md. Audit fixes deployed: admin bootstrap closed after first admin (optional bootstrap secret for fresh environments), Razorpay webhook raw-body HMAC verification, backup restore check, OTP/routing provider docs. UX/visual fixes live: one-click isolated demo Salon/Artist/Admin, public Admin registration removed, sticky nav, offline banner, hero badges/opaque cards/mobile demo grid. Phase 2 deployed: OTP (hashed, expiring, rate-limited;
 real SMS needs provider keys), Razorpay-ready payment orders/webhook
 verification/payout ledger (disabled-labelled without keys, no money
 taken), WhatsApp opt-in notification queue with manual wa.me links
@@ -196,7 +196,7 @@ The deployment packaging workflow is designed to prepare artifacts without creat
 
 ## Testing
 
-The repository's latest documented test run reports **124 passing tests (124/124)**. Run the suite in your own environment before making changes or preparing a deployment:
+The repository's latest documented test run reports **130 passing tests (130/130)**. Run the suite in your own environment before making changes or preparing a deployment:
 
 ```bash
 npm test
