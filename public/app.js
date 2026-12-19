@@ -560,7 +560,7 @@ function setAuthTab(tab) {
   return active;
 }
 function showView(name, push = true) {
-  // Dedicated auth page deep links: #auth, #auth-register, #auth-demo, #auth-claim
+  // Dedicated auth page deep links: #auth, #auth-register, #auth-demo. #auth-claim is a hidden owner-recovery route, never shown in nav/tabs.
   if (typeof name === "string" && name.startsWith("auth-")) { setAuthTab(name.slice(5)); name = "auth"; }
   view = ["pool", "vendor", "find", "how", "salon", "artist", "admin", "auth"].includes(name) ? name : "pool";
   document.body.dataset.view = view;
@@ -729,6 +729,12 @@ $("#claimAdminForm") && ($("#claimAdminForm").onsubmit = async (e) => {
   try { await finishAuth(await api("/api/admin/claim-production", { email: f.get("email"), password: f.get("password"), bootstrapSecret: f.get("bootstrapSecret") }, { demoSession: true }), "Production admin claimed. This admin now works in every browser."); }
   catch (err) { authMsg("\u26a0 " + err.message); }
 });
+$("#recoverAdminForm") && ($("#recoverAdminForm").onsubmit = async (e) => {
+  e.preventDefault(); const f = new FormData(e.target);
+  const body = Object.fromEntries(["name", "email", "phone", "area", "password", "bootstrapSecret"].map((k) => [k, f.get(k)]));
+  try { await finishAuth(await api("/api/admin/recover-production", body), "Production admin created. Save this email and password — recovery is now closed."); }
+  catch (err) { authMsg("\u26a0 " + err.message); }
+});
 function renderDemoBanner() {
   const b = $("#demoAccountBanner"); if (!b) return;
   b.hidden = !demoRole;
@@ -843,3 +849,17 @@ refresh().catch((e) => { document.body.classList.remove("is-loading"); setOfflin
         document.documentElement.style.setProperty("--par", (scrollY * 0.08) + "px"); }); }, { passive:true });
   }
 })();
+
+// Salon / Artist role cards: login cards jump to register with role chosen; register cards sync the role select.
+function syncRegisterRole(role) {
+  const sel = $("#registerRole"); if (sel) sel.value = role;
+  document.querySelectorAll("[data-register-role]").forEach((b) => {
+    const on = b.dataset.registerRole === role;
+    b.classList.toggle("is-selected", on); b.setAttribute("aria-pressed", String(on));
+  });
+}
+document.querySelectorAll("[data-register-role]").forEach((b) => b.onclick = () => syncRegisterRole(b.dataset.registerRole));
+document.querySelectorAll("[data-role-choice]").forEach((b) => b.onclick = () => {
+  syncRegisterRole(b.dataset.roleChoice);
+  setAuthTab("register"); history.replaceState(null, "", "#auth-register"); window.scrollTo({ top: 0 });
+});

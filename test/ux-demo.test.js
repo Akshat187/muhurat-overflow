@@ -4,7 +4,7 @@ test("one-click demo roles landing+login isolated no real admin",()=>{
  for(const r of ["salon","artist","admin"]) assert.ok(html.includes(`data-demo-role="${r}"`));
  assert.ok((html.match(/demo-entry/g)||[]).length>=2);
  assert.match(js,/enterDemo/); assert.match(js,/removeItem\("muhurat-auth-token"\)/); assert.match(js,/demoSession = crypto\.randomUUID/);
- assert.match(i18n,/no real admin access/); assert.match(js,/currentUser\?\.role !== "admin"/);
+ assert.match(i18n,/Isolated demo account/); assert.match(js,/currentUser\?\.role !== "admin"/);
 });
 test("no public admin registration",()=>{ assert.ok(!html.includes('value="admin"')); const reg=html.slice(html.indexOf('id="registerForm"'),html.indexOf('id="claimAdminForm"')); assert.ok(!reg.includes("bootstrapSecret")); assert.ok(html.includes('id="claimAdminForm"')); });
 test("sticky nav live pool add booking first active",()=>{

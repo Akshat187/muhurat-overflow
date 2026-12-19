@@ -58,3 +58,27 @@ After a successful claim, log in normally with email + password.
   4/6 → 6/6 sessions.
 - Production snapshot still contains the labelled demo seed vendors/pool, so
   public Find Salons and the pool story keep working honestly labelled.
+
+## Admin recovery (old admin email/password lost)
+If the claim above fails because the old admin email/password are not known,
+use **Admin claim → or recover admin** on the auth page
+(`POST /api/admin/recover-production`):
+
+- Works **only while the shared production store has no admin at all**.
+  The moment any production admin exists, recovery returns
+  `403 ADMIN_RECOVERY_CLOSED`, even with the correct secret.
+- Requires `ADMIN_BOOTSTRAP_SECRET` in Lambda env (owner-set, timing-safe
+  compare, never stored/logged). Unset = `503 RECOVERY_NOT_CONFIGURED`,
+  wrong secret = `403`. Secret guessing is rate-limited
+  (20 rejected attempts/hour, then `429`).
+- Owner enters name, new email, 10-digit mobile, Hyderabad area and a new
+  10+ character password. A fresh production admin is created and logged
+  in; it then works in every browser.
+- If that email already belongs to a non-admin production account, that
+  account is promoted to admin, its password is reset and its old sessions
+  are revoked. A mobile owned by a different account returns `409`.
+- Every attempt is audited (`admin_recovery_created`,
+  `admin_recovered_existing_account`, `admin_recovery_rejected` with reason);
+  secret and password never appear in audit or storage.
+- After recovery, save the new admin email/password in a password manager.
+  Recovery is then closed; further admins are created by the existing admin.

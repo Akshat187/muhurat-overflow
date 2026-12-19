@@ -158,6 +158,79 @@ export function registerUser(store, input, actor = null, env = process.env) {
   return user;
 }
 
+// Owner admin recovery for the case where the shared production store has
+// NO admin at all (e.g. the pre-fix browser admin's email/password are lost
+// and the claim path cannot match). The owner-only ADMIN_BOOTSTRAP_SECRET
+// (Lambda env, set by Akshat, never stored/logged) then allows creating a
+// fresh production admin with a new email/password/mobile. The moment any
+// production admin exists this path is closed, even with the secret, so it
+// can never be used to take over a running pilot. If the email already
+// belongs to a non-admin production account, that account is promoted and
+// its password reset (old sessions revoked) instead of duplicating it.
+export function recoverProductionAdmin(store, input = {}, env = process.env, now = new Date()) {
+  ensureAuthStore(store);
+  const fail = (code, message, status, reason) => {
+    audit(store, null, "admin_recovery_rejected", null, { reason });
+    const e = new RuleError(code, message); e.status = status; throw e;
+  };
+  // Rate-limit secret guessing: too many rejected attempts in the last hour
+  // locks recovery briefly. 429s are not audited so the lock cannot extend
+  // itself; the owner retries after the window.
+  const hourAgo = now.getTime() - 60 * 60 * 1000;
+  const recentRejects = store.audit.filter((x) =>
+    x.action === "admin_recovery_rejected" && new Date(x.at).getTime() > hourAgo).length;
+  if (recentRejects >= 20) {
+    const e = new RuleError("ADMIN_RECOVERY_RATE_LIMITED", "Too many recovery attempts. Wait an hour and retry");
+    e.status = 429; throw e;
+  }
+  const hasAdmin = [...store.users.values()].some((u) => u.role === "admin");
+  if (hasAdmin)
+    fail("ADMIN_RECOVERY_CLOSED", "A production admin already exists. Recovery is closed — login, or ask the existing admin", 403, "admin_exists");
+  if (!env.ADMIN_BOOTSTRAP_SECRET)
+    fail("RECOVERY_NOT_CONFIGURED", "Set ADMIN_BOOTSTRAP_SECRET in Lambda env first", 503, "not_configured");
+  if (!secretMatches(input.bootstrapSecret, env.ADMIN_BOOTSTRAP_SECRET))
+    fail("ADMIN_BOOTSTRAP_SECRET_REQUIRED", "Valid admin bootstrap secret required", 403, "bad_secret");
+
+  const data = validateRegistration({ ...input, role: "admin" });
+  const byEmail = [...store.users.values()].find((u) => u.email === data.email);
+  const byPhone = [...store.users.values()].find((u) => u.phone === data.phone);
+  if (byPhone && byPhone !== byEmail)
+    fail("PHONE_EXISTS", "Production already has a different account with this mobile. Use that account's email or another mobile", 409, "phone_exists");
+
+  if (byEmail) {
+    const previousRole = byEmail.role;
+    byEmail.name = data.name;
+    byEmail.phone = data.phone;
+    byEmail.area = data.area;
+    byEmail.role = "admin";
+    byEmail.vendorId = null;
+    byEmail.password = hashPassword(data.password);
+    for (const [hash, session] of store.sessions)
+      if (session.userId === byEmail.id) store.sessions.delete(hash);
+    audit(store, byEmail, "admin_recovered_existing_account", byEmail.id,
+      { previousRole, emailDomain: data.email.split("@")[1] || null });
+    return { user: byEmail, recoveredExisting: true };
+  }
+
+  const id = `user-${++store.userSeq}`;
+  const user = {
+    id,
+    name: data.name,
+    email: data.email,
+    phone: data.phone,
+    role: "admin",
+    area: data.area,
+    city: "Hyderabad",
+    password: hashPassword(data.password),
+    vendorId: null, whatsappOptIn: false, whatsappOptInAt: null,
+    createdAt: now.toISOString(),
+  };
+  store.users.set(id, user);
+  audit(store, user, "admin_recovery_created", id,
+    { emailDomain: data.email.split("@")[1] || null });
+  return { user, recoveredExisting: false };
+}
+
 const tokenHash = (token) => createHash("sha256").update(String(token)).digest("hex");
 
 export function createSession(store, user, now = new Date(), ttlMs = SESSION_TTL_MS) {

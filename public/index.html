@@ -278,18 +278,21 @@
     </aside>
     <div class="auth-panel">
       <div class="auth-panel-inner">
-        <p class="auth-kicker dark">Salon · Artist · Admin</p>
+        <p class="auth-kicker dark">Salon · Artist</p>
         <h2 class="auth-title">Welcome to Muhurat Overflow</h2>
-        <p class="auth-sub">Login, create a Hyderabad pilot account, or try the isolated demo. Admin verifies salon and artist profiles.</p>
+        <p class="auth-sub">For salons with extra wedding bookings and freelance artists who want a full-day route. Login, join the Hyderabad pilot, or try the demo.</p>
         <div id="accountPanel" class="account-panel"></div>
         <div class="auth-tabs" role="tablist" aria-label="Account options">
           <button type="button" role="tab" id="authTab-login" data-auth-tab="login" aria-selected="true" aria-controls="authPanel-login">Login</button>
           <button type="button" role="tab" id="authTab-register" data-auth-tab="register" aria-selected="false" aria-controls="authPanel-register" tabindex="-1">Register</button>
           <button type="button" role="tab" id="authTab-demo" data-auth-tab="demo" aria-selected="false" aria-controls="authPanel-demo" tabindex="-1">Demo</button>
-          <button type="button" role="tab" id="authTab-claim" data-auth-tab="claim" aria-selected="false" aria-controls="authPanel-claim" tabindex="-1">Admin claim</button>
         </div>
 
         <div class="auth-tabpanel" role="tabpanel" id="authPanel-login" data-auth-panel="login" aria-labelledby="authTab-login">
+          <div class="auth-role-cards" aria-label="Who is this for">
+            <button type="button" class="auth-role-card" data-role-choice="salon"><span class="auth-role-icon" aria-hidden="true">✦</span><b>Salon / User</b><small>Pool extra party-makeup bookings</small></button>
+            <button type="button" class="auth-role-card" data-role-choice="artist"><span class="auth-role-icon" aria-hidden="true">◆</span><b>Freelance Artist</b><small>One full-day route, three salons</small></button>
+          </div>
           <form id="loginForm" class="auth-form">
             <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
             <label>Password<input name="password" type="password" autocomplete="current-password" required minlength="10" placeholder="Your password"></label>
@@ -307,10 +310,12 @@
 
         <div class="auth-tabpanel" role="tabpanel" id="authPanel-register" data-auth-panel="register" aria-labelledby="authTab-register" hidden>
           <form id="registerForm" class="auth-form">
-            <div class="pair">
-              <label>I am a<select name="role" id="registerRole"><option value="salon">Salon</option><option value="artist">Freelance artist</option></select></label>
-              <label>Name<input name="name" required maxlength="80" placeholder="Your name"></label>
+            <div class="auth-role-cards" role="group" aria-label="I am a">
+              <button type="button" class="auth-role-card is-selected" data-register-role="salon" aria-pressed="true"><span class="auth-role-icon" aria-hidden="true">✦</span><b>Salon / User</b><small>I have extra bookings</small></button>
+              <button type="button" class="auth-role-card" data-register-role="artist" aria-pressed="false"><span class="auth-role-icon" aria-hidden="true">◆</span><b>Freelance Artist</b><small>I take the shared route</small></button>
             </div>
+            <select name="role" id="registerRole" class="auth-role-select" aria-label="I am a"><option value="salon">Salon</option><option value="artist">Freelance artist</option></select>
+            <label>Name<input name="name" required maxlength="80" placeholder="Your name"></label>
             <div class="pair">
               <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
               <label>Mobile<input name="phone" inputmode="numeric" autocomplete="tel" required placeholder="9812345678"></label>
@@ -326,7 +331,7 @@
             <label class="check"><input type="checkbox" name="whatsappOptIn"> WhatsApp updates opt-in (manual send only, no spam). Expect a message only about your pool, only if you tick this.</label>
             <label>Password (10+ characters)<input name="password" type="password" autocomplete="new-password" required minlength="10" placeholder="Create a password"></label>
             <button type="submit" class="primary auth-submit">Create account</button>
-            <p class="hint">Salon and artist accounts start Pending until admin approval. There is no public admin registration.</p>
+            <p class="hint">Salon and artist accounts start Pending until profile verification.</p>
           </form>
           <p class="auth-switch">Already registered? <button type="button" data-auth-tab-link="login">Login</button>.</p>
         </div>
@@ -334,19 +339,35 @@
         <div class="auth-tabpanel" role="tabpanel" id="authPanel-demo" data-auth-panel="demo" aria-labelledby="authTab-demo" hidden>
           <section class="demo-entry auth-demo" aria-label="Try demo">
             <p><b data-i18n="tryDemo"></b><br><span data-i18n="demoIsolated"></span></p>
-            <div class="auth-demo-actions"><button type="button" class="primary" data-demo-role="salon" data-i18n="demoSalon"></button><button type="button" data-demo-role="artist" data-i18n="demoArtist"></button><button type="button" data-demo-role="admin" data-i18n="demoAdmin"></button></div>
+            <div class="auth-demo-actions"><button type="button" class="primary" data-demo-role="salon" data-i18n="demoSalon"></button><button type="button" data-demo-role="artist" data-i18n="demoArtist"></button></div>
           </section>
           <p class="hint" data-i18n="notifExpect"></p>
-          <p class="hint">Demo Admin is isolated sample data only — it cannot open real admin payments, backup, monitoring or audit.</p>
+          <p class="hint">Demo is isolated sample data only — it never touches real salon or artist accounts.</p>
         </div>
 
-        <div class="auth-tabpanel" role="tabpanel" id="authPanel-claim" data-auth-panel="claim" aria-labelledby="authTab-claim" hidden>
+        <div class="auth-tabpanel" id="authPanel-claim" data-auth-panel="claim" aria-label="Owner account recovery" hidden>
           <p class="auth-claim-note"><b>Admin created before the production fix?</b><br>Use the same browser that created that admin. This moves it into shared production. The bootstrap secret is set by the owner in Lambda env and is never stored. Do not clear this browser's site data before claiming.</p>
           <form id="claimAdminForm" class="auth-form">
             <label>Admin email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
             <label>Admin password<input name="password" type="password" autocomplete="current-password" required minlength="10" placeholder="Your admin password"></label>
             <label>Bootstrap secret<input name="bootstrapSecret" type="password" autocomplete="off" required placeholder="Owner secret"></label>
             <button type="submit" class="primary auth-submit">Claim production admin</button>
+          </form>
+          <p class="auth-divider" aria-hidden="true"><span>or recover admin</span></p>
+          <p class="auth-claim-note"><b>Lost the old admin email/password?</b><br>If production has <b>no admin yet</b>, the owner bootstrap secret lets you create a new production admin here with a new email, mobile and password. Once any production admin exists, recovery closes automatically. The secret is never stored.</p>
+          <form id="recoverAdminForm" class="auth-form">
+            <div class="pair">
+              <label>Name<input name="name" required maxlength="80" autocomplete="name" placeholder="Your name"></label>
+              <label>Hyderabad area<input name="area" required maxlength="80" value="Banjara Hills"></label>
+            </div>
+            <div class="pair">
+              <label>New admin email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+              <label>Mobile<input name="phone" inputmode="numeric" autocomplete="tel" required placeholder="9812345678"></label>
+            </div>
+            <label>New password (10+ characters)<input name="password" type="password" autocomplete="new-password" required minlength="10" placeholder="Create a new password"></label>
+            <label>Bootstrap secret<input name="bootstrapSecret" type="password" autocomplete="off" required placeholder="Owner secret from Lambda env"></label>
+            <button type="submit" class="primary auth-submit">Create production admin (recovery)</button>
+            <p class="hint">Works only while no production admin exists. Wrong secret or an existing admin closes this safely.</p>
           </form>
         </div>
 

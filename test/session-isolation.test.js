@@ -79,7 +79,7 @@ test("claim merges pre-fix browser admin into production with secret + password"
   // Simulate pre-fix state by registering admin directly into demo snapshot A
   // through a handler whose auth route is forced demo via a seeded record:
   // use production register, then move record to demo key to mimic old bug.
-  const admin = await call("POST", "/api/auth/register", person("admin", 3), {});
+  const admin = await call("POST", "/api/auth/register", { ...person("admin", 3), bootstrapSecret: "owner-secret-value" }, {});
   records.set(`STATE#demo#${A}`, records.get("STATE#production"));
   records.delete("STATE#production");
   const bad = await call("POST", "/api/admin/claim-production", { email: "admin3@pilot.in", password: "long-password-123", bootstrapSecret: "wrong" }, { "x-demo-session": A });

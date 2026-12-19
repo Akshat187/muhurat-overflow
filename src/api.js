@@ -6,7 +6,7 @@ import {
   approveRevisedFee, commitShare, payShareSimulation, recoverPool, setAvailability, joinVendor, parseChat, publicPool, publicVendor, respondAssignment,
   reviewVendor, runScheduledJobs, seedDemoVendors,
 } from "./rules.js";
-import { audit, authenticate, ensureAuthStore, loginUser, logoutUser, publicUser, registerUser, requireRole, requireUser } from "./auth.js";
+import { audit, authenticate, createSession, ensureAuthStore, loginUser, logoutUser, publicUser, recoverProductionAdmin, registerUser, requireRole, requireUser } from "./auth.js";
 import { parseWithFallback } from "./aws-plan.js";
 import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
@@ -19,7 +19,7 @@ const POST_ROUTES = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout",
   "/api/auth/otp/request", "/api/auth/otp/login", "/api/auth/otp/verify", "/api/auth/whatsapp-opt-in",
   "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payouts/mark-paid",
-  "/api/notifications/mark-sent", "/api/travel/match",
+  "/api/notifications/mark-sent", "/api/travel/match", "/api/admin/recover-production",
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability",
   "/api/jobs/run",
@@ -205,9 +205,16 @@ export function createApi(options = {}) {
       if (path === "/api/travel/match") { assertTravelAccess(actor, body, normalizedHeaders); return ok(200, travelMatch(store, body)); }
       if (path === "/api/auth/register") {
         if (process.env.OTP_REQUIRED === "1") verifyOtp(store, { phone: body.phone, code: body.otpCode, purpose: "register" });
-        const user = registerUser(store, body, actor);
+        const user = registerUser(store, body, actor, options.env || process.env);
         const session = loginUser(store, { email: body.email, password: body.password });
         return ok(201, { user: publicUser(user, store), token: session.token, expiresAt: session.expiresAt, state: state(user) });
+      }
+      if (path === "/api/admin/recover-production") {
+        // Owner recovery only while production has NO admin; needs the
+        // ADMIN_BOOTSTRAP_SECRET from Lambda env. See auth.js.
+        const { user, recoveredExisting } = recoverProductionAdmin(store, body, options.env || process.env);
+        const session = createSession(store, user);
+        return ok(201, { recovered: true, recoveredExisting, user: publicUser(user, store), token: session.token, expiresAt: session.expiresAt, state: state(user) });
       }
       if (path === "/api/auth/login") {
         const session = loginUser(store, body);
