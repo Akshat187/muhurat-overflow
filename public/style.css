@@ -823,3 +823,24 @@ body[data-view="auth"] main{max-width:none;margin:0;padding:0}
 .auth-role-card[aria-pressed="true"]{color:var(--burgundy)}
 .auth-role-card[aria-pressed="true"] b{color:var(--burgundy)}
 .auth-role-card[aria-pressed="true"] small{color:#6d4c3e}
+
+/* P1 audit improvements: summary, route timeline, payment tracking, calendar */
+.summary-cards{grid-template-columns:repeat(2,1fr)}
+@media(min-width:760px){.summary-cards{grid-template-columns:repeat(4,1fr)}}
+.otp-coming{background:#fff3d6;border:1px dashed #c49a55;border-radius:12px;padding:10px 12px;color:#5b4034;font-weight:700}
+.route-timeline{list-style:none;padding:0;margin:12px 0;display:grid;gap:0}
+.route-stop{position:relative;display:flex;gap:12px;align-items:flex-start;padding:12px 14px 12px 8px;background:rgba(255,253,248,.92);border:1px solid var(--line,#ecd9bd)}
+.route-stop:first-child{border-radius:16px 16px 0 0}.route-stop:last-child{border-radius:0 0 16px 16px}
+.route-stop:not(:last-child)::after{content:"";position:absolute;left:23px;top:48px;bottom:-8px;width:3px;background:linear-gradient(#c49a55,#651d32);border-radius:3px;z-index:1}
+.route-dot{flex:0 0 32px;width:32px;height:32px;display:grid;place-items:center;border-radius:50%;background:#651d32;color:#fff8eb;font-weight:800;z-index:2}
+.route-stop.confirmed .route-dot{background:#2e7d4f}.route-stop div{flex:1;min-width:0}.route-stop small{display:block;color:#6b625c;margin-top:3px}
+.route-state{font-size:12px;font-weight:800;color:#651d32;background:#f9ead7;border-radius:999px;padding:4px 9px;white-space:nowrap}
+.payment-table th{text-align:left;color:#651d32;width:42%}.payment-table td{overflow-wrap:anywhere}
+.avail-calendar{border:1px solid var(--line,#ecd9bd);border-radius:16px;padding:14px;margin:12px 0;background:#fffdf8}
+.avail-grid span{aspect-ratio:auto;min-height:52px;padding:5px 2px;display:grid;align-content:center;gap:2px}
+.avail-grid small{font-size:9px;text-transform:capitalize}.avail-grid .available{background:#dff2e3;color:#205c38}
+.avail-grid .reserved{background:#fff0c2;color:#7a5510}.avail-grid .confirmed{background:#651d32;color:#fff8eb}
+.avail-grid .unavailable{background:#f1e8e2;color:#9a8a82}.avail-grid .cal-empty{background:transparent}
+.cal-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin:0 4px 0 10px}
+.cal-legend i.available{background:#7fc98f}.cal-legend i.reserved{background:#e8c766}.cal-legend i.confirmed{background:#651d32}.cal-legend i.unavailable{background:#d8c9c0}
+@media(max-width:520px){.route-stop{flex-wrap:wrap}.avail-grid small{display:none}.avail-grid span{min-height:38px}}

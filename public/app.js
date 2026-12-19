@@ -20,7 +20,6 @@ const roles = [
   { id: "demo-salon-b", label: () => "Salon B (demo)" },
   { id: "demo-salon-c", label: () => "Salon C (demo)" },
   { id: "artist", label: () => t().artist },
-  { id: "admin", label: () => t().admin },
 ];
 function renderRoles() {
   $("#roles").innerHTML = roles.map((r) =>
@@ -229,6 +228,53 @@ function renderAccount() {
     catch (e) { setMsg("⚠ " + e.message); }
   });
 }
+
+function routeTimelineHtml(p) {
+  const a = p?.assignment;
+  const stops = a?.route?.length ? a.route : [...(p?.bookings || [])].sort((x, y) => x.slot.localeCompare(y.slot));
+  if (!stops.length) return `<p class="hint">Route timeline appears when the first salon adds bookings. Stops will show time, salon, makeups, travel estimate and buffer.</p>`;
+  const legs = stops.map((r, i) => {
+    const travel = i === 0 ? "Start here" : "Travel estimate shown after route check · no live traffic";
+    return `<li class="route-stop ${a?.status === "accepted" ? "confirmed" : "reserved"}"><span class="route-dot">${i + 1}</span><div><b>${esc(r.slot)} · ${esc(r.vendor)}</b><small>${r.count} party makeups · about ${r.count * 60} min work · ${travel} · 15 min buffer</small></div><span class="route-state">${a?.status === "accepted" ? "Confirmed" : a ? "Reserved" : "Collecting"}</span></li>`;
+  }).join("");
+  return `<ol class="route-timeline" aria-label="Artist route timeline">${legs}</ol><p class="hint">Estimate only, not live traffic. Artist: ${esc(a?.artist?.name || "invited at 6/6")} · ${esc(a ? (t().assignStatus[a.status] || a.status) : "Collecting " + p.counter + "/" + p.threshold)}</p>`;
+}
+function paymentTrackingHtml(state, p, salonId, fee, myShare) {
+  const payment = (state.payments || []).find((x) => x.poolId === p?.id && x.vendorId === salonId)
+    || p?.assignment?.payments?.find((x) => x.vendorId === salonId);
+  const refund = (state.refunds || []).find((x) => x.paymentId === payment?.id || (x.poolId === p?.id && x.vendorId === salonId));
+  const payout = (state.payouts || []).find((x) => x.poolId === p?.id);
+  const rows = [
+    ["Artist fee (full route)", inr(fee)],
+    ["Your salon contribution", inr(payment?.amount ?? myShare)],
+    ["Payment status", payment?.status || (p?.status === "confirmed" ? "Awaiting payment" : "Opens after confirmation")],
+    ["Transaction ID", payment?.razorpayPaymentId || payment?.id || "Not created yet"],
+    ["Refund status", refund ? `${refund.status}${refund.razorpayRefundId ? " · " + refund.razorpayRefundId : ""}` : "No refund"],
+    ["Artist settlement", payout ? `${payout.status} · ${inr(payout.amount)}` : "Manual settlement after route"],
+  ];
+  return `<div class="table-wrap"><table class="payment-table"><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table></div><p class="hint">${state.backend?.providers?.razorpay?.configured ? "Razorpay configured." : "Razorpay keys absent — TEST simulation only, no real money."}</p>`;
+}
+function availabilityCalendarHtml(state, artist, pools) {
+  const base = pools[0]?.date || "2026-12-25";
+  const [y, mo] = base.split("-").map(Number);
+  const days = new Date(y, mo, 0).getDate();
+  const first = (new Date(y, mo - 1, 1).getDay() + 6) % 7;
+  const cells = Array.from({ length: first }, () => "<span class=\"cal-empty\"></span>").join("") +
+    Array.from({ length: days }, (_, i) => {
+      const date = `${y}-${String(mo).padStart(2, "0")}-${String(i + 1).padStart(2, "0")}`;
+      const slots = state.availability?.[artist.id]?.[date] || (artist.demo && date === "2026-12-25" ? ["10:00", "13:00", "16:00"] : []);
+      const pool = pools.find((x) => x.date === date && x.assignment?.artist?.id === artist.id);
+      const status = pool?.status === "confirmed" ? "confirmed" : pool?.assignment ? "reserved" : slots.length ? "available" : "unavailable";
+      return `<span class="cal-day ${status}" title="${date}: ${status}${slots.length ? " " + slots.join(", ") : ""}"><b>${i + 1}</b><small>${status}</small></span>`;
+    }).join("");
+  return `<div class="avail-calendar" aria-label="Availability calendar for ${esc(artist.name)}"><div class="calendar-head"><span>${esc(artist.name)}</span><span>${esc(base.slice(0, 7))}</span></div><div class="calendar-grid avail-grid">${cells}</div><p class="hint cal-legend"><i class="available"></i>Available <i class="reserved"></i>Reserved <i class="confirmed"></i>Confirmed <i class="unavailable"></i>Unavailable</p></div>`;
+}
+function renderOtpVisibility(state) {
+  const configured = Boolean(state?.backend?.providers?.otp?.configured);
+  const section = $("#otpSection"), soon = $("#otpComingSoon");
+  if (section) section.hidden = !configured;
+  if (soon) soon.hidden = configured;
+}
 function renderDashboards(state) {
   const pools = state.pools || [], vendors = state.vendors || [], trace = state.trace || [];
   const p = pools[0] || null;
@@ -244,10 +290,17 @@ function renderDashboards(state) {
   const myShare = mySplit ? mySplit.feeShare : (totalGross ? Math.round(fee * myGross / Math.max(p.counter ? totalGross / p.counter * p.threshold : totalGross, myGross, 1)) : 0);
   const myKeeps = mySplit ? mySplit.keeps : myGross - myShare;
   $("#salonWho").textContent = mine.length ? t().salonWho(mine[0].vendor) : "";
+  const activePools = pools.filter((x) => ["open", "assigned", "confirmed"].includes(x.status) && x.bookings.some((b) => b.vendorId === salonId)).length;
+  const pendingActions = [
+    p?.status === "open" && mine.length && !(p.commitments || []).includes(salonId) ? "Commit share" : "",
+    p?.assignment?.feeApprovalRequired && !p.assignment.feeApproval?.approved ? "Approve revised fee" : "",
+    p?.status === "confirmed" && p.assignment?.payments?.find((x) => x.vendorId === salonId)?.status !== "PAID_SIMULATION" ? "Payment" : "",
+  ].filter(Boolean);
   $("#salonSummary").innerHTML =
-    card(inr(myGross), t().salonGross) + card(inr(myShare), t().salonShare) +
-    card(inr(myKeeps), t().salonBalance) + card(myCount, t().salonPooled) +
-    card(t().paymentNotCollected, t().paymentStatus);
+    card(activePools || (p && mine.length ? 1 : 0), "Active pools") + card(myCount, "Bookings pooled") +
+    card(inr(myKeeps), "Expected after artist fee") + card(pendingActions.length ? pendingActions.join(", ") : "None", "Pending actions");
+  const salonRoute = $("#salonRouteTimeline"); if (salonRoute) salonRoute.innerHTML = routeTimelineHtml(p);
+  const salonPayTrack = $("#salonPaymentTracking"); if (salonPayTrack) salonPayTrack.innerHTML = paymentTrackingHtml(state, p, salonId, fee, myShare);
   $("#salonFeeApproval").innerHTML = feeApprovalBanner(p);
   $("#adminFeeApproval").innerHTML = feeApprovalBanner(p);
   const poolBanner = $("#poolFeeApproval"); if (poolBanner) poolBanner.innerHTML = feeApprovalBanner(p);
@@ -280,6 +333,12 @@ function renderDashboards(state) {
     : `<p class="hint">${esc(t().noEvents)}</p>`;
   const a = p?.assignment;
   const routeCount = a ? a.route.reduce((n, r) => n + r.count, 0) : 0;
+  const artistSummary = $("#artistSummary");
+  if (artistSummary) artistSummary.innerHTML =
+    card(a ? 1 : 0, "Route offers") + card(routeCount, "Makeups") +
+    card(a ? inr(a.guaranteeFee) : "—", "Full-day guarantee") +
+    card(a?.status === "awaiting_accept" ? "Accept or reject" : a?.status === "accepted" ? "Confirmed" : "Waiting for 6/6", "Pending action");
+  const artistRoute = $("#artistRouteTimeline"); if (artistRoute) artistRoute.innerHTML = routeTimelineHtml(p);
   $("#artistOffer").innerHTML = a
     ? `<p><b>${esc(t().artistOfferSummary(routeCount, a.route.length))}</b> · ${esc(fmtDate(p.date))} · ${esc(p.area)}</p>
        <div class="dash-grid">${card(inr(a.guaranteeFee), t().fullDayGuarantee)}${card(routeCount, t().makeupsLabel)}${card(a.route.length, t().locationsLabel)}${card(a.artist?.name || "No artist yet", t().artist)}${card(t().assignStatus[a.status] || a.status, t().status)}${card(fmtDate(p.date), t().date)}</div>
@@ -326,6 +385,7 @@ function renderDashboards(state) {
   const avail = state.availability || {};
   const visibleArtists = (state.artists || [{ id: "priya", name: "Priya (demo artist)" }, { id: "neha", name: "Neha (demo backup)" }])
     .filter((artist) => !currentUser || currentUser.role === "admin" || artist.id === currentUser.id || artist.demo);
+  const calEl = $("#artistCalendar"); if (calEl) calEl.innerHTML = visibleArtists.map((artist) => availabilityCalendarHtml(state, artist, pools)).join("");
   $("#artistAvailability").innerHTML = visibleArtists.map((artist) => {
     const date = artist.demo ? "2026-12-25" : "2026-12-27";
     const slots = avail[artist.id]?.[date] || (artist.demo ? ["10:00", "13:00", "16:00"] : []);
@@ -399,6 +459,7 @@ function render(state) {
      <small>${esc(x.service || "")}${x.counter ? ` · ${esc(x.counter)}` : ""}${x.artist ? ` · ${esc(x.artist)}` : ""}${x.vendor ? ` · ${esc(x.vendor)}` : ""}</small>
      <small>${esc(x.at || "")}</small></div></li>`).join("")
     : `<li>${esc(t().noEvents)}</li>`;
+  renderOtpVisibility(state);
   renderVendors(state.vendors || []);
   renderDashboards(state);
   if (!pool) {
@@ -751,7 +812,7 @@ async function enterDemo(nextRole) {
   showView(demoRole);
   setMsg(t().demoIsolated);
 }
-document.querySelectorAll("[data-demo-role]").forEach((b) => b.onclick = () => enterDemo(b.dataset.demoRole));
+document.querySelectorAll("[data-demo-role]").forEach((b) => b.onclick = () => { if (["salon", "artist"].includes(b.dataset.demoRole)) enterDemo(b.dataset.demoRole); });
 $("#exitDemoBtn") && ($("#exitDemoBtn").onclick = () => { demoRole = ""; sessionStorage.removeItem("muhurat-demo-role"); renderDemoBanner(); showView("pool"); refresh().catch((e) => setMsg("\u26a0 " + humanError(e))); });
 $("#retryBtn") && ($("#retryBtn").onclick = async () => { demoApi = null; try { await refresh(); setOfflineDemo(false); setMsg(t().backendLive); } catch (e) { setOfflineDemo(true); setMsg("\u26a0 " + humanError(e)); } });
 renderDemoBanner();

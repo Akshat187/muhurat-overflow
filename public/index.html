@@ -35,7 +35,6 @@
     <button type="button" data-view-link="find" aria-pressed="false" data-i18n="navFind"></button>
     <button type="button" data-view-link="salon" aria-pressed="false" data-i18n="navSalon"></button>
     <button type="button" data-view-link="artist" aria-pressed="false" data-i18n="navArtist"></button>
-    <button type="button" data-view-link="admin" aria-pressed="false" data-i18n="navAdmin"></button>
   </nav>
 </header>
 <main>
@@ -51,7 +50,7 @@
     </div>
     <section class="demo-entry" aria-label="Try demo">
       <p><b data-i18n="tryDemo"></b><br><span data-i18n="demoIsolated"></span></p>
-      <div class="hero-cta"><button type="button" class="primary" data-demo-role="salon" data-i18n="demoSalon"></button><button type="button" data-demo-role="artist" data-i18n="demoArtist"></button><button type="button" data-demo-role="admin" data-i18n="demoAdmin"></button></div>
+      <div class="hero-cta"><button type="button" class="primary" data-demo-role="salon" data-i18n="demoSalon"></button><button type="button" data-demo-role="artist" data-i18n="demoArtist"></button></div>
     </section>
     <div class="feature-cards">
       <div class="feature-card"><span aria-hidden="true">🤝</span><h3 data-i18n="featPooling"></h3><p data-i18n="featPoolingSub"></p></div>
@@ -297,13 +296,16 @@
             <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
             <label>Password<input name="password" type="password" autocomplete="current-password" required minlength="10" placeholder="Your password"></label>
             <button type="submit" class="primary auth-submit">Login</button>
+            <p class="hint otp-coming" id="otpComingSoon">OTP login coming soon — SMS provider is not configured yet. Please use password login.</p>
+            <section id="otpSection" hidden aria-label="OTP login">
             <p class="auth-divider" aria-hidden="true"><span>or login with OTP</span></p>
             <div class="pair">
               <label>Mobile<input id="otpPhone" inputmode="numeric" autocomplete="tel" placeholder="9812345678"></label>
               <label>OTP code<input id="otpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code"></label>
             </div>
             <div class="auth-otp-actions"><button type="button" id="otpRequestBtn">Request OTP</button><button type="button" id="otpLoginBtn" class="primary">Login with OTP</button></div>
-            <p class="hint" id="otpMsg">OTP is hashed, expires in 5 minutes. No SMS is sent unless provider keys are configured.</p>
+            <p class="hint" id="otpMsg">OTP is hashed and expires in 5 minutes.</p>
+            </section>
           </form>
           <p class="auth-switch">New here? <button type="button" data-auth-tab-link="register">Create an account</button> or <button type="button" data-auth-tab-link="demo">try the demo</button>.</p>
         </div>
@@ -489,7 +491,7 @@
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas" id="salonDash"><h2 data-i18n="salonDashTitle"></h2><p class="hint" data-i18n="salonDashSub"></p>
     <p class="hint" id="salonWho"></p><div id="salonAccount" class="account-panel"></div>
-    <div class="dash-grid" id="salonSummary"></div><div class="live-panel" id="salonLive"></div><div class="chart-card"><h3 data-i18n="bookingGrowth"></h3><div id="salonChart" class="bar-chart" aria-label="Pool bookings chart"></div></div>
+    <div class="dash-grid summary-cards" id="salonSummary" aria-label="Salon summary"></div><h3>Route timeline</h3><div id="salonRouteTimeline"></div><h3>Payment tracking</h3><div id="salonPaymentTracking"></div><div class="live-panel" id="salonLive"></div><div class="chart-card"><h3 data-i18n="bookingGrowth"></h3><div id="salonChart" class="bar-chart" aria-label="Pool bookings chart"></div></div>
     <p class="hint" data-i18n="demoCalcNote"></p>
     <div id="salonFeeApproval"></div>
     <h3 data-i18n="commitTitle"></h3><div id="salonCommit"></div>
@@ -508,7 +510,7 @@
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas" id="artistDash"><h2 data-i18n="artistDashTitle"></h2><p class="hint" data-i18n="artistDashSub"></p>
     <img class="dash-photo" src="assets/artist-close.webp" alt="Makeup artist applying party makeup to a client"><div id="artistAccount" class="account-panel"></div><h3 data-i18n="artistRoutes"></h3>
-    <div id="artistOffer"></div><div class="live-panel" id="artistLive"></div>
+    <div class="dash-grid summary-cards" id="artistSummary" aria-label="Artist summary"></div><div id="artistOffer"></div><h3>Route timeline</h3><div id="artistRouteTimeline"></div><div class="live-panel" id="artistLive"></div>
     <div class="hero-cta" id="artistDashActions" hidden>
       <button type="button" class="primary" id="artistDashAccept" data-i18n="artistAccept"></button>
       <button type="button" class="danger" id="artistDashReject" data-i18n="artistReject"></button>
@@ -517,7 +519,7 @@
     <h3 data-i18n="backupStatusTitle"></h3><div id="artistBackupStatus"></div>
     <p class="hint" data-i18n="artistBackupSub"></p>
     <h3 data-i18n="availTitle"></h3><p class="hint" data-i18n="availSub"></p>
-    <div id="artistAvailability"></div>
+    <div id="artistCalendar"></div><div id="artistAvailability"></div>
     <h3 data-i18n="artistDates"></h3><p class="hint" data-i18n="artistDatesSub"></p>
   </section>
 </section>

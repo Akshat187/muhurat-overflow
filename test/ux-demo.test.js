@@ -1,7 +1,7 @@
 import test from "node:test"; import assert from "node:assert/strict"; import fs from "node:fs";
 const html=fs.readFileSync("public/index.html","utf8"), js=fs.readFileSync("public/app.js","utf8"), i18n=fs.readFileSync("public/i18n.js","utf8"), css=fs.readFileSync("public/style.css","utf8");
 test("one-click demo roles landing+login isolated no real admin",()=>{
- for(const r of ["salon","artist","admin"]) assert.ok(html.includes(`data-demo-role="${r}"`));
+ for(const r of ["salon","artist"]) assert.ok(html.includes(`data-demo-role="${r}"`)); assert.ok(!html.includes('data-demo-role="admin"'));
  assert.ok((html.match(/demo-entry/g)||[]).length>=2);
  assert.match(js,/enterDemo/); assert.match(js,/removeItem\("muhurat-auth-token"\)/); assert.match(js,/demoSession = crypto\.randomUUID/);
  assert.match(i18n,/Isolated demo account/); assert.match(js,/currentUser\?\.role !== "admin"/);

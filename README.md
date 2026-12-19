@@ -1,9 +1,9 @@
 # Muhurat Overflow — Hyderabad pilot production
 
 **Current state (19 Dec 2026):** Live https://muhurat.amplify.app/ ·
-Amplify deployment **pe2kcaxrl4** (auth v2 Salon/Artist-only visible login + hidden admin-recovery route live; audit-2, session-isolation, providers-complete, audit/UX/visual fixes live) · AWS Sydney `ap-southeast-2` ·
+Amplify deployment **2h7foqiecv** (P1 audit improvements live: homepage Admin/Demo Admin removed, OTP hidden until SMS provider configured, salon/artist summary cards, availability calendar, visual route timeline, payment-tracking breakdown, confirmed-artist conflict exclusion; auth v2 Salon/Artist-only visible login + hidden admin-recovery route live; audit-2, session-isolation, providers-complete, audit/UX/visual fixes live) · AWS Sydney `ap-southeast-2` ·
 API Gateway + Lambda (Node 22) + DynamoDB + EventBridge + CloudWatch.
-Tests **148/148**. Audit-2 fixes deployed (k738i3errk): travel API requires login + pool ownership (demo pool only inside isolated demo session), Razorpay Refunds API call with response validation + webhook reconciliation, infra CORS restricted to https://muhurat.amplify.app with Lambda-consistent headers, scheduled independent backup artifact (S3 when BACKUP_BUCKET set, else separate DynamoDB BACKUP item; local file) + restore-check. CloudWatch alarms already live (Lambda errors, API 5xx, DynamoDB throttling; all OK, no SNS/email yet) and now also in infra/template.yaml. Session-isolation fix deployed: demo sessions isolate only unauthenticated demo actions; real accounts share one production snapshot; pre-fix browser admin claim tool in docs/production-session-migration.md. Audit fixes deployed: admin bootstrap closed after first admin (optional bootstrap secret for fresh environments), Razorpay webhook raw-body HMAC verification, backup restore check, OTP/routing provider docs. UX/visual fixes live: one-click isolated demo Salon/Artist/Admin, public Admin registration removed, sticky nav, offline banner, hero badges/opaque cards/mobile demo grid. Phase 2 deployed: OTP (hashed, expiring, rate-limited;
+Tests **154/154** passing, P1 live at deployment 2h7foqiecv (previous pe2kcaxrl4). Audit-2 fixes deployed (k738i3errk): travel API requires login + pool ownership (demo pool only inside isolated demo session), Razorpay Refunds API call with response validation + webhook reconciliation, infra CORS restricted to https://muhurat.amplify.app with Lambda-consistent headers, scheduled independent backup artifact (S3 when BACKUP_BUCKET set, else separate DynamoDB BACKUP item; local file) + restore-check. CloudWatch alarms already live (Lambda errors, API 5xx, DynamoDB throttling; all OK, no SNS/email yet) and now also in infra/template.yaml. Session-isolation fix deployed: demo sessions isolate only unauthenticated demo actions; real accounts share one production snapshot; pre-fix browser admin claim tool in docs/production-session-migration.md. Audit fixes deployed: admin bootstrap closed after first admin (optional bootstrap secret for fresh environments), Razorpay webhook raw-body HMAC verification, backup restore check, OTP/routing provider docs. UX/visual fixes live: one-click isolated demo Salon/Artist/Admin, public Admin registration removed, sticky nav, offline banner, hero badges/opaque cards/mobile demo grid. Phase 2 deployed: OTP (hashed, expiring, rate-limited;
 real SMS needs provider keys), Razorpay-ready payment orders/webhook
 verification/payout ledger (disabled-labelled without keys, no money
 taken), WhatsApp opt-in notification queue with manual wa.me links
@@ -196,7 +196,7 @@ The deployment packaging workflow is designed to prepare artifacts without creat
 
 ## Testing
 
-The repository's latest documented test run reports **148 passing tests (148/148)**. Run the suite in your own environment before making changes or preparing a deployment:
+The repository's latest documented test run reports **154 passing tests (154/154)**. Run the suite in your own environment before making changes or preparing a deployment:
 
 ```bash
 npm test

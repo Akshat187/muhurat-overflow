@@ -174,7 +174,9 @@ export function splitFee(bookings, guaranteeFee) {
 
 export function eligibleArtists(store, pool, rejectedBy = []) {
   const demoPool = pool.bookings.length > 0 && pool.bookings.every((x) => x.demo || String(x.vendorId || "").startsWith("demo-"));
-  if (demoPool) return ARTISTS.filter((a) => !rejectedBy.includes(a.id));
+  if (demoPool) return ARTISTS.filter((a) => !rejectedBy.includes(a.id) &&
+      ![...store.pools.values()].some((other) => other.id !== pool.id && other.date === pool.date &&
+        other.status === "confirmed" && other.assignment?.artist?.id === a.id));
   const routeSlots = [...new Set(pool.bookings.map((x) => x.slot))];
   return [...store.vendors.values()]
     .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId && !rejectedBy.includes(v.ownerUserId))

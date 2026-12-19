@@ -55,14 +55,17 @@ test("availability calendar: slot off blocks accept, backup path works", () => {
 
 test("double-booking: artist CONFIRMED same date cannot accept second pool", () => {
   const api = confirmedApi();
-  // Second pool same date, different area, fill to 6/6 -> Priya invited again.
+  // Second pool same date, different area, fill to 6/6 -> confirmed Priya is
+  // excluded by eligibility, backup Neha is invited instead.
   const base = { date: "2026-12-25", area: "Sector 99", category: "party-makeup", pricePer: 5000 };
   api.handle("POST", "/api/bookings", { ...base, vendorId: "demo-salon-a", slot: "10:00", count: 2 });
   api.handle("POST", "/api/bookings", { ...base, vendorId: "demo-salon-b", slot: "13:00", count: 2 });
   api.handle("POST", "/api/bookings", { ...base, vendorId: "demo-salon-c", slot: "16:00", count: 2 });
   const blocked = api.handle("POST", "/api/accept", { poolId: "2026-12-25|sector 99|party-makeup", artistId: "priya" });
   assert.equal(blocked.status, 422);
-  assert.equal(blocked.body.error, "ARTIST_DOUBLE_BOOKED");
+  assert.equal(blocked.body.error, "WRONG_ARTIST");
+  const second = api.handle("GET", "/api/state").body.pools.find((x) => x.area === "Sector 99");
+  assert.equal(second.assignment.artist.id, "neha");
 });
 
 test("route feasibility: manual estimate, feasible and too-tight cases", () => {
