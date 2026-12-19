@@ -255,68 +255,106 @@
   </details>
 </section>
 
-<section data-view="auth" id="view-auth" hidden>
-  <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
-  <section class="card saas auth-card">
-    <p class="party-kicker">Hyderabad pilot · 5–10 salons</p>
-    <h2>Real salon, artist and admin accounts</h2>
-    <p class="hint">Register once, then admin verifies your salon or artist profile. Demo seed stays labelled for judges. OTP and Razorpay are provider-ready; if keys are absent the site says disabled and sends/takes nothing.</p>
-    <div id="accountPanel" class="account-panel"></div>
-    <section class="demo-entry" aria-label="Try demo">
-      <p><b data-i18n="tryDemo"></b><br><span data-i18n="demoIsolated"></span></p>
-      <div class="hero-cta"><button type="button" class="primary" data-demo-role="salon" data-i18n="demoSalon"></button><button type="button" data-demo-role="artist" data-i18n="demoArtist"></button><button type="button" data-demo-role="admin" data-i18n="demoAdmin"></button></div>
-    </section>
-    <p class="hint" data-i18n="notifExpect"></p>
-    <div class="auth-grid">
-      <form id="loginForm" class="auth-form">
-        <h3>Login</h3>
-        <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
-        <label>Password<input name="password" type="password" autocomplete="current-password" required minlength="10"></label>
-        <button type="submit" class="primary">Login</button>
-        <h3>OTP login</h3>
-        <label>Mobile<input id="otpPhone" inputmode="numeric" placeholder="9812345678"></label>
-        <label>OTP code<input id="otpCode" inputmode="numeric" maxlength="6" placeholder="6-digit code"></label>
-        <div class="hero-cta"><button type="button" id="otpRequestBtn">Request OTP</button><button type="button" id="otpLoginBtn" class="primary">Login with OTP</button></div>
-        <p class="hint" id="otpMsg">OTP is hashed, expires in 5 minutes. No SMS is sent unless provider keys are configured.</p>
-      </form>
-      <form id="registerForm" class="auth-form">
-        <h3>Register</h3>
-        <div class="pair">
-          <label>I am a<select name="role" id="registerRole"><option value="salon">Salon</option><option value="artist">Freelance artist</option></select></label>
-          <label>Name<input name="name" required maxlength="80" placeholder="Your name"></label>
+<section data-view="auth" id="view-auth" class="auth-page" hidden>
+  <div class="auth-shell">
+    <aside class="auth-visual" aria-label="Muhurat Overflow">
+      <img class="auth-visual-img" src="assets/bride-hero.webp" alt="Indian bride in red and gold wedding makeup">
+      <div class="auth-visual-shade" aria-hidden="true"></div>
+      <div class="auth-visual-content">
+        <button type="button" class="auth-back" data-go="pool"><span data-i18n="backPool"></span></button>
+        <p class="auth-brand"><span aria-hidden="true">🪷</span> Muhurat<small>Overflow</small></p>
+        <div class="auth-visual-copy">
+          <p class="auth-kicker">Hyderabad pilot · 5–10 salons</p>
+          <h2>Pool. Plan. Prosper.</h2>
+          <p>Three nearby salons share one artist route on peak wedding dates — no extra booking wasted.</p>
+          <ul class="auth-points">
+            <li><b>3 salons</b><span>one shared pool</span></li>
+            <li><b>6 bookings</b><span>full-day artist route</span></li>
+            <li><b>₹1,500</b><span>each salon in the demo split</span></li>
+          </ul>
         </div>
-        <div class="pair">
-          <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
-          <label>Mobile<input name="phone" inputmode="numeric" autocomplete="tel" required placeholder="9812345678"></label>
+        <p class="auth-honest">Demo seed is labelled illustration · no real payments yet</p>
+      </div>
+    </aside>
+    <div class="auth-panel">
+      <div class="auth-panel-inner">
+        <p class="auth-kicker dark">Salon · Artist · Admin</p>
+        <h2 class="auth-title">Welcome to Muhurat Overflow</h2>
+        <p class="auth-sub">Login, create a Hyderabad pilot account, or try the isolated demo. Admin verifies salon and artist profiles.</p>
+        <div id="accountPanel" class="account-panel"></div>
+        <div class="auth-tabs" role="tablist" aria-label="Account options">
+          <button type="button" role="tab" id="authTab-login" data-auth-tab="login" aria-selected="true" aria-controls="authPanel-login">Login</button>
+          <button type="button" role="tab" id="authTab-register" data-auth-tab="register" aria-selected="false" aria-controls="authPanel-register" tabindex="-1">Register</button>
+          <button type="button" role="tab" id="authTab-demo" data-auth-tab="demo" aria-selected="false" aria-controls="authPanel-demo" tabindex="-1">Demo</button>
+          <button type="button" role="tab" id="authTab-claim" data-auth-tab="claim" aria-selected="false" aria-controls="authPanel-claim" tabindex="-1">Admin claim</button>
         </div>
-        <div class="pair">
-          <label>Hyderabad area<input name="area" required maxlength="80" value="Banjara Hills"></label>
-          <label>Shop / artist name<input name="shopName" maxlength="80" placeholder="Glow Studio Hyderabad"></label>
+
+        <div class="auth-tabpanel" role="tabpanel" id="authPanel-login" data-auth-panel="login" aria-labelledby="authTab-login">
+          <form id="loginForm" class="auth-form">
+            <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+            <label>Password<input name="password" type="password" autocomplete="current-password" required minlength="10" placeholder="Your password"></label>
+            <button type="submit" class="primary auth-submit">Login</button>
+            <p class="auth-divider" aria-hidden="true"><span>or login with OTP</span></p>
+            <div class="pair">
+              <label>Mobile<input id="otpPhone" inputmode="numeric" autocomplete="tel" placeholder="9812345678"></label>
+              <label>OTP code<input id="otpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code"></label>
+            </div>
+            <div class="auth-otp-actions"><button type="button" id="otpRequestBtn">Request OTP</button><button type="button" id="otpLoginBtn" class="primary">Login with OTP</button></div>
+            <p class="hint" id="otpMsg">OTP is hashed, expires in 5 minutes. No SMS is sent unless provider keys are configured.</p>
+          </form>
+          <p class="auth-switch">New here? <button type="button" data-auth-tab-link="register">Create an account</button> or <button type="button" data-auth-tab-link="demo">try the demo</button>.</p>
         </div>
-        <div class="pair">
-          <label>Day rate (₹)<input name="dayRate" type="number" min="1" value="6000"></label>
-          <label>Maps / Instagram proof<input name="proofLink" type="url" placeholder="https://www.instagram.com/yourshop"></label>
+
+        <div class="auth-tabpanel" role="tabpanel" id="authPanel-register" data-auth-panel="register" aria-labelledby="authTab-register" hidden>
+          <form id="registerForm" class="auth-form">
+            <div class="pair">
+              <label>I am a<select name="role" id="registerRole"><option value="salon">Salon</option><option value="artist">Freelance artist</option></select></label>
+              <label>Name<input name="name" required maxlength="80" placeholder="Your name"></label>
+            </div>
+            <div class="pair">
+              <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+              <label>Mobile<input name="phone" inputmode="numeric" autocomplete="tel" required placeholder="9812345678"></label>
+            </div>
+            <div class="pair">
+              <label>Hyderabad area<input name="area" required maxlength="80" value="Banjara Hills"></label>
+              <label>Shop / artist name<input name="shopName" maxlength="80" placeholder="Glow Studio Hyderabad"></label>
+            </div>
+            <div class="pair">
+              <label>Day rate (₹)<input name="dayRate" type="number" min="1" value="6000"></label>
+              <label>Maps / Instagram proof<input name="proofLink" type="url" placeholder="https://www.instagram.com/yourshop"></label>
+            </div>
+            <label class="check"><input type="checkbox" name="whatsappOptIn"> WhatsApp updates opt-in (manual send only, no spam). Expect a message only about your pool, only if you tick this.</label>
+            <label>Password (10+ characters)<input name="password" type="password" autocomplete="new-password" required minlength="10" placeholder="Create a password"></label>
+            <button type="submit" class="primary auth-submit">Create account</button>
+            <p class="hint">Salon and artist accounts start Pending until admin approval. There is no public admin registration.</p>
+          </form>
+          <p class="auth-switch">Already registered? <button type="button" data-auth-tab-link="login">Login</button>.</p>
         </div>
-        <label class="check"><input type="checkbox" name="whatsappOptIn"> WhatsApp updates opt-in (manual send only, no spam). Expect a message only about your pool, only if you tick this.</label>
-        <label>Password (10+ characters)<input name="password" type="password" autocomplete="new-password" required minlength="10"></label>
-        <button type="submit" class="primary">Create account</button>
-        <p class="hint">Salon and artist accounts start Pending until admin approval.</p>
-      </form>
+
+        <div class="auth-tabpanel" role="tabpanel" id="authPanel-demo" data-auth-panel="demo" aria-labelledby="authTab-demo" hidden>
+          <section class="demo-entry auth-demo" aria-label="Try demo">
+            <p><b data-i18n="tryDemo"></b><br><span data-i18n="demoIsolated"></span></p>
+            <div class="auth-demo-actions"><button type="button" class="primary" data-demo-role="salon" data-i18n="demoSalon"></button><button type="button" data-demo-role="artist" data-i18n="demoArtist"></button><button type="button" data-demo-role="admin" data-i18n="demoAdmin"></button></div>
+          </section>
+          <p class="hint" data-i18n="notifExpect"></p>
+          <p class="hint">Demo Admin is isolated sample data only — it cannot open real admin payments, backup, monitoring or audit.</p>
+        </div>
+
+        <div class="auth-tabpanel" role="tabpanel" id="authPanel-claim" data-auth-panel="claim" aria-labelledby="authTab-claim" hidden>
+          <p class="auth-claim-note"><b>Admin created before the production fix?</b><br>Use the same browser that created that admin. This moves it into shared production. The bootstrap secret is set by the owner in Lambda env and is never stored. Do not clear this browser's site data before claiming.</p>
+          <form id="claimAdminForm" class="auth-form">
+            <label>Admin email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+            <label>Admin password<input name="password" type="password" autocomplete="current-password" required minlength="10" placeholder="Your admin password"></label>
+            <label>Bootstrap secret<input name="bootstrapSecret" type="password" autocomplete="off" required placeholder="Owner secret"></label>
+            <button type="submit" class="primary auth-submit">Claim production admin</button>
+          </form>
+        </div>
+
+        <p id="authMsg" role="status" aria-live="polite"></p>
+        <p class="auth-foot">OTP and Razorpay are provider-ready; if keys are absent the site says disabled and sends/takes nothing.</p>
+      </div>
     </div>
-    <details class="claim-admin">
-      <summary>Admin created before the production fix?</summary>
-      <p class="hint">Use the same browser that created that admin. This moves it into shared production. The bootstrap secret is set by the owner in Lambda env and is never stored.</p>
-      <form id="claimAdminForm" class="auth-form">
-        <div class="pair">
-          <label>Admin email<input name="email" type="email" autocomplete="email" required></label>
-          <label>Admin password<input name="password" type="password" autocomplete="current-password" required minlength="10"></label>
-        </div>
-        <label>Bootstrap secret<input name="bootstrapSecret" type="password" autocomplete="off" required></label>
-        <button type="submit" class="primary">Claim production admin</button>
-      </form>
-    </details>
-    <p id="authMsg" role="status" aria-live="polite"></p>
-  </section>
+  </div>
 </section>
 
 <section data-view="vendor" id="view-vendor" hidden>

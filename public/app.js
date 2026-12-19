@@ -548,7 +548,20 @@ function updateDateHint() { $("#dateHint").textContent = fmtDate($("#dateInput")
 $("#dateInput").addEventListener("change", updateDateHint);
 // ---- Pool-first views: pool is home; vendor + find are separate pages ----
 let view = "pool", budget = 15000, lastFind = null;
+function setAuthTab(tab) {
+  const tabs = ["login", "register", "demo", "claim"];
+  const active = tabs.includes(tab) ? tab : "login";
+  document.querySelectorAll("[data-auth-tab]").forEach((b) => {
+    const on = b.dataset.authTab === active;
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
+  });
+  document.querySelectorAll("[data-auth-panel]").forEach((p) => { p.hidden = p.dataset.authPanel !== active; });
+  return active;
+}
 function showView(name, push = true) {
+  // Dedicated auth page deep links: #auth, #auth-register, #auth-demo, #auth-claim
+  if (typeof name === "string" && name.startsWith("auth-")) { setAuthTab(name.slice(5)); name = "auth"; }
   view = ["pool", "vendor", "find", "how", "salon", "artist", "admin", "auth"].includes(name) ? name : "pool";
   document.body.dataset.view = view;
   document.querySelectorAll("[data-view]").forEach((el) => { el.hidden = el.dataset.view !== view; });
@@ -559,6 +572,23 @@ function showView(name, push = true) {
 }
 document.querySelectorAll("[data-view-link]").forEach((b) => b.onclick = () => showView(b.dataset.viewLink));
 document.querySelectorAll("[data-go]").forEach((b) => b.onclick = () => showView(b.dataset.go));
+document.querySelectorAll("[data-auth-tab]").forEach((b) => b.onclick = () => {
+  const tab = setAuthTab(b.dataset.authTab);
+  history.replaceState(null, "", tab === "login" ? "#auth" : "#auth-" + tab);
+});
+document.querySelectorAll("[data-auth-tab-link]").forEach((b) => b.onclick = () => {
+  const tab = setAuthTab(b.dataset.authTabLink);
+  history.replaceState(null, "", tab === "login" ? "#auth" : "#auth-" + tab);
+  window.scrollTo({ top: 0 });
+});
+const authTablist = document.querySelector(".auth-tabs");
+if (authTablist) authTablist.addEventListener("keydown", (e) => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+  const tabs = [...document.querySelectorAll("[data-auth-tab]")];
+  const i = tabs.findIndex((b) => b.getAttribute("aria-selected") === "true");
+  const next = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+  tabs[next].focus(); tabs[next].click();
+});
 window.addEventListener("hashchange", () => showView(location.hash.slice(1) || "pool", false));
 document.querySelectorAll("[data-go-add]").forEach((b) => b.onclick = () => { showView("pool"); $("#addCard").scrollIntoView({ behavior: "smooth" }); });
 document.querySelectorAll("[data-bottom]").forEach((b) => b.onclick = () => {
