@@ -8,7 +8,7 @@ import { createApi } from "./api.js";
 import { audit, createSession, publicUser, secretMatches, verifyPassword } from "./auth.js";
 import { SnapshotTooLargeError, assertSnapshotWithinLimit } from "./persistence.js";
 import { assertManifestSafe } from "./reservation.js";
-import { validateWaitlist, waitlistItems, publicWaitlistLead } from "./waitlist.js";
+import { validateWaitlist, waitlistItems, publicWaitlistLead, adminWaitlistLead, WAITLIST_CATEGORY_IDS } from "./waitlist.js";
 import { RuleError } from "./rules.js";
 import { entityChecksum, entityItemsToStore, marshallItem, storageMode,
   storeToEntityItems, unmarshallItem } from "./entity-store.js";
@@ -360,6 +360,36 @@ export function createHandler(options = {}) {
           if (e?.name === "TransactionCanceledException") return json(200, { duplicate: true, message: "Already on the waitlist for this category." });
           throw e;
         }
+      }
+      if (!scheduled && method === "GET" && path === "/api/admin/waitlist" && useDynamo && !options.persistence && !options.persistenceFor) {
+        // Admin waitlist lives outside manifest (WAITLIST# rows): verify admin
+        // via production store, then Query each category partition.
+        const prodPersistence = persistenceFor("production", null);
+        const mode0 = storageMode(env);
+        const loadedE = mode0 === "entity" ? await prodPersistence.loadEntities() : null;
+        const loadedS = loadedE ? null : await prodPersistence.load();
+        const authApi = loadedE ? createApi({ store: entityItemsToStore(loadedE.items), mode: "aws", scope: "production", env, fetch: options.fetch })
+          : loadedS ? createApi({ snapshot: loadedS.payload, mode: "aws", scope: "production", env, fetch: options.fetch })
+          : createApi({ mode: "aws", scope: "production", env, fetch: options.fetch });
+        const me = await authApi.handleAsync("GET", "/api/auth/me", {}, headers);
+        if (me.status !== 200) return json(me.status, me.body);
+        if (me.body.user?.role !== "admin") return json(403, { error: "FORBIDDEN", message: "Admin only" });
+        const sdk = await import("@aws-sdk/client-dynamodb");
+        const db = new sdk.DynamoDBClient({});
+        const leads = [];
+        for (const categoryId of WAITLIST_CATEGORY_IDS) {
+          let startKey;
+          do {
+            const out = await db.send(new sdk.QueryCommand({ TableName: process.env.TABLE_NAME, ConsistentRead: true,
+              KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
+              ExpressionAttributeValues: { ":pk": { S: `WAITLIST#${categoryId}` }, ":sk": { S: "LEAD#" } },
+              ExclusiveStartKey: startKey }));
+            for (const raw of out.Items || []) leads.push(adminWaitlistLead(unmarshallItem(raw)));
+            startKey = out.LastEvaluatedKey;
+          } while (startKey);
+        }
+        leads.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+        return json(200, { waitlist: leads });
       }
       const scope = chooseSnapshotScope(method, path, headers, body, scheduled);
       const persistence = persistenceFor(scope, headers["x-demo-session"]);

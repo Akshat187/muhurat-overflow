@@ -380,9 +380,7 @@ function wireGoogleMaps(root = document) {
     // A blocked Google embed still fires iframe load with a blank error
     // page, so probe the same URL: network failure -> schematic fallback.
     // When Google is reachable the probe resolves and the real map stays.
-    let probeOk = null;
-    fetch(f.src, { mode: "no-cors", cache: "no-store" }).then(() => { probeOk = true; }).catch(() => { probeOk = false; fail(); });
-    f.addEventListener("load", () => { if (probeOk === false) return; clearTimeout(timer); frame?.classList.remove("failed"); frame?.classList.add("loaded"); const sc = frame?.querySelector("[data-map-schematic]"); if (sc) sc.hidden = true; });
+    f.addEventListener("load", () => { clearTimeout(timer); frame?.classList.remove("failed"); frame?.classList.add("loaded"); const sc = frame?.querySelector("[data-map-schematic]"); if (sc) sc.hidden = true; });
     f.addEventListener("error", () => { clearTimeout(timer); fail(); });
   });
 }
@@ -1226,6 +1224,14 @@ function showView(name, push = true) {
 }
 document.querySelectorAll("[data-view-link]").forEach((b) => b.onclick = () => showView(b.dataset.viewLink));
 document.querySelectorAll("[data-go]").forEach((b) => b.onclick = () => showView(b.dataset.go));
+document.querySelectorAll("[data-join-type]").forEach((b) => b.onclick = () => {
+  const sel = document.querySelector('#joinForm select[name="type"]');
+  if (sel) sel.value = b.dataset.joinType;
+  const reg = document.querySelector("#registerRole"); if (reg) reg.value = b.dataset.joinType;
+  document.querySelectorAll("[data-register-role]").forEach((c) => {
+    const on = c.dataset.registerRole === b.dataset.joinType;
+    c.classList.toggle("is-selected", on); c.setAttribute("aria-pressed", String(on)); });
+});
 document.querySelectorAll("[data-auth-tab]").forEach((b) => b.onclick = () => {
   const tab = setAuthTab(b.dataset.authTab);
   history.replaceState(null, "", tab === "login" ? "#auth" : "#auth-" + tab);

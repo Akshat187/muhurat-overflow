@@ -25,3 +25,8 @@ export const waitlistItems=lead=>[
 ];
 export const publicWaitlistLead=l=>({id:l.id,categoryId:l.categoryId,status:l.status,createdAt:l.createdAt,
   message:"You are on the waitlist. Pricing not available yet; no booking or payment taken."});
+export const WAITLIST_CATEGORY_IDS=Object.values(CATEGORY_REGISTRY).filter(c=>!c.live).map(c=>c.id);
+// Admin view: never expose phoneHash (hash-only storage), only last4.
+export const adminWaitlistLead=l=>({id:l.id,categoryId:l.categoryId,name:l.name||null,email:l.email,
+  phoneLast4:l.phoneLast4||null,area:l.area||null,preferredDate:l.preferredDate||null,
+  status:l.status,createdAt:l.createdAt,consentVersion:l.consent?.version||null});

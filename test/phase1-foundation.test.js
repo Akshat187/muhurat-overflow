@@ -72,3 +72,30 @@ test("DB-01 typed booking additive, vendor categories",()=>{
   assert.equal(pool.bookings[0].categoryId,"party-makeup"); assert.equal(pool.bookings[0].schemaVersion,1);
   assert.deepEqual(api.handle("GET","/api/state").body.vendors[0].categories,["party-makeup"]);
 });
+import { readFileSync } from "node:fs";
+import { adminWaitlistLead } from "../src/waitlist.js";
+import { createDynamoReservationAdapter } from "../src/reservation-dynamo.js";
+test("admin waitlist strips phoneHash, lambda queries WAITLIST partitions",()=>{
+  const lead=adminWaitlistLead({id:"1",categoryId:"dj",email:"a@b.in",phoneHash:"secret",phoneLast4:"3210",status:"NEW",createdAt:"x",consent:{version:"v1"}});
+  assert.ok(!JSON.stringify(lead).includes("secret")); assert.equal(lead.phoneLast4,"3210");
+  const src=readFileSync(new URL("../src/lambda.js",import.meta.url),"utf8");
+  assert.match(src,/WAITLIST#\$\{categoryId\}/); assert.match(src,/Admin only/);
+});
+test("dynamo adapter transact translation + cancelled mapping",async()=>{
+  let sent; const sdk={TransactWriteItemsCommand:class{constructor(i){Object.assign(this,i)}},
+    GetItemCommand:class{constructor(i){Object.assign(this,i)}},QueryCommand:class{constructor(i){Object.assign(this,i)}}};
+  const db={send:async(c)=>{sent=c; const e=new Error("x"); e.name="TransactionCanceledException"; e.CancellationReasons=[{Code:"ConditionalCheckFailed"}]; throw e;}};
+  const a=createDynamoReservationAdapter(sdk,db,"T");
+  await assert.rejects(a.transact([{type:"bump",PK:"RESDAY#a",SK:"2027-01-25",expected:0,now:1},
+    {type:"put",PK:"RESERVATION#1",SK:"META",condition:"notExists",item:{state:"HOLD"}}]),/cancelled/);
+  assert.equal(sent.TransactItems[0].Update.ConditionExpression,"attribute_not_exists(PK) OR version = :expected");
+  assert.equal(sent.TransactItems[1].Put.ConditionExpression,"attribute_not_exists(PK)");
+});
+test("UI fixes: join artist preselect, pale button scope, map probe removed",()=>{
+  const html=readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
+  const css=readFileSync(new URL("../public/style.css",import.meta.url),"utf8");
+  const js=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+  assert.match(html,/data-join-type="artist"/); assert.match(js,/data-join-type/);
+  assert.match(css,/\.hero \.hero-cta button/); assert.ok(!/^\.hero-cta button\{background:transparent/m.test(css));
+  assert.ok(!js.includes("probeOk"));
+});

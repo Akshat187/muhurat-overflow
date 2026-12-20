@@ -312,8 +312,8 @@ header,main{max-width:1240px}
 .hero .kicker{color:#f3d9a4}.hero h2{color:#f6d488;font-size:clamp(44px,6.5vw,72px);margin:10px 0}
 .hero-tagline{font-family:"Playfair Display",Georgia,serif;font-size:clamp(24px,3.4vw,36px);line-height:1.25;margin:0 0 14px;color:#fff;max-width:15em}
 .hero-sub{color:#f7e8dd;font-size:16px;max-width:34em}.hero-short,.smart-line,.hero .hint,.hero .note{color:#f3d9c8}
-.hero-cta .primary{background:linear-gradient(180deg,#f6d488,#d9a84e);color:#4a0e20;border:0}
-.hero-cta button{background:transparent;color:#fff;border-color:#f3d9a4}
+.hero .hero-cta .primary{background:linear-gradient(180deg,#f6d488,#d9a84e);color:#4a0e20;border:0}
+.hero .hero-cta button{background:transparent;color:#fff;border-color:#f3d9a4}
 .feature-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;max-width:980px;margin-top:34px}
 .feature-card{background:#fff;color:#302C2A;border-radius:16px;padding:18px 12px;text-align:center;box-shadow:0 14px 30px rgba(0,0,0,.25)}
 .feature-card span{font-size:26px;color:#651D32}.feature-card h3{margin:6px 0 2px;font-family:Inter,sans-serif;font-size:15px}.feature-card p{margin:0;color:#6b625c;font-size:12px}
