@@ -12,7 +12,7 @@ const send = (res, code, body, type = "application/json", extra = {}) => {
   res.writeHead(code, {
     "content-type": type, "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer", "cache-control": "no-store",
-    "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src https://www.google.com https://maps.google.com; connect-src 'self' https://www.google.com; base-uri 'none'; frame-ancestors 'none'",
     "x-frame-options": "DENY", ...extra,
   });
   res.end(type === "application/json" ? JSON.stringify(body) : body);

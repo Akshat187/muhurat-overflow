@@ -13,7 +13,7 @@
 <header>
   <p class="demo-banner" role="status"><span class="banner-full" data-i18n="demoBanner"></span><span class="banner-short" data-i18n="demoBannerShort"></span></p>
   <p class="offline-banner" id="offlineBanner" role="alert" hidden><span data-i18n="offlineBanner"></span> <button type="button" id="retryBtn" data-i18n="retry"></button></p>
-  <p class="demo-account-banner" id="demoAccountBanner" role="status" hidden><span id="demoAccountText"></span> <button type="button" id="exitDemoBtn" data-i18n="exitDemo"></button></p>
+  <p class="demo-account-banner" id="demoAccountBanner" role="status" hidden><span id="demoAccountText"></span> <button type="button" id="exitDemoBtn" data-i18n="exitDemo"></button> <button type="button" id="demoRegisterBtn" class="primary" data-i18n="registerRealAccount"></button></p>
   <div class="topbar">
     <h1 class="logo"><span class="lotus" aria-hidden="true">🪷</span><span class="logo-text">Muhurat<small>Overflow</small></span></h1>
     <nav class="topnav" aria-label="Pages">
@@ -38,12 +38,18 @@
     <button type="button" data-view-link="artist" aria-pressed="false" data-i18n="navArtist"></button>
   </nav>
 </header>
+  <section class="session-expired-banner" id="sessionExpiredBanner" role="alert" hidden>
+    <div><b data-i18n="sessionExpiredTitle"></b><p data-i18n="sessionExpiredText"></p></div>
+    <div class="hero-cta"><button type="button" class="primary" id="sessionLoginAgainBtn" data-i18n="loginAgain"></button>
+    <button type="button" id="resumeDraftBtn" data-i18n="resumeDraft" hidden></button></div>
+  </section>
+
 <main>
 <section data-view="pool" id="view-pool">
   <section class="hero"><div class="particles" aria-hidden="true"></div><img class="hero-img" src="assets/bride-hero.webp" alt="Indian bride in red and gold wedding makeup">
     <p class="hero-badges"><span data-i18n="badgePilot"></span><span data-i18n="badgePool"></span><span data-i18n="kicker"></span></p>
     <h2 data-i18n="heroTitle"></h2>
-    <p class="hero-tagline" data-i18n="heroTagline"></p><p class="hero-sub" data-i18n="heroSub"></p>
+    <p class="hero-tagline" data-i18n="heroTagline"></p><p class="hero-value-prop" data-i18n="heroValueProp"></p><p class="hero-sub" data-i18n="heroSub"></p>
     <p class="hero-short" data-i18n="heroShort"></p>
     <section class="status-strip" aria-label="Live now and pending owner setup">
       <p><b data-i18n="supervisedPilot"></b></p>
@@ -57,7 +63,8 @@
     <section class="demo-entry" id="judgeDemoPath" aria-label="Judge demo path">
       <p><b data-i18n="judgePathTitle"></b><br><span data-i18n="tryDemo"></span> · <span data-i18n="demoIsolated"></span></p>
       <ol class="judge-steps"><li data-i18n="judgeStep1"></li><li data-i18n="judgeStep2"></li><li data-i18n="judgeStep3"></li><li data-i18n="judgeStep4"></li></ol>
-      <div class="hero-cta"><button type="button" class="primary" data-demo-role="salon" data-i18n="demoSalon"></button><button type="button" data-demo-role="artist" data-i18n="demoArtist"></button></div>
+      <div class="hero-cta"><button type="button" class="primary" data-demo-role="salon" data-i18n="demoSalon"></button><button type="button" data-demo-role="artist" data-i18n="demoArtist"></button><button type="button" data-register-real="1" data-i18n="registerRealAccount"></button></div>
+      <p class="hint" data-i18n="demoRegisterNote"></p>
     </section>
     <div class="feature-cards">
       <div class="feature-card"><span aria-hidden="true">🤝</span><h3 data-i18n="featPooling"></h3><p data-i18n="featPoolingSub"></p></div>
@@ -146,7 +153,7 @@
       <div><b id="moneyPays">₹1,500</b><span data-i18n="moneyPays"></span></div>
       <div><b id="moneyKeeps" data-count="8500">₹8,500</b><span data-i18n="moneyKeeps"></span></div>
     </div>
-    <p class="hint money-note"><span id="totalsNote"></span> <span data-i18n="moneyNote"></span></p>
+    <p class="hint money-note"><span id="totalsNote"></span> <span data-i18n="moneyNote"></span> <b data-i18n="artistRateDemoExample"></b> <span data-i18n="artistRateOwn"></span></p>
     <div id="poolReceipt" class="pool-receipt" aria-label="Pool receipt"></div>
   </section>
 
@@ -216,6 +223,12 @@
         </details>
         <p class="hint route-rule-note">Route check is enforced on actual times: appointment end + automatic OSRM travel (area-coordinate fallback when salon coordinates are missing, no live traffic) + safety buffer must be before the next salon start, or booking is blocked with earliest possible start and travel source.</p>
       </section>
+      <section class="consent-box" aria-labelledby="consentTitle">
+        <h3 id="consentTitle" data-i18n="consentTitle"></h3>
+        <p class="hint" data-i18n="consentText"></p>
+        <label class="check consent-check"><input type="checkbox" name="customerConsent" id="customerConsent" required> <span data-i18n="consentCheckbox"></span></label>
+        <div id="consentSlipPreview" class="consent-slip" hidden></div>
+      </section>
       <button type="submit" class="primary" id="addBtn" data-i18n="addToPool"></button>
     </form>
     <p id="msg" role="status" aria-live="polite"></p>
@@ -274,6 +287,17 @@
     <div class="step-card"><h3 data-i18n="faq1Q"></h3><p data-i18n="faq1A"></p></div>
     <div class="step-card"><h3 data-i18n="faq2Q"></h3><p data-i18n="faq2A"></p></div>
   </section>
+  <section class="card saas pilot-protection" id="pilotProtection" aria-labelledby="pilotProtectionTitle">
+    <h2 id="pilotProtectionTitle" data-i18n="pilotProtectionTitle"></h2>
+    <p class="hint" data-i18n="pilotProtectionSub"></p>
+    <div class="steps-grid">
+      <div class="step-card"><h3 data-i18n="pilotVerifyTitle"></h3><p data-i18n="pilotVerifyText"></p></div>
+      <div class="step-card"><h3 data-i18n="pilotBackupTitle"></h3><p data-i18n="pilotBackupText"></p></div>
+      <div class="step-card"><h3 data-i18n="pilotCancelTitle"></h3><p data-i18n="pilotCancelText"></p></div>
+      <div class="step-card"><h3 data-i18n="pilotPaymentTitle"></h3><p data-i18n="pilotPaymentText"></p></div>
+      <div class="step-card"><h3 data-i18n="pilotDisputeTitle"></h3><p data-i18n="pilotDisputeText"></p></div>
+    </div>
+  </section>
   <section class="card join-network" id="joinNetwork">
     <h2 data-i18n="joinNetworkTitle"></h2>
     <p class="hint" data-i18n="joinNetworkSub"></p>
@@ -306,7 +330,7 @@
   </details>
 </section>
 
-<section data-view="auth" id="view-auth" class="auth-page" hidden>
+<section data-view="auth" id="view-auth" class="auth-page" data-classical="v2" hidden>
   <div class="auth-shell">
     <aside class="auth-visual" aria-label="Muhurat Overflow">
       <img class="auth-visual-img" src="assets/bride-hero.webp" alt="Indian bride in red and gold wedding makeup">
@@ -316,7 +340,7 @@
         <p class="auth-brand"><span aria-hidden="true">🪷</span> Muhurat<small>Overflow</small></p>
         <div class="auth-visual-copy">
           <p class="auth-kicker">Hyderabad pilot · 5–10 salons</p>
-          <h2>Pool. Plan. Prosper.</h2>
+          <h2 data-i18n="classicalExtraBookings"></h2>
           <p>Three nearby salons share one artist route on peak wedding dates — no extra booking wasted.</p>
           <ul class="auth-points">
             <li><b>3 salons</b><span>one shared pool</span></li>
@@ -324,13 +348,14 @@
             <li><b>₹1,500</b><span>each salon in the demo split</span></li>
           </ul>
         </div>
+        <p class="classical-live-pool" id="authLivePool" role="status" aria-live="polite"></p>
         <p class="auth-honest">Demo seed is labelled illustration · no real payments yet</p>
       </div>
     </aside>
     <div class="auth-panel">
       <div class="auth-panel-inner">
         <p class="auth-kicker dark">Salon · Artist</p>
-        <h2 class="auth-title">Welcome to Muhurat Overflow</h2>
+        <h2 class="auth-title" data-i18n="classicalWelcomeBack"></h2>
         <p class="auth-sub">For salons with extra wedding bookings and freelance artists who want a full-day route. Login, join the Hyderabad pilot, or try the demo.</p>
         <div id="accountPanel" class="account-panel"></div>
         <div class="auth-tabs" role="tablist" aria-label="Account options">
@@ -341,8 +366,8 @@
 
         <div class="auth-tabpanel" role="tabpanel" id="authPanel-login" data-auth-panel="login" aria-labelledby="authTab-login">
           <div class="auth-role-cards" aria-label="Who is this for">
-            <button type="button" class="auth-role-card" data-role-choice="salon"><span class="auth-role-icon" aria-hidden="true">✦</span><b>Salon</b><small>Pool extra party-makeup bookings</small></button>
-            <button type="button" class="auth-role-card" data-role-choice="artist"><span class="auth-role-icon" aria-hidden="true">◆</span><b>Freelance Artist</b><small>One full-day route, three salons</small></button>
+            <button type="button" class="auth-role-card is-selected" data-role-choice="salon" aria-pressed="true"><span class="auth-role-icon" aria-hidden="true">✦</span><b>Salon</b><small>Pool extra party-makeup bookings</small></button>
+            <button type="button" class="auth-role-card" data-role-choice="artist" aria-pressed="false"><span class="auth-role-icon" aria-hidden="true">◆</span><b>Freelance Artist</b><small>One full-day route, three salons</small></button>
           </div>
           <form id="loginForm" class="auth-form">
             <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
@@ -381,7 +406,7 @@
               <label>Shop / artist name<input name="shopName" maxlength="80" placeholder="Glow Studio Hyderabad"></label>
             </div>
             <div class="pair">
-              <label>Day rate (₹)<input name="dayRate" type="number" min="1" value="6000"></label>
+              <label>Day rate (₹) — artists set their own rate<input name="dayRate" type="number" min="1" value="6000" required><small class="hint" data-i18n="artistRateOwn"></small></label>
               <label>Maps / Instagram proof<input name="proofLink" type="url" placeholder="https://www.instagram.com/yourshop"></label>
             </div>
             <label class="check"><input type="checkbox" name="whatsappOptIn"> WhatsApp updates opt-in (manual send only, no spam). Expect a message only about your pool, only if you tick this.</label>
@@ -399,6 +424,8 @@
           </section>
           <p class="hint" data-i18n="notifExpect"></p>
           <p class="hint">Demo is isolated sample data only — it never touches real salon or artist accounts.</p>
+          <p class="hint" data-i18n="demoRegisterNote"></p>
+          <button type="button" class="primary" data-register-real="1" data-i18n="registerRealAccount"></button>
         </div>
 
         <div class="auth-tabpanel" id="authPanel-claim" data-auth-panel="claim" aria-label="Owner account recovery" hidden>
@@ -468,7 +495,7 @@
             <option value="artist" data-i18n="typeArtist"></option>
           </select></label>
         <label><span data-i18n="dayRate"></span>
-          <input name="dayRate" type="number" min="1" value="6000" required></label>
+          <input name="dayRate" type="number" min="1" value="6000" required><small class="hint" data-i18n="artistRateOwn"></small></label>
       </div>
       <label><span data-i18n="proofLink"></span>
         <input name="proofLink" type="url" required placeholder="https://www.instagram.com/yourshop"></label>
@@ -509,6 +536,7 @@
       <button type="button" data-budget="40000" aria-pressed="false">₹40,000</button>
     </div>
     <button type="button" class="primary" id="findBtn" data-i18n="findBtn"></button>
+    <div id="findMap" aria-live="polite"></div>
     <ul id="findResults" class="vendors find-results"></ul>
     <h3 data-i18n="compareTitle"></h3>
     <div id="compareBox"><p class="hint" data-i18n="compareEmpty"></p></div>
@@ -541,11 +569,11 @@
     <p data-i18n="assumptionsText"></p>
   </section>
 </section>
-<section data-view="salon" id="view-salon" hidden>
+<section data-view="salon" id="view-salon" class="classical" data-classical="v2" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas" id="salonDash"><h2 data-i18n="salonDashTitle"></h2><p class="hint" data-i18n="salonDashSub"></p>
     <p class="hint" id="salonWho"></p><div id="salonAccount" class="account-panel"></div>
-    <div class="dash-grid summary-cards" id="salonSummary" aria-label="Salon summary"></div><h3>Route timeline</h3><div id="salonRouteTimeline"></div><h3>Payment tracking</h3><div id="salonPaymentTracking"></div><div class="live-panel" id="salonLive"></div><div class="chart-card"><h3 data-i18n="bookingGrowth"></h3><div id="salonChart" class="bar-chart" aria-label="Pool bookings chart"></div></div>
+    <div id="salonNotices"></div><div id="salonPoolSelector"></div><div id="salonAgenda" class="classical-agenda" aria-label="Salon agenda"></div><div class="dash-grid summary-cards" id="salonSummary" aria-label="Salon summary"></div><h3 data-i18n="classicalTravelRoute"></h3><div id="salonRouteTimeline"></div><h3 data-i18n="classicalLedger"></h3><div id="salonLedger" class="classical-ledger"></div><h3>Payment tracking</h3><div id="salonPaymentTracking"></div><div class="live-panel" id="salonLive"></div><div class="chart-card"><h3 data-i18n="bookingGrowth"></h3><div id="salonChart" class="bar-chart" aria-label="Pool bookings chart"></div></div>
     <p class="hint" data-i18n="demoCalcNote"></p>
     <div id="salonFeeApproval"></div>
     <h3 data-i18n="commitTitle"></h3><div id="salonCommit"></div>
@@ -560,11 +588,11 @@
     <h3 data-i18n="salonHistory"></h3><div id="salonHistory"></div>
   </section>
 </section>
-<section data-view="artist" id="view-artist" hidden>
+<section data-view="artist" id="view-artist" class="classical" data-classical="v2" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas" id="artistDash"><h2 data-i18n="artistDashTitle"></h2><p class="hint" data-i18n="artistDashSub"></p>
     <img loading="lazy" class="dash-photo" src="assets/artist-close.webp" alt="Makeup artist applying party makeup to a client"><div id="artistAccount" class="account-panel"></div><h3 data-i18n="artistRoutes"></h3>
-    <div class="dash-grid summary-cards" id="artistSummary" aria-label="Artist summary"></div><div id="artistOffer"></div><h3>Route timeline</h3><div id="artistRouteTimeline"></div><div class="live-panel" id="artistLive"></div>
+    <div id="artistRateProfile"></div><div id="artistPoolSelector"></div><div id="artistClassical" class="classical-artist" aria-label="Artist day route"></div><div class="dash-grid summary-cards" id="artistSummary" aria-label="Artist summary"></div><div id="artistOffer"></div><h3 data-i18n="classicalTravelRoute"></h3><div id="artistRouteTimeline"></div><div class="live-panel" id="artistLive"></div>
     <p class="hint" id="artistDashRoleNote" role="status"></p>
     <p class="error-banner" id="artistDashError" role="alert" hidden></p>
     <div class="hero-cta" id="artistDashActions" hidden>
@@ -579,13 +607,13 @@
     <h3 data-i18n="artistDates"></h3><p class="hint" data-i18n="artistDatesSub"></p>
   </section>
 </section>
-<section data-view="admin" id="view-admin" hidden>
+<section data-view="admin" id="view-admin" class="classical" data-classical="v2" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas" id="adminDash"><h2 data-i18n="adminDashTitle"></h2><p class="hint" data-i18n="adminDashSub"></p><div id="adminAccount" class="account-panel"></div>
     <div class="dash-grid" id="adminSummary"></div><div class="live-panel" id="adminLive"></div><div class="chart-card"><h3 data-i18n="platformGrowth"></h3><div id="adminChart" class="bar-chart" aria-label="Pool activity chart"></div></div>
     <div id="adminFeeApproval"></div>
     <h3 data-i18n="adminPools"></h3><div id="adminPools"></div>
-    <h3 data-i18n="adminVerify"></h3><div id="adminVerify"></div><h3>Payments, payouts and refunds</h3><div id="adminPayments"></div>
+    <h3 data-i18n="adminVerify"></h3><div id="adminVerify"></div><h3 data-i18n="classicalLedger"></h3><div id="adminLedger" class="classical-ledger"></div><h3>Payments, payouts and refunds</h3><div id="adminPayments"></div>
     <h3>WhatsApp notification queue (opt-in, manual send + retry)</h3><p class="hint" data-i18n="notifExpect"></p><p class="hint">Retry status only tracks manual sends. Nothing auto-sends; failed items stop after 3 attempts.</p><div id="adminNotifications"></div>
     <h3>Travel matching — estimate only</h3><p class="hint">Planning estimate, not live traffic. Check work time + travel estimate + 15 min buffer against the slot gap, then confirm salon locations.</p><div id="adminTravel"></div>
     <h3>Monitoring health</h3><div id="adminMonitoring"></div>
@@ -595,7 +623,7 @@
     <div class="hero-cta"><button type="button" data-go="vendor" data-i18n="reviewVerification"></button><button type="button" id="adminActivityBtn" data-i18n="viewActivity"></button><button type="button" id="adminSeedBtn" data-i18n="seed"></button><button type="button" class="ghost" id="adminResetBtn" data-i18n="reset"></button></div>
   </section>
 </section>
-<footer><p data-i18n="footerNote"></p></footer>
+<footer><p data-i18n="footerNote"></p><p class="footer-demo"><button type="button" data-judge-demo-footer data-i18n="judgeDemoFooter"></button></p></footer>
 </main>
 <button type="button" id="stickySummary" aria-label="Live pool status" aria-live="polite" aria-atomic="true"></button>
 <nav class="bottomnav" aria-label="Mobile">

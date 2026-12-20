@@ -68,7 +68,8 @@ test("P0 scheduled jobs release at 48h and remind once at 24h", () => {
   assert.deepEqual(runScheduledJobs(open, new Date("2026-12-23T00:00:00Z")).map((j) => j.type), ["pool_released_48h"]);
   assert.deepEqual(runScheduledJobs(open, new Date("2026-12-23T01:00:00Z")), []);
   const assigned = seeded();
-  addBooking(assigned, { ...base, vendorId: "demo-salon-c", vendor: "C", slot: "16:00", count: 2, pricePer: 5000 }, "c");
+  const assignedPool = addBooking(assigned, { ...base, vendorId: "demo-salon-c", vendor: "C", slot: "16:00", count: 2, pricePer: 5000 }, "c").pool;
+  respondAssignment(assigned, assignedPool.id, "priya", true); // accepted before invite timeout
   assert.deepEqual(runScheduledJobs(assigned, new Date("2026-12-24T00:00:00Z")).map((j) => j.type), ["route_reminder_24h"]);
   assert.deepEqual(runScheduledJobs(assigned, new Date("2026-12-24T02:00:00Z")), []);
 });
@@ -94,6 +95,10 @@ test("P0 Lambda handler runs the same booking flow and scheduler event", async (
   });
   assert.equal(booked.statusCode, 201);
   assert.equal(JSON.parse(booked.body).triggered, true);
+  await handler({
+    rawPath: "/api/accept", requestContext: { http: { method: "POST" } },
+    body: JSON.stringify({ poolId: JSON.parse(booked.body).pool.id, artistId: "priya" }),
+  });
   const tick = await handler({ source: "muhurat.scheduler", time: "2026-12-24T00:00:00Z" });
   assert.equal(JSON.parse(tick.body).jobs[0].type, "route_reminder_24h");
   const bad = await handler({ rawPath: "/api/bookings", requestContext: { http: { method: "POST" } }, body: "{bad" });

@@ -1,7 +1,10 @@
 # Muhurat Overflow — Winter Hacks 2026 submission write-up
 
-> **19 Dec 2026 consensus update (supersedes older numbers below):** supervised
-> pilot-ready workflow, not general production. Local tests **198/198**.
+> **20 Dec 2026 update (supersedes older numbers below; dated counts further
+> down are history):** supervised pilot-ready workflow, not general
+> production. Local tests **260/260** — local final build **not deployed
+> yet**; live site remains Amplify **9g03ws5rdo**, GitHub `e278da41` at
+> **224/224**.
 > Live now: pool, backup artist, fee approval, real Salon/Artist accounts and
 > labelled demo. Pending owner setup: OTP delivery, Razorpay gateway/real
 > settlement and WhatsApp auto-send are disabled until owner keys/setup.

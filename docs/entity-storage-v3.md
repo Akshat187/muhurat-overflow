@@ -76,7 +76,7 @@ what was verified, and what still needs Akshat approval. **Update 20 Dec 2026: L
 ## Honest limits — read before flipping anything
 
 1. **Dual mode live, snapshot still source of truth.** Frontend
-   deployment `9g03ws5rdo`; Lambda runs STORAGE_MODE=dual (224 tests).
+   deployment `9g03ws5rdo`; Lambda runs STORAGE_MODE=dual (224/224 at live deploy; local suite now 260/260, not deployed yet).
    Entity-only cutover has not happened.
 2. **GSI/TTL not on the live table.** Adding GSI1–GSI5 + TTL is an AWS
    table change needing Akshat approval + cost check (on-demand pilot

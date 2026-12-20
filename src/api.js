@@ -4,7 +4,7 @@
 import {
   CATEGORIES, RuleError, addBooking, cancelBooking, cancelPool, createStore, findVendors,
   approveRevisedFee, commitShare, payShareSimulation, recoverPool, setAvailability, joinVendor, parseChat, publicPool, publicVendor, respondAssignment,
-  reviewVendor, runScheduledJobs, seedDemoVendors,
+  reviewVendor, runScheduledJobs, seedDemoVendors, updateArtistDayRate,
 } from "./rules.js";
 import { audit, authenticate, createSession, ensureAuthStore, loginUser, logoutUser, publicUser, recoverProductionAdmin, registerUser, requireRole, requireUser } from "./auth.js";
 import { parseWithFallback } from "./aws-plan.js";
@@ -22,7 +22,7 @@ const POST_ROUTES = new Set([
   "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid",
   "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry", "/api/travel/match", "/api/admin/recover-production",
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
-  "/api/vendors", "/api/vendors/find", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability",
+  "/api/vendors", "/api/vendors/find", "/api/profile/day-rate", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability",
   "/api/jobs/run",
 ]);
 
@@ -48,11 +48,11 @@ export function createApi(options = {}) {
   const envOf = () => ({ ...process.env, ...(options.env || {}) });
 
   const artists = () => [
-    { id: "priya", name: "Priya (demo artist)", guaranteeFee: 4500, demo: true },
-    { id: "neha", name: "Neha (demo backup)", guaranteeFee: 4800, demo: true },
+    { id: "priya", name: "Priya (demo artist)", guaranteeFee: 4500, demo: true, rateLabel: "Demo example only — ₹4,500" },
+    { id: "neha", name: "Neha (demo backup)", guaranteeFee: 4800, demo: true, rateLabel: "Demo example only — ₹4,800" },
     ...[...store.vendors.values()]
       .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId)
-      .map((v) => ({ id: v.ownerUserId, userId: v.ownerUserId, vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate, demo: false })),
+      .map((v) => ({ id: v.ownerUserId, userId: v.ownerUserId, vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate, demo: false, rateLabel: "Artist-set pilot day rate" })),
   ];
   const state = (actor = null) => ({
     mode: (options.mode || "local").startsWith("aws") ? "live-aws" : "demo",
@@ -290,7 +290,7 @@ export function createApi(options = {}) {
         return ok(201, { ...result, state: state(actor) });
       }
       if (path === "/api/vendors/find")
-        return ok(200, { vendors: findVendors([...store.vendors.values()], { budget: Number(body.budget) || 0, area: body.area || "" }) });
+        return ok(200, { vendors: findVendors([...store.vendors.values()], { budget: Number(body.budget) || 0, area: body.area || "", lat: body.lat ?? null, lng: body.lng ?? null, viewerAuthenticated: !!actor }) });
       if (path === "/api/vendors") {
         if (!actor) rateLimit("vendorJoin", String(body.phone || "").replace(/\D/g, ""));
         let ownerUserId = null;
@@ -320,9 +320,16 @@ export function createApi(options = {}) {
         pushTrace(store, "chat_parsed", { source: parsed.source || "local-parser", slot: parsed.slot || null, count: parsed.count ?? null });
         return ok(200, parsed);
       }
+      if (path === "/api/profile/day-rate") {
+        requireRole(actor, ["artist"]);
+        const vendor = updateArtistDayRate(store, actor.id, body.dayRate);
+        audit(store, actor, "artist_day_rate_updated", vendor.id, { dayRate: vendor.dayRate });
+        return ok(200, { vendor, state: state(actor) });
+      }
       if (path === "/api/commit-share") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
-        const pool = commitShare(store, body.poolId, body.vendorId);
+        const pool = commitShare(store, body.poolId, body.vendorId,
+          { customerConsent: body.customerConsent === true });
         audit(store, actor, "share_committed", body.poolId, { vendorId: body.vendorId });
         return ok(200, pool);
       }

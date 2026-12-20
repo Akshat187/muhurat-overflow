@@ -15,9 +15,9 @@ test("T22 zero gap: work ending exactly at next slot start is blocked", () => {
   // 2 makeups x 90 min from 10:00 ends 13:00, next stop starts 13:00:
   // 0 min for travel + buffer, so it must never be accepted.
   const bookings = [
-    { slot: "10:00", count: 2, durationMins: 90, travelMins: 0 },
-    { slot: "13:00", count: 2, durationMins: 90, travelMins: 0 },
-    { slot: "16:00", count: 2, durationMins: 90, travelMins: 0 }];
+    { slot: "10:00", count: 2, durationMins: 90, travelMins: 0, vendor: "Salon A", vendorId: "demo-salon-a", area: "Sector 12", lat: 17.4156, lng: 78.4347 },
+    { slot: "13:00", count: 2, durationMins: 90, travelMins: 0, vendor: "Salon B", vendorId: "demo-salon-b", area: "Sector 12", lat: 17.4156, lng: 78.4347 },
+    { slot: "16:00", count: 2, durationMins: 90, travelMins: 0, vendor: "Salon C", vendorId: "demo-salon-c", area: "Sector 12", lat: 17.4156, lng: 78.4347 }];
   const c = routeConflict(bookings);
   assert.ok(c); assert.equal(c.fromSlot, "10:00"); assert.equal(c.slackMins, -16); // 1 min automatic travel + 15 buffer, zero gap
   // Even with zero travel declared, the 15 min buffer alone blocks zero gap.

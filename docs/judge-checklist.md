@@ -1,7 +1,10 @@
 # Judge / submission checklist — Muhurat Overflow
 
-> **19 Dec 2026 consensus update (supersedes older numbers below):** supervised
-> pilot-ready workflow, not general production. Local tests **198/198**.
+> **20 Dec 2026 update (supersedes older numbers below; dated counts further
+> down are history):** supervised pilot-ready workflow, not general
+> production. Local tests **260/260** — local final build **not deployed
+> yet**; live site remains Amplify **9g03ws5rdo**, GitHub `e278da41` at
+> **224/224**.
 > Live now: pool, backup artist, fee approval, real Salon/Artist accounts and
 > labelled demo. Pending owner setup: OTP delivery, Razorpay gateway/real
 > settlement and WhatsApp auto-send are disabled until owner keys/setup.
@@ -33,9 +36,10 @@ Last live verification: **18 Dec 2026**.
 - [ ] Vendor Join → Pending → admin Approve → ✓ Verified; pending cannot book
       (covered by tests; do one live click-through before submitting)
 - [x] English + Hindi toggle switches labels (covered by tests, 18 Dec 2026)
-- [ ] Repo public with latest code pushed — README is current (81/81,
-      deployment rx380yphj8); GitHub pushed Akshat187/muhurat-overflow
-- [x] Tests green: `npm test` 81/81 (commit `667c106`, 18 Dec 2026)
+- [ ] Repo public with latest code pushed — GitHub `e278da41` is 224/224,
+      live deployment 9g03ws5rdo; local final 260/260 not deployed/pushed yet
+- [x] Tests green locally: `npm test` 260/260 (20 Dec 2026, not deployed yet;
+      live/GitHub 224/224)
 - [ ] Demo video upload + incognito test — video made (2:21, 1080p,
       captions, workspace/your_files/muhurat-overflow-demo/) BEFORE the
       18 Dec night judge-UI deploy, so it shows the older design and not
@@ -69,7 +73,7 @@ sending, real vendor counts/ratings, Mehndi/DJ/etc. as live (they are
       ₹4,800 → Accept = ACCEPTED pending → Approve revised fee →
       CONFIRMED, refresh persisted, reseeded 4/6 (18 Dec 2026)
 - [x] Backup fee approval + INVITED/ACCEPTED/CONFIRMED + 3-salon cap +
-      concurrent last-seat + duplicate accept covered by tests (81/81)
+      concurrent last-seat + duplicate accept covered by tests (260/260 local)
 
 
 After hackathon: Hyderabad pilot with 5-10 salons, manual settlement first, then real auth/payments. Demo data labelled, Bedrock OFF, payment simulation only.

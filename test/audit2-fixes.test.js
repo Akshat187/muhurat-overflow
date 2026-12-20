@@ -28,7 +28,7 @@ function realPoolApi(options = {}) {
   api.handle("POST", `/api/vendors/${vendorId}/approve`, {}, auth(admin.token));
   const pool = api.handle("GET", "/api/state").body.pools[0];
   const booked = api.handle("POST", "/api/bookings",
-    { vendorId, date: "2026-12-26", area: "Banjara Hills", category: "party-makeup", slot: "10:00", count: 2, pricePer: 5000, _today: "2026-12-17" },
+    { vendorId, date: "2026-12-26", area: "Banjara Hills", category: "party-makeup", slot: "10:00", count: 2, pricePer: 5000, customerConsent: true, _today: "2026-12-17" },
     auth(salon.token));
   assert.equal(booked.status, 201, JSON.stringify(booked.body));
   const realPool = booked.body.pool;
@@ -37,7 +37,7 @@ function realPoolApi(options = {}) {
   const vendor2 = [...api.store.users.values()].find((u) => u.email === "salon2@x.in").vendorId;
   api.handle("POST", `/api/vendors/${vendor2}/approve`, {}, auth(admin.token));
   const booked2 = api.handle("POST", "/api/bookings",
-    { vendorId: vendor2, date: "2026-12-26", area: "Banjara Hills", category: "party-makeup", slot: "13:00", count: 2, pricePer: 5000, _today: "2026-12-17" },
+    { vendorId: vendor2, date: "2026-12-26", area: "Banjara Hills", category: "party-makeup", slot: "13:00", count: 2, pricePer: 5000, customerConsent: true, _today: "2026-12-17" },
     auth(salon2.token));
   assert.equal(booked2.status, 201, JSON.stringify(booked2.body));
   return { api, admin, salon, other, pool: realPool, demoPool: pool };

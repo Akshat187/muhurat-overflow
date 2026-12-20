@@ -127,7 +127,7 @@ test("fourth salon blocked; existing salon cannot exceed slot; idempotent retry"
   assert.equal(api.handle("POST", `/api/vendors/${fourth}/approve`, {}, adminHeaders).status, 200);
   const book = (vendorId, count, key, headers = {}) => api.handle("POST", "/api/bookings", {
     vendorId, date: "2026-12-25", area: "Sector 12", category: "party-makeup",
-    slot: "16:00", count, pricePer: 5000, idempotencyKey: key,
+    slot: "16:00", count, pricePer: 5000, customerConsent: true, idempotencyKey: key,
   }, headers);
   assert.equal(book(third, 1, "third-1").status, 201);
   const blocked = book(fourth, 1, "fourth-1", { authorization: `Bearer ${fourthAccount.token}` });

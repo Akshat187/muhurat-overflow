@@ -23,7 +23,7 @@ TEST_SUMMARY="$(grep -E '^ℹ (tests|pass|fail) ' "$TEST_LOG" | tr '\n' ' ' || t
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/frontend" "$OUT_DIR/lambda/src"
 
-cp public/index.html public/style.css public/app.js public/i18n.js public/config.js public/demo-engine.js "$OUT_DIR/frontend/"
+cp public/index.html public/style.css public/app.js public/i18n.js public/config.js public/demo-engine.js public/google-map.js public/classical-state.js "$OUT_DIR/frontend/"
 mkdir -p "$OUT_DIR/frontend/assets" && cp public/assets/*.webp "$OUT_DIR/frontend/assets/"
 if [[ -n "$API_BASE" ]]; then
   printf 'window.MUHURAT_API_BASE = "%s";\n' "${API_BASE%/}" > "$OUT_DIR/frontend/config.js"

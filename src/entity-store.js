@@ -435,7 +435,7 @@ export function entityItemsToStore(items) {
       slot: item.slot, startTime: item.startTime, endTime: item.endTime,
       count: item.count, pricePer: item.pricePerInr, durationMins: item.durationMins,
       travelMins: null, travelSource: item.travelSource, bufferMins: item.bufferMins,
-      lat: item.lat, lng: item.lng, coordSource: item.coordSource, area: item.area,
+      lat: item.lat, lng: item.lng, coordSource: item.coordSource, coordArea: item.extra?.coordArea || item.area, area: item.area,
       routeTravelLegs: clone(item.routeTravelLegs || []) }, item));
   }
   for (const item of byType("ASSIGNMENT"))

@@ -137,7 +137,12 @@ export function registerUser(store, input, actor = null, env = process.env) {
         area: data.area,
         phone: data.phone,
         type: data.role,
-        dayRate: Number(input.dayRate || (data.role === "artist" ? 4500 : 6000)),
+        dayRate: data.role === "artist"
+          ? (() => { const rate = Number(input.dayRate);
+              if (!Number.isInteger(rate) || rate <= 0)
+                throw new RuleError("BAD_RATE", "Artists must set their own day rate; the ₹4,500 demo rate is example only");
+              return rate; })()
+          : Number(input.dayRate || 6000),
         proofLink: clean(input.proofLink, 300), lat: input.lat ?? null, lng: input.lng ?? null,
         ownerUserId: id,
       });

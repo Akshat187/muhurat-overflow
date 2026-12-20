@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createStore, seedDemoVendors, joinVendor, reviewVendor, addBooking, publicVendor, maskPhone } from "../src/rules.js";
 const app = { shopName: "Glow Studio", ownerName: "Riya", area: "Sector 12", phone: "9812345678", type: "salon", workType: "party-makeup", dayRate: 6000, proofLink: "https://www.instagram.com/glow" };
-const booking = { date: "2026-12-25", area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000, _today: "2026-12-17" };
+const booking = { date: "2026-12-25", area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000, customerConsent: true, _today: "2026-12-17" };
 test("join vendor starts pending, phone masked, no verified badge", () => {
   const s = seedDemoVendors(createStore());
   const v = joinVendor(s, app);

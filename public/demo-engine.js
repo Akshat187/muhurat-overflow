@@ -8,8 +8,8 @@
 // Rules decide money/assignment here too; nothing is faked as live AWS.
 const SLOTS = ["10:00", "13:00", "16:00"];
 const ARTISTS = [
-  { id: "priya", name: "Priya (demo artist)", area: "Sector 12", guaranteeFee: 4500 },
-  { id: "neha", name: "Neha (demo backup)", area: "Sector 12", guaranteeFee: 4800 },
+  { id: "priya", name: "Priya (demo artist)", area: "Sector 12", guaranteeFee: 4500, demo: true, rateLabel: "Demo example only — ₹4,500" },
+  { id: "neha", name: "Neha (demo backup)", area: "Sector 12", guaranteeFee: 4800, demo: true, rateLabel: "Demo example only — ₹4,800" },
 ];
 const SERVICES = {
   booking_added: "Demo engine (browser) — same rules as Lambda",
@@ -59,10 +59,22 @@ export function createDemoApi() {
     if (!pool) return null;
     const total = counter();
     const cutoff = new Date(pool.date + "T00:00:00Z"); cutoff.setUTCHours(cutoff.getUTCHours() - 48);
-    return { ...pool, counter: total, threshold: 6, seatsLeft: Math.max(0, 6 - total),
+    return { ...pool, notices: pool.notices || [], releasedAt: pool.releasedAt || null,
+      unfilledReason: pool.unfilledReason || null,
+      bookings: pool.bookings.map((b) => ({ ...b, consentSlipText: b.customerConsent
+        ? ["Muhurat Overflow — customer consent slip",
+          "Customer consent: I confirm my customer agreed that a verified pooled artist may do this makeup at my salon; my salon remains responsible for the customer booking.",
+          `Salon: ${b.vendor}`, `Pool: ${pool.date} · ${pool.area} · ${b.slot} · ${b.count} party makeup booking(s)`,
+          `Consent recorded: ${b.customerConsentAt || "not recorded"}`,
+          "No customer name or phone is stored in this slip."].join("\n") : null })),
+      counter: total, threshold: 6, seatsLeft: Math.max(0, 6 - total),
       openSlots: SLOTS.filter((s) => pool.bookings.filter((x) => x.slot === s).reduce((n, x) => n + x.count, 0) < 2),
       cutoffAt: cutoff.toISOString(), timeline: ["open", "assigned", "confirmed"],
-      routeLegs: pool.bookings.slice(0,-1).map((a,i)=>{const b=pool.bookings[i+1];const rad=d=>d*Math.PI/180,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng);const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2;const km=Math.round(6371*2*Math.asin(Math.sqrt(h))*10)/10;return{fromVendor:a.vendor,toVendor:b.vendor,travelMins:Math.max(1,Math.ceil(km/25*60)),distanceKm:km,travelSource:"area-coordinates-fallback"};}) };
+      routeLegs: pool.bookings.slice(0,-1).map((a,i)=>{const b=pool.bookings[i+1];
+        if([a.lat,a.lng,b.lat,b.lng].some(x=>x===null||x===undefined))
+          return{fromVendor:a.vendor,toVendor:b.vendor,travelMins:null,distanceKm:null,travelSource:"unknown-location",needsManualVerification:true,latestDepartureTime:null};
+        const rad=d=>d*Math.PI/180,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng);const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2;const km=Math.round(6371*2*Math.asin(Math.sqrt(h))*10)/10;const travel=Math.max(1,Math.ceil(km/25*60));const buffer=Math.max(Number(a.bufferMins??15),Number(b.bufferMins??15),15);
+        return{fromVendor:a.vendor,toVendor:b.vendor,travelMins:travel,distanceKm:km,travelSource:"area-coordinates-fallback",latestDepartureTime:minsTime(timeMins(b.startTime||b.slot)-travel-buffer)};}) };
   };
   const state = () => ({
     pools: pool ? [pubPool()] : [],
@@ -86,7 +98,7 @@ export function createDemoApi() {
       area: "Sector 12", phone: "9800000001", type: "salon", workType: "party-makeup", dayRate: 6000,
       proofLink: "https://www.instagram.com/", status: "pending", demo: true });
     pool = { id: "2026-12-25|sector 12|party-makeup", date: "2026-12-25", area: "Sector 12",
-      category: "party-makeup", bookings: [], commitments: [], ledger: [], status: "open", assignment: null, triggerCount: 0 };
+      category: "party-makeup", bookings: [], commitments: [], ledger: [], notices: [], status: "open", assignment: null, triggerCount: 0 };
     addBooking({ vendorId: "demo-salon-a", slot: "10:00", count: 2, pricePer: 5000, date: pool.date, area: pool.area }, "seed-a");
     addBooking({ vendorId: "demo-salon-b", slot: "13:00", count: 2, pricePer: 5000, date: pool.date, area: pool.area }, "seed-b");
   }
@@ -108,7 +120,12 @@ export function createDemoApi() {
     }));
     const previousFee = previous ? previous.guaranteeFee : null;
     const feeApprovalRequired = previousFee !== null && artist.guaranteeFee > previousFee;
+    const invitedAt = new Date();
     return { artist, status: "awaiting_accept", phase: "INVITED", route, split, splitFrozen: true, guaranteeFee: artist.guaranteeFee, rejectedBy: [],
+      invitedAt: invitedAt.toISOString(),
+      inviteExpiresAt: new Date(Math.min(invitedAt.getTime() + 12 * 3600e3,
+        Math.max(invitedAt.getTime() + 3600e3, new Date(pool.date + "T00:00:00Z").getTime() - 12 * 3600e3))).toISOString(),
+      inviteTimeoutHours: 12, artistRateSource: "demo_example_only",
       payments: split.map((x) => ({ vendor: x.vendor, vendorId: x.vendorId, amount: x.feeShare, status: "PENDING_SIMULATION", simulation: true })),
       feeApprovalRequired,
       feeApproval: { required: feeApprovalRequired, approved: !feeApprovalRequired, previousFee,
@@ -121,7 +138,9 @@ export function createDemoApi() {
   const minsTime=(m)=>`${String(Math.floor(m/60)).padStart(2,"0")}:${String(m%60).padStart(2,"0")}`;
   function assertRouteFeasible(bookings) {
     const stops=[...bookings].map(b=>{const start=timeMins(b.startTime||b.slot);const work=b.count*Number(b.durationMins||60);return {...b,start,end:start+work,work};}).sort((a,b)=>a.start-b.start);
-    for(let i=0;i<stops.length-1;i++){const a=stops[i],b=stops[i+1];let travel=15;
+    for(let i=0;i<stops.length-1;i++){const a=stops[i],b=stops[i+1];let travel=0;
+      if(a.vendorId!==b.vendorId&&[a.lat,a.lng,b.lat,b.lng].some(x=>x===null||x===undefined))
+        throw err("ROUTE_LOCATION_UNKNOWN",`Route needs manual verification — salon location unknown for ${a.vendor} → ${b.vendor}. Add salon coordinates; travel is not guessed.`);
       if([a.lat,a.lng,b.lat,b.lng].every(x=>x!==null&&x!==undefined)){const rad=d=>d*Math.PI/180,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng);const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2;travel=Math.ceil(6371*2*Math.asin(Math.sqrt(h))/25*60);}
       const buffer=Math.max(Number(a.bufferMins??15),Number(b.bufferMins??15),15),earliest=a.end+travel+buffer;
       if(b.start<earliest) throw err("ROUTE_TOO_TIGHT",`Route too tight — impossible route ${minsTime(a.start)}–${minsTime(a.end)} at ${a.vendor} → next starts ${minsTime(b.start)} at ${b.vendor}: need ${travel} min travel + ${buffer} min buffer, earliest possible start ${minsTime(earliest)} (short by ${earliest-b.start} min). Move the appointment later or reduce duration/travel.`);}
@@ -143,7 +162,7 @@ export function createDemoApi() {
       if (pool && counter() > 0 && pool.status === "open" && (pool.date !== b.date))
         throw err("BAD_DATE", "Demo pool is for 25 Dec 2026, Sector 12");
       pool = { id: `${b.date}|${String(b.area).trim().toLowerCase()}|party-makeup`, date: b.date,
-        area: String(b.area).trim(), category: "party-makeup", bookings: [], commitments: [], ledger: [], status: "open", assignment: null, triggerCount: 0 };
+        area: String(b.area).trim(), category: "party-makeup", bookings: [], commitments: [], ledger: [], notices: [], status: "open", assignment: null, triggerCount: 0 };
     }
     if (pool.status !== "open") throw err("POOL_CLOSED", `Pool is ${pool.status}`);
     const salonIds = new Set(pool.bookings.map((x) => x.vendorId || x.vendor));
@@ -154,7 +173,10 @@ export function createDemoApi() {
       throw err("SLOT_FULL", `${b.slot} slot full (${slotUsed}/2). Pick another slot — one artist cannot be in two salons at once.`);
     if (counter() + b.count > 6) throw err("OVER_THRESHOLD", `Only ${6 - counter()} places left in this pool`);
     assertRouteFeasible([...pool.bookings, b]);
-    pool.bookings.push({ vendor: v.shopName, vendorId: v.id, slot: b.slot, startTime:b.startTime,endTime:b.endTime,count: b.count, pricePer: b.pricePer, durationMins: b.durationMins, travelMins: null, travelSource:"area-coordinates-fallback",bufferMins:b.bufferMins,lat:b.lat,lng:b.lng });
+    pool.bookings.push({ vendor: v.shopName, vendorId: v.id, slot: b.slot, startTime:b.startTime,endTime:b.endTime,count: b.count, pricePer: b.pricePer, durationMins: b.durationMins, travelMins: null, travelSource:"area-coordinates-fallback",bufferMins:b.bufferMins,lat:b.lat,lng:b.lng,
+      customerConsent: b.customerConsent === true,
+      customerConsentAt: b.customerConsent === true ? new Date().toISOString() : null,
+      customerConsentVersion: b.customerConsent === true ? "customer-consent-v1" : null });
     push("booking_added", { pool: pool.id, counter: `${counter()}/6` });
     let triggered = false;
     if (counter() === 6 && pool.triggerCount === 0) {
@@ -165,6 +187,19 @@ export function createDemoApi() {
     const result = { pool: pubPool(), triggered };
     if (key) idem.set(key, result);
     return result;
+  }
+  function markUnfilled(reason) {
+    const a = pool.assignment || {};
+    pool.status = "unfilled"; pool.releasedAt = new Date().toISOString(); pool.unfilledReason = reason;
+    pool.assignment = { ...a, artist: null, lastArtist: a.artist || null,
+      status: "unfilled", phase: "UNFILLED", unfilledReason: reason,
+      payments: (a.payments || []).map((x) => ({ ...x,
+        status: x.status === "PAID_SIMULATION" ? "REFUND_PENDING_SIMULATION" : "REFUND_PENDING" })) };
+    pool.notices = pool.notices || [];
+    pool.notices.push({ id: `${pool.id}:pool_unfilled`, type: "pool_unfilled", channel: "in_app",
+      at: pool.releasedAt, poolId: pool.id,
+      message: "No artist could take this pool. The pool is unfilled/released, not confirmed. Any submitted payment is refund-pending; arrange customer cover or join another pool." });
+    push("pool_unfilled", { pool: pool.id, reason });
   }
   function parseChat(text) {
     const t = " " + String(text || "").toLowerCase() + " ";
@@ -208,8 +243,13 @@ export function createDemoApi() {
         if (path === "/api/parse") return { status: 200, body: parseChat(body.text || "") };
         if (path === "/api/commit-share") {
           if (pool.status !== "open") throw err("POOL_CLOSED", "Pool already locked — commitment is taken before lock");
-          if (!pool.bookings.some((x) => (x.vendorId || x.vendor) === body.vendorId))
+          const mine = pool.bookings.filter((x) => (x.vendorId || x.vendor) === body.vendorId);
+          if (!mine.length)
             throw err("NOT_IN_POOL", "Only a salon in this pool can commit its share");
+          if (!mine.every((x) => x.customerConsent) && body.customerConsent !== true)
+            throw err("CUSTOMER_CONSENT_REQUIRED", "Customer consent is required before committing: confirm your customer agreed that a verified pooled artist may do this makeup at your salon.");
+          if (!mine.every((x) => x.customerConsent))
+            for (const b of mine) { b.customerConsent = true; b.customerConsentAt = new Date().toISOString(); b.customerConsentVersion = "customer-consent-v1"; }
           pool.commitments = pool.commitments || [];
           if (!pool.commitments.includes(body.vendorId)) {
             pool.commitments.push(body.vendorId);
@@ -264,7 +304,7 @@ export function createDemoApi() {
             if (backup) { const rejectedBy = a.rejectedBy; pool.assignment = buildAssignment(backup, a); pool.assignment.rejectedBy = rejectedBy;
               push("backup_reassigned", { pool: pool.id, artist: backup.id });
               if (pool.assignment.feeApprovalRequired) push("fee_approval_required", { pool: pool.id, artist: backup.id }); }
-            else { a.status = "unfilled"; a.phase = "UNFILLED"; pool.status = "unfilled"; }
+            else markUnfilled("all_artists_rejected");
           }
           return { status: 200, body: pubPool() };
         }
@@ -295,6 +335,22 @@ export function createDemoApi() {
           push("artist_availability_updated", { artist: body.artistId });
           return { status: 200, body: { artistId: body.artistId, date: body.date, slots: availability[body.artistId][body.date], state: state() } };
         }
+        if (path === "/api/jobs/run") {
+          const now = body.now ? new Date(body.now) : new Date();
+          const jobs = [];
+          const a = pool?.assignment;
+          if (pool?.status === "assigned" && a?.status === "awaiting_accept" && a.artist &&
+              a.inviteExpiresAt && now >= new Date(a.inviteExpiresAt)) {
+            const timedOut = a.artist.id;
+            a.rejectedBy = [...new Set([...(a.rejectedBy || []), timedOut])];
+            const backup = ARTISTS.find((x) => !a.rejectedBy.includes(x.id));
+            if (backup) { const rejectedBy = a.rejectedBy; pool.assignment = buildAssignment(backup, a); pool.assignment.rejectedBy = rejectedBy;
+              jobs.push({ type: "artist_invite_timeout_backup", pool: pool.id, artist: timedOut, backup: backup.id }); }
+            else { markUnfilled("all_artists_rejected_or_timed_out");
+              jobs.push({ type: "pool_unfilled_artist_timeout", pool: pool.id, artist: timedOut }); }
+          }
+          return { status: 200, body: { jobs, state: state() } };
+        }
         if (path === "/api/vendors") {
           const phone = String(body.phone || "").replace(/[\s-]/g, "");
           if (String(body.shopName || "").trim().length < 2) throw err("BAD_SHOP", "Shop / artist name required");
@@ -322,11 +378,17 @@ export function createDemoApi() {
         }
         if (path === "/api/vendors/find") {
           const want = String(body.area || "").trim().toLowerCase();
+          const hasCoords = Number.isFinite(Number(body.lat)) && Number.isFinite(Number(body.lng)) && body.lat != null && body.lng != null;
+          const distKm = (v) => { if (!hasCoords || v.lat == null || v.lng == null) return null;
+            const rad=d=>d*Math.PI/180,dLat=rad(v.lat-body.lat),dLng=rad(v.lng-body.lng);
+            const h=Math.sin(dLat/2)**2+Math.cos(rad(body.lat))*Math.cos(rad(v.lat))*Math.sin(dLng/2)**2;
+            return Math.round(6371*2*Math.asin(Math.sqrt(h))*10)/10; };
           const found = [...vendors.values()]
             .filter((v) => v.status === "approved" || v.status === "demo")
             .filter((v) => v.dayRate > 0 && (!body.budget || v.dayRate <= Number(body.budget)))
-            .filter((v) => !want || v.area.toLowerCase().includes(want) || want.includes(v.area.toLowerCase()))
-            .sort((a, b) => a.dayRate - b.dayRate).map(pubVendor);
+            .filter((v) => hasCoords || !want || v.area.toLowerCase().includes(want) || want.includes(v.area.toLowerCase()))
+            .map((v) => ({ ...pubVendor(v), distanceKm: distKm(v), contactAvailable: false }))
+            .sort((a, b) => hasCoords ? ((a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9) || a.dayRate - b.dayRate) : a.dayRate - b.dayRate);
           return { status: 200, body: { vendors: found } };
         }
         return { status: 404, body: { error: "NOT_FOUND", message: "Route not found" } };

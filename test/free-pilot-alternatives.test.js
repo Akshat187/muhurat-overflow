@@ -79,7 +79,7 @@ test("SMTP email OTP via injected transport; failure invalidates code", async ()
   const api = createApi({ env, smtpSend: async (mail) => { sentMail = mail; return { ok: true, ref: "smtp-1" }; } });
   api.handle("POST", "/api/auth/register",
     { role: "artist", name: "Artist", email: "artist@example.com", phone: "9813333333",
-      area: "Madhapur", shopName: "Artist", proofLink: "https://example.com/artist", password: "password123" });
+      area: "Madhapur", shopName: "Artist", dayRate: 7000, proofLink: "https://example.com/artist", password: "password123" });
   const req = await api.handleAsync("POST", "/api/auth/otp/request",
     { channel: "email", email: "artist@example.com", purpose: "login" });
   assert.equal(req.body.delivery, "smtp_email_sent");
@@ -89,7 +89,7 @@ test("SMTP email OTP via injected transport; failure invalidates code", async ()
   const failing = createApi({ env, smtpSend: async () => ({ ok: false }) });
   failing.handle("POST", "/api/auth/register",
     { role: "artist", name: "Artist", email: "artist@example.com", phone: "9813333333",
-      area: "Madhapur", shopName: "Artist", proofLink: "https://example.com/artist", password: "password123" });
+      area: "Madhapur", shopName: "Artist", dayRate: 7000, proofLink: "https://example.com/artist", password: "password123" });
   const bad = await failing.handleAsync("POST", "/api/auth/otp/request",
     { channel: "email", email: "artist@example.com", purpose: "login" });
   assert.equal(bad.body.sent, false);

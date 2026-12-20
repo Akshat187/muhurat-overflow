@@ -42,7 +42,7 @@ const corsPreflight = () => ({
 export const MUTATING = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/otp/request", "/api/auth/otp/verify", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid", "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry",
   "/api/admin/claim-production", "/api/admin/recover-production", "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
-  "/api/vendors", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
+  "/api/vendors", "/api/profile/day-rate", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);
 export const isMutating = (method, path) =>
   method === "POST" && (MUTATING.has(path) || /^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path));
@@ -63,7 +63,7 @@ export const sessionKey = (v, scope = "demo") => {
 export function chooseSnapshotScope(method, path, headers = {}, body = {}, scheduled = false) {
   const h = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k).toLowerCase(), v]));
   if (scheduled || h.authorization) return "production";
-  if (/^\/api\/(auth|admin|payments|payouts|notifications)\//.test(path)) return "production";
+  if (/^\/api\/(auth|admin|payments|payouts|notifications|profile)\//.test(path)) return "production";
   if (/^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path)) return "production";
   if (path === "/api/vendors" && method === "POST") return "production"; // real application, admin must see it
   if (path === "/api/vendors/find") return "production";

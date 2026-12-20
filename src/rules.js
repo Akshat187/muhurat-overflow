@@ -15,6 +15,87 @@ export const ARTISTS = [
   { id: "neha", name: "Neha (demo backup)", area: "Sector 12", guaranteeFee: 4800 },
 ];
 export const DEMO_SLOTS = ["10:00", "13:00", "16:00"];
+export const ARTIST_INVITE_TIMEOUT_HOURS = 12;
+export const CUSTOMER_CONSENT_VERSION = "customer-consent-v1";
+export const CUSTOMER_CONSENT_TEXT = "Customer consent: I confirm my customer agreed that a verified pooled artist may do this makeup at my salon; my salon remains responsible for the customer booking.";
+export const poolCutoffAt = (pool) => new Date(new Date(pool.date + "T00:00:00Z").getTime() - 48 * 3600e3);
+export function consentSlipText(pool, booking) {
+  return [
+    "Muhurat Overflow — customer consent slip",
+    CUSTOMER_CONSENT_TEXT,
+    `Salon: ${booking.vendor}`,
+    `Pool: ${pool.date} · ${pool.area} · ${booking.slot} · ${booking.count} party makeup booking(s)`,
+    `Consent recorded: ${booking.customerConsentAt || "not recorded"}`,
+    "No customer name or phone is stored in this slip.",
+  ].join("\n");
+}
+export function addPoolNotice(store, pool, type, message, now = new Date()) {
+  pool.notices ||= [];
+  const notice = { id: `${pool.id}:${type}:${pool.notices.length + 1}`, type, message,
+    at: now.toISOString(), poolId: pool.id, channel: "in_app" };
+  if (!pool.notices.some((x) => x.type === type && x.message === message)) pool.notices.push(notice);
+  // Real salon owners also get an in-app notification record. This is not
+  // WhatsApp/SMS and needs no opt-in because it stays inside their account.
+  store.notifications ||= [];
+  for (const booking of pool.bookings || []) {
+    if (!booking.ownerUserId) continue;
+    const id = `inapp-${pool.id}-${type}-${booking.ownerUserId}`;
+    if (!store.notifications.some((x) => x.id === id))
+      store.notifications.push({ id, userId: booking.ownerUserId, role: "salon",
+        channel: "in_app", template: type, message, target: pool.id,
+        status: "in_app_unread", attempts: 0, maxAttempts: 0,
+        createdAt: now.toISOString(), sentAt: null });
+  }
+  return notice;
+}
+export function markPaymentsRefundPending(store, pool, reason, now = new Date()) {
+  const at = now.toISOString();
+  for (const payment of pool.assignment?.payments || []) {
+    if (["PAID_SIMULATION", "PENDING_SIMULATION"].includes(payment.status)) {
+      payment.previousStatus = payment.status;
+      payment.status = payment.status === "PAID_SIMULATION" ? "REFUND_PENDING_SIMULATION" : "REFUND_PENDING";
+      payment.refundPendingAt = at; payment.refundReason = reason;
+    }
+  }
+  for (const payment of store.payments || []) {
+    if (payment.poolId !== pool.id) continue;
+    if (["paid_manual_upi", "manual_upi_pending_verification", "paid", "captured"].includes(payment.status)) {
+      payment.previousStatus = payment.status;
+      payment.status = "refund_pending";
+      payment.seatStatus = "released_refund_pending";
+      payment.refundPendingAt = at; payment.refundReason = reason;
+      payment.message = "Pool could not be completed. This payment is refund-pending; admin must refund manually and record the refund UTR.";
+      store.refunds ||= [];
+      if (!store.refunds.some((x) => x.paymentId === payment.id && x.status === "refund_pending"))
+        store.refunds.push({ id: `refund-${payment.id}`, paymentId: payment.id,
+          poolId: pool.id, vendorId: payment.vendorId, amount: payment.amount,
+          amountPaise: payment.amountPaise ?? payment.amount * 100,
+          status: "refund_pending", reason, createdAt: at });
+    }
+  }
+}
+export function markPoolUnfilled(store, pool, reason, now = new Date()) {
+  const previous = pool.assignment || {};
+  pool.status = "unfilled";
+  pool.releasedAt = now.toISOString();
+  pool.unfilledReason = reason;
+  pool.assignment = { ...previous,
+    artist: null,
+    lastArtist: previous.artist || previous.lastArtist || null,
+    status: "unfilled", phase: "UNFILLED",
+    rejectedBy: [...(previous.rejectedBy || [])],
+    split: previous.split || [], payments: previous.payments || [],
+    guaranteeFee: previous.guaranteeFee ?? CATEGORIES[pool.category].guaranteeFee,
+    feeApprovalRequired: false,
+    feeApproval: previous.feeApproval || { required: false, approved: true, previousFee: null,
+      newFee: previous.guaranteeFee ?? CATEGORIES[pool.category].guaranteeFee, previousSplit: [], approvedBy: [] },
+    unfilledReason: reason, unfilledAt: now.toISOString() };
+  markPaymentsRefundPending(store, pool, reason, now);
+  addPoolNotice(store, pool, "pool_unfilled",
+    "No artist could take this pool. The pool is unfilled/released, not confirmed. Any submitted payment is refund-pending; arrange customer cover or join another pool.", now);
+  pushTrace(store, "pool_unfilled", { pool: pool.id, reason });
+  return pool.assignment;
+}
 export function defaultAvailability() {
   return { priya: { "2026-12-25": [...DEMO_SLOTS] }, neha: { "2026-12-25": [...DEMO_SLOTS] } };
 }
@@ -152,7 +233,8 @@ export const AREA_COORDS = {
 export function coordsFor(area, lat, lng) {
   if (lat!==null&&lat!==undefined&&lat!==""&&lng!==null&&lng!==undefined&&lng!==""&&Number.isFinite(Number(lat))&&Number.isFinite(Number(lng)))
     return { lat:Number(lat), lng:Number(lng), source:"salon-coordinates" };
-  const c=AREA_COORDS[String(area||"").trim().toLowerCase()]||AREA_COORDS.hyderabad;
+  const c=AREA_COORDS[String(area||"").trim().toLowerCase()];
+  if(!c) return { lat:null, lng:null, source:"unknown-location" };
   return { lat:c[0], lng:c[1], source:"area-coordinates-fallback" };
 }
 export const timeMins = (t) => Number(String(t).slice(0,2))*60 + Number(String(t).slice(3,5)||0);
@@ -164,7 +246,13 @@ export function appointmentInterval(b) {
   return { startTime, startMins, workMins, endMins: startMins + workMins, endTime: minsTime(startMins + workMins) };
 }
 function coordTravelMins(a,b) {
-  const ca=coordsFor(a.area,a.lat,a.lng), cb=coordsFor(b.area,b.lat,b.lng);
+  if((a.vendorId&&a.vendorId===b.vendorId)||(!a.vendorId&&a.vendor&&a.vendor===b.vendor))
+    return { travelMins:0, distanceKm:0, source:"same-salon" };
+  if(a.coordSource==="unknown-location"||b.coordSource==="unknown-location")
+    return { travelMins:null, distanceKm:null, source:"unknown-location", needsManualVerification:true };
+  const ca=coordsFor(a.coordArea||a.area,a.lat,a.lng), cb=coordsFor(b.coordArea||b.area,b.lat,b.lng);
+  if(ca.lat===null||cb.lat===null)
+    return { travelMins:null, distanceKm:null, source:"unknown-location", needsManualVerification:true };
   const rad=d=>d*Math.PI/180, dLat=rad(cb.lat-ca.lat), dLng=rad(cb.lng-ca.lng);
   const h=Math.sin(dLat/2)**2+Math.cos(rad(ca.lat))*Math.cos(rad(cb.lat))*Math.sin(dLng/2)**2;
   const km=6371*2*Math.asin(Math.sqrt(h));
@@ -182,11 +270,15 @@ export function routeLegs(bookings) {
     const auto=overrides.get(`${a.vendorId}|${b.vendorId}`)||coordTravelMins(a,b);
     const travelMins=auto.travelMins;
     const bufferMins=Math.max(Number(a.bufferMins??15),Number(b.bufferMins??15),15);
-    const earliestStartMins=a.endMins+travelMins+bufferMins;
+    const unknown=travelMins===null||travelMins===undefined;
+    const earliestStartMins=unknown?null:a.endMins+travelMins+bufferMins;
     legs.push({fromSlot:a.slot,toSlot:b.slot,fromVendor:a.vendor,toVendor:b.vendor,fromVendorId:a.vendorId||null,toVendorId:b.vendorId||null,
       startTime:a.startTime,endTime:a.endTime,nextStartTime:b.startTime,workMins:a.workMins,
-      travelMins,bufferMins,gapMins:b.startMins-a.startMins,slackMins:b.startMins-earliestStartMins,
-      earliestStartTime:minsTime(earliestStartMins),distanceKm:auto.distanceKm??null,
+      travelMins:unknown?null:travelMins,bufferMins,gapMins:b.startMins-a.startMins,
+      slackMins:unknown?null:b.startMins-earliestStartMins,
+      earliestStartTime:unknown?null:minsTime(earliestStartMins),
+      latestDepartureTime:unknown?null:minsTime(b.startMins-travelMins-bufferMins),
+      needsManualVerification:unknown,distanceKm:auto.distanceKm??null,
       travelSource:auto.source,durationMins:Number(a.durationMins||60)});
   }
   return legs;
@@ -195,6 +287,9 @@ export function routeConflict(bookings) {
   return routeLegs(bookings).find(l=>l.slackMins<0)||null;
 }
 export function assertRouteFeasible(bookings) {
+  const unknown=routeLegs(bookings).find(l=>l.needsManualVerification);
+  if(unknown) throw new RuleError("ROUTE_LOCATION_UNKNOWN",
+    `Route needs manual verification — salon location unknown for ${unknown.fromVendor} → ${unknown.toVendor}. Add salon coordinates or a recognised Hyderabad area; travel is not guessed from a default city centre, so this route cannot be confirmed yet.`);
   const c=routeConflict(bookings);
   if(c) throw new RuleError("ROUTE_TOO_TIGHT",
     `Route too tight — impossible route ${c.startTime}–${c.endTime} at ${c.fromVendor} → next starts ${c.nextStartTime} at ${c.toVendor}: need ${c.travelMins} min travel + ${c.bufferMins} min buffer, earliest possible start ${c.earliestStartTime} (short by ${-c.slackMins} min). Move the appointment later or reduce makeup duration. Travel was calculated automatically (${c.travelSource}), not guessed.`);
@@ -204,6 +299,7 @@ const bookingFingerprint = (b) => JSON.stringify({
   vendorId: b.vendorId || null, vendor: b.vendor || null, date: b.date, area: b.area,
   category: b.category, slot: b.slot, count: b.count, pricePer: b.pricePer,
   durationMins: Number(b.durationMins || 60), startTime:b.startTime||b.slot, bufferMins:Number(b.bufferMins??15), lat:b.lat??null,lng:b.lng??null,
+  customerConsent: b.customerConsent === true,
 });
 export function addBooking(store, b, idempotencyKey) {
   const fingerprint = bookingFingerprint(b);
@@ -219,6 +315,11 @@ export function addBooking(store, b, idempotencyKey) {
     return { ...(prior.result || prior), duplicate: true };
   }
   const vendorRecord = b.vendorId ? requireBookableVendor(store, b.vendorId) : null;
+  // Real salons must confirm customer consent before a booking enters a
+  // pool. Labelled demo seed bookings are sample data with no customer.
+  if (vendorRecord && !vendorRecord.demo && b.customerConsent !== true)
+    throw new RuleError("CUSTOMER_CONSENT_REQUIRED",
+      "Customer consent is required: confirm your customer agreed that a verified pooled artist may do this makeup at your salon.");
   if (vendorRecord) b = { ...b, vendor: vendorRecord.shopName, area: b.area || vendorRecord.area,
     lat: b.lat ?? vendorRecord.lat ?? null, lng: b.lng ?? vendorRecord.lng ?? null,
     coordArea: vendorRecord.area };
@@ -226,12 +327,15 @@ export function addBooking(store, b, idempotencyKey) {
   const coords=coordsFor(b.coordArea||b.area,b.lat,b.lng);
   b = { ...b, startTime: b.startTime || b.slot, durationMins: Number(b.durationMins || 60),
     travelMins: null, travelSource: "automatic-osrm-or-area-fallback", bufferMins: Number(b.bufferMins ?? 15),
-    lat: coords.lat, lng: coords.lng, coordSource: coords.source, routeTravelLegs: Array.isArray(b.routeTravelLegs)?b.routeTravelLegs:[] };
+    lat: coords.lat, lng: coords.lng, coordSource: coords.source, routeTravelLegs: Array.isArray(b.routeTravelLegs)?b.routeTravelLegs:[],
+    customerConsent: b.customerConsent === true,
+    customerConsentAt: b.customerConsent === true ? (b.customerConsentAt || new Date().toISOString()) : null,
+    customerConsentVersion: b.customerConsent === true ? CUSTOMER_CONSENT_VERSION : null };
   b.endTime = appointmentInterval(b).endTime;
   const k = key(b);
   let pool = store.pools.get(k);
   if (!pool) {
-    pool = { id: k, date: b.date, area: b.area.trim(), category: b.category, bookings: [], commitments: [], ledger: [], status: "open", assignment: null, triggerCount: 0 };
+    pool = { id: k, date: b.date, area: b.area.trim(), category: b.category, bookings: [], commitments: [], ledger: [], notices: [], status: "open", assignment: null, triggerCount: 0 };
     store.pools.set(k, pool);
   }
   if (pool.status !== "open") throw new RuleError("POOL_CLOSED", `Pool is ${pool.status}`);
@@ -245,7 +349,9 @@ export function addBooking(store, b, idempotencyKey) {
   if (total + b.count > cfg.threshold)
     throw new RuleError("OVER_THRESHOLD", `Only ${cfg.threshold - total} places left in this pool`);
   assertRouteFeasible([...pool.bookings, b]);
-  pool.bookings.push({ vendor: b.vendor.trim(), vendorId: b.vendorId || null, ownerUserId: b.ownerUserId || store.vendors.get(b.vendorId)?.ownerUserId || null, demo: !!store.vendors.get(b.vendorId)?.demo, slot: b.slot, startTime:b.startTime, endTime:b.endTime, count: b.count, pricePer: b.pricePer, durationMins: b.durationMins, travelMins: null, travelSource:b.travelSource, bufferMins:b.bufferMins, lat:b.lat, lng:b.lng, coordSource:b.coordSource, area:b.area, routeTravelLegs:b.routeTravelLegs });
+  pool.bookings.push({ vendor: b.vendor.trim(), vendorId: b.vendorId || null, ownerUserId: b.ownerUserId || store.vendors.get(b.vendorId)?.ownerUserId || null, demo: !!store.vendors.get(b.vendorId)?.demo, slot: b.slot, startTime:b.startTime, endTime:b.endTime, count: b.count, pricePer: b.pricePer, durationMins: b.durationMins, travelMins: null, travelSource:b.travelSource, bufferMins:b.bufferMins, lat:b.lat, lng:b.lng, coordSource:b.coordSource, coordArea:b.coordArea||b.area, area:b.area, routeTravelLegs:b.routeTravelLegs,
+    customerConsent: b.customerConsent, customerConsentAt: b.customerConsentAt,
+    customerConsentVersion: b.customerConsentVersion });
   const newTotal = total + b.count;
   pushTrace(store, "booking_added", { pool: k, counter: `${newTotal}/${cfg.threshold}` });
   let triggered = false;
@@ -321,10 +427,11 @@ export function assignArtist(store, pool, previous = null) {
   const rejectedBy = previous?.rejectedBy || [];
   const artist = eligibleArtists(store, pool, rejectedBy)[0];
   if (!artist) {
-    pool.status = "unfilled";
-    pool.assignment = { artist: null, status: "unfilled", phase: "UNFILLED", route: [...pool.bookings].sort((a,b)=>a.slot.localeCompare(b.slot)).map(x=>({slot:x.slot,vendor:x.vendor,vendorId:x.vendorId||null,count:x.count})), split: [], guaranteeFee: cfg.guaranteeFee, rejectedBy, payments: [], feeApprovalRequired: false, feeApproval: { required:false, approved:true, previousFee:null, newFee:cfg.guaranteeFee, previousSplit:[], approvedBy:[] } };
-    pushTrace(store, "artist_unfilled", { pool: pool.id });
-    return pool.assignment;
+    pool.assignment = { ...(previous || {}), artist: null, rejectedBy,
+      route: [...pool.bookings].sort((a,b)=>a.slot.localeCompare(b.slot)).map(x=>({slot:x.slot,vendor:x.vendor,vendorId:x.vendorId||null,count:x.count})),
+      split: previous?.split || [], guaranteeFee: previous?.guaranteeFee ?? cfg.guaranteeFee,
+      payments: previous?.payments || [] };
+    return markPoolUnfilled(store, pool, "no_eligible_artist");
   }
   pool.status = "assigned";
   pool.assignment = buildAssignment(pool, cfg, artist, previous);
@@ -363,7 +470,7 @@ export function recoverPool(store, poolId, today = new Date().toISOString().slic
 }
 export function buildAssignment(pool, cfg, artist, previous = null) {
   const route = [...pool.bookings].sort((a, b) => a.slot.localeCompare(b.slot))
-    .map(x => ({ slot: x.slot, startTime:x.startTime||x.slot, endTime:x.endTime||appointmentInterval(x).endTime, vendor: x.vendor, vendorId: x.vendorId || null, count: x.count, durationMins: x.durationMins || 60, travelMins: null, travelSource:"automatic-osrm-or-area-fallback", bufferMins:x.bufferMins??15, lat:x.lat??null, lng:x.lng??null, coordSource:x.coordSource||null }));
+    .map(x => ({ slot: x.slot, startTime:x.startTime||x.slot, endTime:x.endTime||appointmentInterval(x).endTime, vendor: x.vendor, vendorId: x.vendorId || null, count: x.count, durationMins: x.durationMins || 60, travelMins: null, travelSource:"automatic-osrm-or-area-fallback", bufferMins:x.bufferMins??15, lat:x.lat??null, lng:x.lng??null, coordSource:x.coordSource||null, coordArea:x.coordArea||x.area }));
   const guaranteeFee = artist.guaranteeFee || cfg.guaranteeFee;
   const shares = splitFee(pool.bookings, guaranteeFee);
   // Split is frozen at lock: a later cancel is blocked (POOL_CLOSED) and the
@@ -377,7 +484,14 @@ export function buildAssignment(pool, cfg, artist, previous = null) {
   // assignment can be CONFIRMED. Artist accept alone is not enough.
   const previousFee = previous ? previous.guaranteeFee : null;
   const feeApprovalRequired = previousFee !== null && guaranteeFee > previousFee;
+  const invitedAt = new Date();
+  const inviteExpiresAt = new Date(Math.min(
+    invitedAt.getTime() + ARTIST_INVITE_TIMEOUT_HOURS * 3600e3,
+    Math.max(invitedAt.getTime() + 3600e3, new Date(pool.date + "T00:00:00Z").getTime() - 12 * 3600e3)));
   return { artist, status: "awaiting_accept", phase: "INVITED", route, split, splitFrozen: true, guaranteeFee, rejectedBy: [],
+    invitedAt: invitedAt.toISOString(), inviteExpiresAt: inviteExpiresAt.toISOString(),
+    inviteTimeoutHours: ARTIST_INVITE_TIMEOUT_HOURS,
+    artistRateSource: artist.demo || ["priya", "neha"].includes(artist.id) ? "demo_example_only" : "artist_profile_day_rate",
     // TEST payment simulation only: no real money, no gateway, no settlement.
     payments: split.map((x) => ({ vendor: x.vendor, vendorId: x.vendorId, amount: x.feeShare, status: "PENDING_SIMULATION", simulation: true })),
     feeApprovalRequired,
@@ -389,12 +503,25 @@ export function buildAssignment(pool, cfg, artist, previous = null) {
 
 // Salon commitment tap, before lock: "I commit my share." A real recorded
 // action, not a payment — payment is not handled in this prototype.
-export function commitShare(store, poolId, vendorId) {
+export function commitShare(store, poolId, vendorId, options = {}) {
   const pool = store.pools.get(poolId);
   if (!pool) throw new RuleError("NO_POOL", "Pool not found");
   if (pool.status !== "open") throw new RuleError("POOL_CLOSED", "Pool already locked — commitment is taken before lock");
-  if (!pool.bookings.some((x) => (x.vendorId || x.vendor) === vendorId))
+  const mine = pool.bookings.filter((x) => (x.vendorId || x.vendor) === vendorId);
+  if (!mine.length)
     throw new RuleError("NOT_IN_POOL", "Only a salon in this pool can commit its share");
+  const alreadyConsented = mine.every((x) => x.customerConsent === true);
+  if (!alreadyConsented && options.customerConsent !== true)
+    throw new RuleError("CUSTOMER_CONSENT_REQUIRED",
+      "Customer consent is required before committing: confirm your customer agreed that a verified pooled artist may do this makeup at your salon.");
+  if (!alreadyConsented) {
+    const at = options.now ? new Date(options.now).toISOString() : new Date().toISOString();
+    for (const booking of mine) {
+      booking.customerConsent = true;
+      booking.customerConsentAt = at;
+      booking.customerConsentVersion = CUSTOMER_CONSENT_VERSION;
+    }
+  }
   pool.commitments = pool.commitments || [];
   if (!pool.commitments.includes(vendorId)) {
     pool.commitments.push(vendorId);
@@ -447,7 +574,9 @@ export function respondAssignment(store, poolId, artistId, accept) {
       pushTrace(store, "backup_reassigned", { pool: poolId, artist: backup.id });
       if (pool.assignment.feeApprovalRequired)
         pushTrace(store, "fee_approval_required", { pool: poolId, artist: backup.id });
-    } else { a.status = "unfilled"; a.phase = "UNFILLED"; pool.status = "unfilled"; }
+    } else {
+      markPoolUnfilled(store, pool, "all_artists_rejected");
+    }
   }
   return publicPool(pool, CATEGORIES[pool.category]);
 }
@@ -572,19 +701,75 @@ export function checkCutoff(store, now = new Date()) {
 }
 
 // EventBridge Scheduler calls this on AWS; /api/jobs/run calls it locally.
-// 48h: release an incomplete pool. 24h: one reminder for an assigned/confirmed
-// route. Reminder is logged in-app only; no SMS/WhatsApp is claimed.
+// 48h: release an incomplete pool. Artist invite: 12h response window, then
+// backup is invited; if the backup chain is exhausted the pool is unfilled,
+// salons get an in-app notice and submitted payments become refund-pending.
+// Manual UPI: seat is held while pending until admin decision or the pool
+// verification cut-off (48h before pool date; if submitted after that, the
+// deadline is pool-date midnight), then released/refund-pending.
+// 24h: one reminder for an assigned/confirmed route (in-app only).
 export function runScheduledJobs(store, now = new Date()) {
   const jobs = [];
   for (const pool of store.pools.values()) {
     const eventAt = new Date(pool.date + "T00:00:00Z");
-    const cutoffAt = new Date(eventAt.getTime() - 48 * 3600e3);
+    const cutoffAt = poolCutoffAt(pool);
     const reminderAt = new Date(eventAt.getTime() - 24 * 3600e3);
+
+    // Manual-UPI verification deadline first: an unverified payment must not
+    // silently keep a confirmed seat past the cut-off.
+    const expiredPayments = (store.payments || []).filter((x) =>
+      x.poolId === pool.id && x.provider === "manual_upi" &&
+      x.status === "manual_upi_pending_verification" &&
+      x.verificationDeadlineAt && now >= new Date(x.verificationDeadlineAt));
+    if (expiredPayments.length && pool.status === "confirmed") {
+      for (const payment of expiredPayments) {
+        payment.seatStatus = "released_refund_pending";
+        payment.verificationExpiredAt = now.toISOString();
+      }
+      markPoolUnfilled(store, pool, "manual_upi_verification_cutoff", now);
+      const job = { type: "manual_upi_verification_expired", pool: pool.id, at: now.toISOString(),
+        payments: expiredPayments.map((x) => x.id) };
+      jobs.push(job); pushTrace(store, job.type, { pool: job.pool });
+      continue;
+    }
+
     if (pool.status === "open" && now >= cutoffAt) {
       pool.status = "released";
+      pool.releasedAt = now.toISOString();
+      addPoolNotice(store, pool, "pool_released_48h",
+        "This pool did not reach 6/6 by the 48-hour cut-off, so it is released. No artist is confirmed and no pool fee is due.", now);
       const job = { type: "pool_released_48h", pool: pool.id, at: now.toISOString() };
-      jobs.push(job); pushTrace(store, job.type, { pool: job.pool, ...(job.artist ? { artist: job.artist } : {}) });
-    } else if ((pool.status === "assigned" || pool.status === "confirmed") && now >= reminderAt && !pool.reminderSentAt) {
+      jobs.push(job); pushTrace(store, job.type, { pool: job.pool });
+      continue;
+    }
+
+    const a = pool.assignment;
+    if (pool.status === "assigned" && a?.status === "awaiting_accept" && a.artist &&
+        a.inviteExpiresAt && now >= new Date(a.inviteExpiresAt)) {
+      const timedOutArtist = a.artist.id;
+      a.rejectedBy = [...new Set([...(a.rejectedBy || []), timedOutArtist])];
+      a.timedOutBy = [...new Set([...(a.timedOutBy || []), timedOutArtist])];
+      pushTrace(store, "artist_invite_timeout", { pool: pool.id, artist: timedOutArtist });
+      const backup = eligibleArtists(store, pool, a.rejectedBy)[0];
+      if (backup) {
+        assignArtist(store, pool, a);
+        pool.assignment.timedOutBy = a.timedOutBy;
+        pushTrace(store, "backup_reassigned", { pool: pool.id, artist: backup.id });
+        if (pool.assignment.feeApprovalRequired)
+          pushTrace(store, "fee_approval_required", { pool: pool.id, artist: backup.id });
+        addPoolNotice(store, pool, "artist_invite_timeout",
+          "The invited artist did not respond in time, so the next backup artist was invited. The pool is not confirmed until an artist accepts.", now);
+        jobs.push({ type: "artist_invite_timeout_backup", pool: pool.id,
+          artist: timedOutArtist, backup: backup.id, at: now.toISOString() });
+      } else {
+        markPoolUnfilled(store, pool, "all_artists_rejected_or_timed_out", now);
+        jobs.push({ type: "pool_unfilled_artist_timeout", pool: pool.id,
+          artist: timedOutArtist, at: now.toISOString() });
+      }
+      continue;
+    }
+
+    if ((pool.status === "assigned" || pool.status === "confirmed") && now >= reminderAt && !pool.reminderSentAt) {
       pool.reminderSentAt = now.toISOString();
       const job = { type: "route_reminder_24h", pool: pool.id, artist: pool.assignment?.artist?.id || null, at: now.toISOString() };
       jobs.push(job); pushTrace(store, job.type, { pool: job.pool, ...(job.artist ? { artist: job.artist } : {}) });
@@ -598,7 +783,11 @@ export function publicPool(pool, cfg = CATEGORIES[pool.category]) {
   const cutoff = new Date(pool.date + "T00:00:00Z"); cutoff.setUTCHours(cutoff.getUTCHours() - 48);
   const openSlots = cfg.slots.filter((s) => pool.bookings.filter((x) => x.slot === s).reduce((n, x) => n + x.count, 0) < cfg.slotCapacity);
   return { id: pool.id, date: pool.date, area: pool.area, category: pool.category, status: pool.status,
-    counter: total, threshold: cfg.threshold, bookings: pool.bookings, commitments: pool.commitments || [], ledger: pool.ledger || [], assignment: pool.assignment, triggerCount: pool.triggerCount,
+    counter: total, threshold: cfg.threshold,
+    bookings: pool.bookings.map((b) => ({ ...b, consentSlipText: b.customerConsent ? consentSlipText(pool, b) : null })),
+    commitments: pool.commitments || [], ledger: pool.ledger || [], notices: pool.notices || [],
+    releasedAt: pool.releasedAt || null, unfilledReason: pool.unfilledReason || null,
+    assignment: pool.assignment, triggerCount: pool.triggerCount,
     seatsLeft: Math.max(0, cfg.threshold - total), openSlots, cutoffAt: cutoff.toISOString(), routeLegs: routeLegs(pool.bookings),
     timeline: ["open", "assigned", "confirmed"] };
 }
@@ -629,12 +818,43 @@ export function parseChat(text, year = new Date().getFullYear()) {
 // ---- Find a vendor (support page, pool stays the hero) ----
 // Only verified or clearly-labelled demo vendors, inside budget, cheapest first.
 // Pending/rejected never appear. No phone number is exposed here.
-export function findVendors(vendors, { budget = 0, area = "" } = {}) {
+export function findVendors(vendors, { budget = 0, area = "", lat = null, lng = null, viewerAuthenticated = false } = {}) {
   const want = String(area || "").trim().toLowerCase();
+  const hasUserCoords = Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) && lat !== null && lng !== null && lat !== "" && lng !== "";
+  const dist = (v) => {
+    if (!hasUserCoords) return null;
+    const c = coordsFor(v.area, v.lat, v.lng);
+    if (c.lat === null) return null;
+    const rad = d => d * Math.PI / 180, dLat = rad(c.lat - Number(lat)), dLng = rad(c.lng - Number(lng));
+    const h = Math.sin(dLat/2)**2 + Math.cos(rad(Number(lat))) * Math.cos(rad(c.lat)) * Math.sin(dLng/2)**2;
+    return Math.round(6371 * 2 * Math.asin(Math.sqrt(h)) * 10) / 10;
+  };
   return vendors
     .filter((v) => v.status === "approved" || v.status === "demo")
     .filter((v) => v.dayRate > 0 && (!budget || v.dayRate <= budget))
-    .filter((v) => !want || v.area.toLowerCase().includes(want) || want.includes(v.area.toLowerCase()))
-    .sort((a, b) => a.dayRate - b.dayRate)
-    .map((v) => publicVendor(v));
+    .filter((v) => hasUserCoords || !want || v.area.toLowerCase().includes(want) || want.includes(v.area.toLowerCase()))
+    .map((v) => ({ v, distanceKm: dist(v) }))
+    .sort((a, b) => hasUserCoords
+      ? ((a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9) || a.v.dayRate - b.v.dayRate)
+      : a.v.dayRate - b.v.dayRate)
+    .map(({ v, distanceKm }) => {
+      const phone = String(v.phone || "").replace(/\D/g, "");
+      const contactable = viewerAuthenticated && v.status === "approved" && !v.demo && /^[6-9]\d{9}$/.test(phone);
+      return { ...publicVendor(v), distanceKm,
+        contactAvailable: contactable,
+        ...(contactable ? { callHref: `tel:+91${phone}`, whatsappHref: `https://wa.me/91${phone}` } : {}) };
+    });
+}
+
+export function updateArtistDayRate(store, artistUserId, dayRate) {
+  const vendor = [...store.vendors.values()].find((v) =>
+    v.type === "artist" && v.ownerUserId === artistUserId);
+  if (!vendor) throw new RuleError("NO_ARTIST_PROFILE", "Artist profile not found");
+  const rate = Number(dayRate);
+  if (!Number.isInteger(rate) || rate <= 0 || rate > 1000000)
+    throw new RuleError("BAD_RATE", "Set your own day rate in whole rupees (positive amount)");
+  vendor.dayRate = rate;
+  vendor.dayRateUpdatedAt = new Date().toISOString();
+  pushTrace(store, "artist_day_rate_updated", { vendor: vendor.id, artist: artistUserId });
+  return publicVendor(vendor, store);
 }

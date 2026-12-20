@@ -41,8 +41,8 @@ test("split frozen at lock: cancel after 6/6 blocked, split immutable", () => {
 test("salon commitment tap before lock, idempotent, outsider/locked blocked", () => {
   const api = createApi();
   const poolId = api.state().pools[0].id;
-  assert.equal(api.handle("POST", "/api/commit-share", { poolId, vendorId: "demo-salon-a" }).status, 200);
-  api.handle("POST", "/api/commit-share", { poolId, vendorId: "demo-salon-a" });
+  assert.equal(api.handle("POST", "/api/commit-share", { poolId, vendorId: "demo-salon-a", customerConsent: true }).status, 200);
+  api.handle("POST", "/api/commit-share", { poolId, vendorId: "demo-salon-a", customerConsent: true });
   assert.deepEqual(api.state().pools[0].commitments, ["demo-salon-a"]);
   assert.equal(api.handle("POST", "/api/commit-share", { poolId, vendorId: "demo-salon-c" }).body.error, "NOT_IN_POOL");
   assert.ok(api.state().trace.some((x) => x.event === "salon_committed_share" && x.tag === "rules"));
@@ -61,7 +61,7 @@ test("trace tags: chat is ai-language, money events are rules", () => {
 test("demo engine parity: commit-share + booking split + trace tag", () => {
   const demo = createDemoApi();
   const poolId = demo.state().pools[0].id;
-  assert.equal(demo.handle("POST", "/api/commit-share", { poolId, vendorId: "demo-salon-b" }).status, 200);
+  assert.equal(demo.handle("POST", "/api/commit-share", { poolId, vendorId: "demo-salon-b", customerConsent: true }).status, 200);
   demo.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", slot: "16:00", count: 2, pricePer: 5000, date: "2026-12-25", area: "Sector 12" });
   const p = demo.state().pools[0];
   assert.deepEqual(p.assignment.split.map((x) => x.feeShare), [1500, 1500, 1500]);

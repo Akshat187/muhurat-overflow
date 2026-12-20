@@ -1,7 +1,10 @@
 # Muhurat Overflow — submission form answers (paste-ready)
 
-> **19 Dec 2026 consensus update (supersedes older numbers below):** supervised
-> pilot-ready workflow, not general production. Local tests **201/201**, live Amplify deployment **bekxeyhkbd** (20 Dec, T22 artist-occupancy fix, live pool 4/6 verified after deploy).
+> **20 Dec 2026 update (supersedes older numbers below; dated counts further
+> down are history):** supervised pilot-ready workflow, not general
+> production. Local tests **260/260** — local final build **not deployed
+> yet**; live Amplify deployment **9g03ws5rdo**, GitHub `e278da41` at
+> **224/224**, live pool 4/6 verified.
 > Live now: pool, backup artist, fee approval, real Salon/Artist accounts and
 > labelled demo. Pending owner setup: OTP delivery, Razorpay gateway/real
 > settlement and WhatsApp auto-send are disabled until owner keys/setup.
@@ -47,13 +50,13 @@ WedMeGood, WedEazzy, Wedzi and Wedvue are vendor-listing marketplaces: a custome
 
 ```
 All backend resources are in Sydney (ap-southeast-2), spend limit kept.
-- AWS Amplify — live website https://muhurat.amplify.app/ (deployment rx380yphj8). The site labels itself "Live AWS backend — API Gateway + Lambda + DynamoDB" and the demo data is labelled.
+- AWS Amplify — live website https://muhurat.amplify.app/ (deployment 9g03ws5rdo; GitHub e278da41 at 224/224; local final 260/260 not deployed yet). The site labels itself "Live AWS backend — API Gateway + Lambda + DynamoDB" and the demo data is labelled.
 - Amazon API Gateway — public API https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com (health check: /healthz).
 - AWS Lambda — function muhurat-overflow-api runs the deterministic rules engine: slot-clash check, proportional fee split, idempotency keys, backup reassignment, vendor gate.
 - Amazon DynamoDB — table MuhuratOverflow stores the versioned pool state with conditional writes, so the 6/6 trigger fires exactly once even under duplicate taps. Verified live 18 Dec 2026: 6/6 split (per salon ₹10,000 / ₹1,500 / ₹8,500; totals ₹30,000 / ₹4,500 / ₹25,500) stayed after page refresh, artist Reject invited backup Neha at ₹4,800 and also stayed after refresh, then the pool was reseeded to 4/6.
 - Amazon EventBridge — hourly tick runs the cut-off / reminder checks (48-hour incomplete-pool release, 24-hour route reminder), logged in-app. No SMS is claimed.
 - Amazon Bedrock (Nova Micro) — wired in code behind a switch (USE_BEDROCK) for Hinglish/Hindi chat to strict JSON, but it is OFF today (USE_BEDROCK=0, waiting on AWS sign-in). The labelled local parser does the parsing today (parse source "local"). We do not claim Bedrock is live; it will only be turned on after a verified live test. Either way, AI never computes money or assignments.
-Local tests: 81/81 passing.
+Local tests: 260/260 passing (local final build, not deployed yet; live/GitHub 224/224).
 ```
 
 ## How to test in 60 seconds

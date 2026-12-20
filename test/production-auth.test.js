@@ -72,7 +72,7 @@ test("cross-owner salon and artist actions are forbidden", () => {
   const artist2 = register(api, artistBody(2));
   for (const a of [salon1, salon2, artist1, artist2]) approve(api, admin, a.user.vendorId);
 
-  const booking = { vendorId: salon1.user.vendorId, date: "2026-12-27", area: "Banjara Hills", category: "party-makeup", slot: "10:00", count: 2, pricePer: 5000 };
+  const booking = { vendorId: salon1.user.vendorId, date: "2026-12-27", area: "Banjara Hills", category: "party-makeup", slot: "10:00", count: 2, pricePer: 5000, customerConsent: true };
   assert.equal(api.handle("POST", "/api/bookings", booking).status, 401);
   assert.equal(api.handle("POST", "/api/bookings", booking, auth(salon2)).status, 403);
   assert.equal(api.handle("POST", "/api/bookings", booking, auth(artist1)).status, 403);
@@ -100,7 +100,7 @@ test("real Hyderabad pool assigns approved available artist, backup, fee approva
   salons.forEach((salon, i) => {
     result = api.handle("POST", "/api/bookings", {
       vendorId: salon.user.vendorId, date: "2026-12-27", area: "Banjara Hills",
-      category: "party-makeup", slot: slots[i], count: 2, pricePer: 5000,
+      category: "party-makeup", slot: slots[i], count: 2, pricePer: 5000, customerConsent: true,
     }, auth(salon));
     assert.equal(result.status, 201, JSON.stringify(result.body));
   });
@@ -147,7 +147,7 @@ test("pool cancel and recovery are authorized and audited", () => {
   approve(api, admin, salon.user.vendorId);
   const booked = api.handle("POST", "/api/bookings", {
     vendorId: salon.user.vendorId, date: "2026-12-27", area: "Banjara Hills",
-    category: "party-makeup", slot: "10:00", count: 2, pricePer: 5000,
+    category: "party-makeup", slot: "10:00", count: 2, pricePer: 5000, customerConsent: true,
   }, auth(salon)).body;
   assert.equal(api.handle("POST", "/api/pools/cancel", { poolId: booked.pool.id }, auth(outsider)).status, 403);
   const cancelled = api.handle("POST", "/api/pools/cancel", { poolId: booked.pool.id }, auth(salon));
@@ -195,7 +195,7 @@ test("demo fallback fail-safe: real account actions never run on demo data", asy
   assert.match(html, /Illustration \(example data, not live bookings\)/);
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
   assert.match(readme, /pe2kcaxrl4/);
-  assert.match(readme, /Tests \*\*224\/224\*\*/);
+  assert.match(readme, /Tests \*\*260\/260\*\*/);
   assert.match(readme, /9g03ws5rdo/);
   assert.match(readme, /STORAGE_MODE=dual/);
 });

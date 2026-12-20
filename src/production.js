@@ -2,7 +2,7 @@
 // travel matching, backup export and monitoring. Provider keys are read from
 // env only; absent keys mean honestly disabled, never fake sent/paid claims.
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { RuleError, appointmentInterval, AREA_COORDS, coordsFor, routeLegs } from "./rules.js";
+import { RuleError, appointmentInterval, AREA_COORDS, coordsFor, poolCutoffAt, routeLegs } from "./rules.js";
 import { audit, createSession } from "./auth.js";
 import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, sendOtpEmail, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
 import { SNAPSHOT_MIGRATION_PLAN, snapshotSizeInfo } from "./persistence.js";
@@ -19,6 +19,17 @@ const sha = (v) => createHash("sha256").update(String(v)).digest("hex");
 const phoneOf = (v) => String(v || "").replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
 const err = (code, msg, status = 422) => { const e = new RuleError(code, msg); e.status = status; return e; };
 
+const referencePart = (v) => String(v || "").trim().toUpperCase()
+  .replace(/[^A-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+export function manualUpiReference(poolId, vendorId) {
+  return `POOL-${referencePart(poolId)}-${referencePart(vendorId)}`;
+}
+export function manualUpiPaymentLink({ upiId, payeeName, amount, reference }) {
+  if (!upiId || !(Number(amount) > 0) || !reference) return null;
+  const q = new URLSearchParams({ pa: upiId, pn: payeeName || "Muhurat Overflow",
+    am: Number(amount).toFixed(2), cu: "INR", tn: reference });
+  return `upi://pay?${q.toString()}`;
+}
 export function manualUpiConfig(env = process.env) {
   const upiId = String(env.MANUAL_UPI_ID || env.UPI_VPA || "").trim();
   const valid = /^[\w.\-]{2,}@[a-zA-Z][\w.\-]{1,}$/.test(upiId);
@@ -47,6 +58,10 @@ export function providerStatus(env = process.env) {
       state: razorpayConfigured ? "configured" : "disabled_owner_keys_pending",
       label: razorpayConfigured ? "Razorpay configured" : "Owner Razorpay keys pending; TEST simulation or manual UPI proof only" },
     manualUpi: { ...manualUpi,
+      qrAvailable: false,
+      qrLabel: manualUpi.configured
+        ? "No QR image is generated; use the configured UPI ID or UPI app link shown for your exact share. No fake QR is shown."
+        : "No QR is shown because no real UPI ID is configured.",
       state: manualUpi.configured ? "configured_manual_verify" : "owner_upi_id_pending",
       label: manualUpi.configured
         ? "Manual UPI proof + admin verification (not a payment gateway; no auto-confirmation)"
@@ -504,6 +519,9 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
   const utr = normalizeUtr(input.utr || input.reference);
   if (!/^[A-Z0-9]{8,24}$/.test(utr))
     throw err("BAD_UTR", "Enter the UPI UTR/reference number from your payment app (8-24 letters/numbers).");
+  const paymentReference = manualUpiReference(pool.id, input.vendorId);
+  if (input.paymentReference && String(input.paymentReference).trim().toUpperCase() !== paymentReference)
+    throw err("BAD_PAYMENT_REFERENCE", `Use payment reference ${paymentReference} so admin can match your exact share.`);
   const proofLink = String(input.proofLink || "").trim();
   if (proofLink && !/^https:\/\//i.test(proofLink))
     throw err("BAD_PROOF_LINK", "Proof link must start with https://");
@@ -521,11 +539,17 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
       provider: "manual_upi", createdAt: now.toISOString(), createdBy: actor?.id || null };
     store.payments.push(payment);
   }
+  const cutoffAt = poolCutoffAt(pool);
+  const eventAt = new Date(pool.date + "T00:00:00Z");
+  const verificationDeadlineAt = (now < cutoffAt ? cutoffAt : eventAt).toISOString();
   Object.assign(payment, { status: "manual_upi_pending_verification", utr,
+    paymentReference, exactAmount: share.feeShare,
+    seatStatus: "reserved_pending_admin_verification",
+    verificationDeadlineAt,
     proofLink: proofLink || null, payerNote: String(input.note || "").slice(0, 160),
     payeeUpiId: cfg.upiId, payeeName: cfg.payeeName, submittedAt: now.toISOString(),
     submittedBy: actor?.id || null, reviewedAt: null, reviewedBy: null, reviewNote: null,
-    message: "UPI proof submitted. Admin will verify it in the receiving UPI/bank app. This is manual verification, not a payment gateway." });
+    message: `Submitted — seat reserved pending admin verification. Exact amount ₹${share.feeShare}; reference ${paymentReference}. Seat is held until admin decision or ${verificationDeadlineAt}; after that it is released and any payment becomes refund-pending. Manual verification, not a payment gateway.` });
   store.metrics.manualUpiSubmitted++;
   audit(store, actor, "manual_upi_proof_submitted", payment.id,
     { poolId: pool.id, vendorId: input.vendorId, amount: payment.amount, utrLast4: utr.slice(-4) });
@@ -544,6 +568,7 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
   payment.reviewNote = String(input.note || "").slice(0, 200);
   if (approve) {
     payment.status = "paid_manual_upi"; payment.paidAt = now.toISOString();
+    payment.seatStatus = "verified";
     payment.paidVia = "manual_upi_admin_verified";
     payment.message = "Admin verified this UPI payment manually. Not a gateway transaction.";
     store.metrics.manualUpiVerified++;
@@ -554,6 +579,7 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
         amount: payment.amount, status: "pending_manual_payout", createdAt: payment.paidAt });
   } else {
     payment.status = "manual_upi_rejected"; payment.paidAt = null;
+    payment.seatStatus = "verification_rejected_resubmit_before_cutoff";
     payment.message = "Admin could not verify this UPI proof. Check UTR/amount and resubmit; do not pay again unless admin asks.";
     store.metrics.manualUpiRejected++;
   }
@@ -639,7 +665,7 @@ export function notificationQueueSummary(store) {
 
 // ---- Travel matching (Hyderabad areas, haversine, no maps claim) ----
 export { AREA_COORDS };
-export function coordsOf(area, lat, lng) { const c=coordsFor(area,lat,lng); return [c.lat,c.lng]; }
+export function coordsOf(area, lat, lng) { const c=coordsFor(area,lat,lng); return c.lat===null?null:[c.lat,c.lng]; }
 export const coordSourceOf=(area,lat,lng)=>coordsFor(area,lat,lng).source;
 // Automatic travel for booking add / artist accept: OSRM road route between
 // salon coordinates; if OSRM is unavailable, area-coordinate fallback.
@@ -652,6 +678,7 @@ export async function automaticRouteTravelLegs(store, bookings, env=process.env,
     const av=store.vendors.get(stops[i].vendorId), bv=store.vendors.get(stops[i+1].vendorId);
     const ca=coordsFor(stops[i].coordArea||av?.area||stops[i].area, stops[i].lat??av?.lat, stops[i].lng??av?.lng);
     const cb=coordsFor(stops[i+1].coordArea||bv?.area||stops[i+1].area, stops[i+1].lat??bv?.lat, stops[i+1].lng??bv?.lng);
+    if(ca.lat===null||cb.lat===null){ legs.push({fromVendorId:stops[i].vendorId||null,toVendorId:stops[i+1].vendorId||null,distanceKm:null,travelMins:null,source:"unknown-location",needsManualVerification:true}); continue; }
     const route=await osrmRoute({from:[ca.lat,ca.lng],to:[cb.lat,cb.lng],env,fetchImpl});
     if(route){ store.metrics.osrmHits++; legs.push({fromVendorId:stops[i].vendorId||null,toVendorId:stops[i+1].vendorId||null,...route}); }
     else { store.metrics.osrmFallbacks++;
@@ -710,7 +737,7 @@ export function travelMatch(store, input = {}) {
     legs.push({ from: stops[i].vendor, to: stops[i + 1].vendor, fromSlot: stops[i].slot, toSlot: stops[i + 1].slot, startTime: fromInterval.startTime, endTime: fromInterval.endTime, nextStartTime: toInterval.startTime, earliestStartTime: travelMins===null?null:fmtMins(fromInterval.endMins+travelMins+bufferMins),
       distanceKm: km, workMins, travelMins, bufferMins, slotGapMins: slotGap, slackMins,
       feasible: slackMins !== null && slackMins >= 0, unknownDistance: km === null,
-      source: (coordSourceOf(stops[i].area||fromVendor?.area||pool?.area, stops[i].lat??fromVendor?.lat, stops[i].lng??fromVendor?.lng)!=="salon-coordinates"||coordSourceOf(stops[i+1].area||toVendor?.area||pool?.area, stops[i+1].lat??toVendor?.lat, stops[i+1].lng??toVendor?.lng)!=="salon-coordinates") ? "area-coordinates-fallback" : "coordinates-estimate-no-live-traffic",
+      source: km===null ? "unknown-location" : (coordSourceOf(stops[i].area||fromVendor?.area||pool?.area, stops[i].lat??fromVendor?.lat, stops[i].lng??fromVendor?.lng)!=="salon-coordinates"||coordSourceOf(stops[i+1].area||toVendor?.area||pool?.area, stops[i+1].lat??toVendor?.lat, stops[i+1].lng??toVendor?.lng)!=="salon-coordinates") ? "area-coordinates-fallback" : "coordinates-estimate-no-live-traffic",
       ...travelLegClarity({ fromSlot: fromInterval.startTime, toSlot: toInterval.startTime, workMins, travelMins, bufferMins, slotGap, slackMins, km, speedKmh }) });
   }
   const first = coordsOf(stops[0].area || pool?.area, stops[0].lat, stops[0].lng);
