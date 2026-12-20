@@ -51,10 +51,13 @@ let demoSession = validSession(urlParams.get("session")) || validSession(session
 if (!demoSession) demoSession = crypto.randomUUID ? crypto.randomUUID() : "00000000-4000-8000-000000000001".replace(/0/g, () => Math.floor(Math.random()*16).toString(16));
 sessionStorage.setItem("muhurat-demo-session", demoSession);
 const CONFIG_API_BASE = String(window.MUHURAT_API_BASE || "").trim().replace(/\/$/, "");
-// Live Amplify safety net: if config.js is empty/stale on the production host,
-// still call the Sydney API instead of silently falling back to demo mode.
-const API_BASE = CONFIG_API_BASE || (location.hostname === "muhurat.amplify.app"
-  ? "https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com" : "");
+// Live Amplify safety net: production host ALWAYS calls the correct Sydney
+// API, ignoring config.js. A deployed config once carried a one-character
+// typo in the API host (letter i instead of digit 1), which made every
+// real login fail as "backend unavailable" while the API itself was fine.
+const API_BASE = location.hostname === "muhurat.amplify.app"
+  ? "https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com"
+  : CONFIG_API_BASE;
 // Backend first; if it is unreachable (static Amplify hosting), fall back to
 // the in-browser demo engine so judges can always complete 4/6 -> 6/6.
 // The mode is labelled honestly in the Pool activity panel.

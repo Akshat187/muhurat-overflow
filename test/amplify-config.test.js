@@ -14,6 +14,12 @@ test("amplify.yml bakes Sydney API base into config.js at build", () => {
   assert.match(yml, /> public\/config\.js/);
 });
 
+test("production host ignores config.js API base (typo-proof login)", () => {
+  const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  assert.match(app, /location\.hostname === "muhurat\.amplify\.app"\s*\n\s*\? "https:\/\/1eopxtx3pi\.execute-api\.ap-southeast-2\.amazonaws\.com"\s*\n\s*: CONFIG_API_BASE/);
+  assert.doesNotMatch(app, /ieopxtx3pi/);
+});
+
 test("amplify.yml contains no secrets or paid keys", () => {
   assert.doesNotMatch(yml, /AKIA|SECRET|PASSWORD|api[_-]?key\s*=\s*["'][^"']/i);
 });
