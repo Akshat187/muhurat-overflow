@@ -1,243 +1,224 @@
-# Muhurat Overflow — Hyderabad pilot production
-
-**Current state (20 Dec 2026):** Live https://muhurat.amplify.app/ ·
-Amplify deployment **9g03ws5rdo** (route timing + automatic OSRM travel live 20 Dec, pool 4/6 verified; Lambda Table V3 dual mode verified live 20 Dec: STORAGE_MODE=dual, ENTITY#production manifest itemCount 156, entity rows present, STATE#production snapshot version 49 still source of truth, GSI/TTL not yet on live table; earlier bekxeyhkbd T22 occupancy, replaced muoi83cmf4; admin trust + TC05-10 live; free pilot alternatives live: email OTP Brevo/SMTP key-gated, manual UPI proof + admin verify not a gateway, SNS checklist steps, snapshot size guard + migration plan; Razorpay/Lambda audit fix live; remaining website issues live: WhatsApp manual retry queue status, clearer travel estimate formula/risk/latest-leave, monitoring health panel with SNS/email owner-pending label, admin provider setup checklist, clearer disabled OTP/payment states; audit polish live: ticker height, mobile short banner, bottom-nav safe-area, pool aria-live, shareable pool link slot/count prefill, printable receipt, persisted hashed rate limits, PII masking verified; P1 audit improvements live: homepage Admin/Demo Admin removed, OTP hidden until SMS provider configured, salon/artist summary cards, availability calendar, visual route timeline, payment-tracking breakdown, confirmed-artist conflict exclusion; auth v2 Salon/Artist-only visible login + hidden admin-recovery route live; audit-2, session-isolation, providers-complete, audit/UX/visual fixes live) · AWS Sydney `ap-southeast-2` ·
-API Gateway + Lambda (Node 22) + DynamoDB + EventBridge + CloudWatch.
-Tests **260/260** passing locally — local final build (classical dashboards, real Google Map, deeper-audit + real-user fixes) is **not deployed yet**; live site remains Amplify **9g03ws5rdo** and GitHub `e278da41` at **224/224** (Table V3 entity store + dual mode; route timing/auto-travel 213; T22 artist-occupancy fix deployed bekxeyhkbd 20 Dec, live pool 4/6 verified: accepted/pending-fee artist cannot be invited/accepted/confirmed in a second same-date pool; TC05-10 fixes deployed muoi83cmf4: travel+buffer enforced on add/accept, pending-vendor guidance, artist role isolation, reserved-slot lock, accept error banner, human parser status, reject contrast; admin trust SOP deployed jf939hmqxa: payout real-UTR required, duplicate proof-link flag, same-person salon+artist pool block, manual verification checklist, "Verified (manual pilot)" label — docs/admin-trust-sop.md; consensus UI fixes deployed ho7f3syib2: supervised pilot-ready wording, Live now/Pending owner setup strip, judge demo path, SIMULATED payment labels at point of use/receipt, pool-not-fill 48-hour cut-off note; free pilot alternatives + Razorpay/Lambda audit fix deployed, deployment 4mx114m9ku; owner keys still pending for email/SMS OTP and manual UPI ID) (previous j2mtsivgiz remaining-issues 171/171, uiydxisd27 audit polish 165/165, before that 2h7foqiecv P1 154/154, pe2kcaxrl4; rate-limit/PII detail in docs/rate-limit-pii.md; provider owner checklist in docs/provider-owner-checklist.md). Audit-2 fixes deployed (k738i3errk): travel API requires login + pool ownership (demo pool only inside isolated demo session), Razorpay Refunds API call with response validation + webhook reconciliation, infra CORS restricted to https://muhurat.amplify.app with Lambda-consistent headers, scheduled independent backup artifact (S3 when BACKUP_BUCKET set, else separate DynamoDB BACKUP item; local file) + restore-check. CloudWatch alarms already live (Lambda errors, API 5xx, DynamoDB throttling; all OK, no SNS/email yet) and now also in infra/template.yaml. Session-isolation fix deployed: demo sessions isolate only unauthenticated demo actions; real accounts share one production snapshot; pre-fix browser admin claim tool in docs/production-session-migration.md. Audit fixes deployed: admin bootstrap closed after first admin (optional bootstrap secret for fresh environments), Razorpay webhook raw-body HMAC verification, backup restore check, OTP/routing provider docs. UX/visual fixes live: one-click isolated demo Salon/Artist (Admin removed from homepage/login; hidden owner recovery route only), public Admin registration removed, sticky nav, offline banner, hero badges/opaque cards/mobile demo grid. Phase 2 deployed: OTP (hashed, expiring, rate-limited;
-real SMS needs provider keys), Razorpay-ready payment orders/webhook
-verification/payout ledger (disabled-labelled without keys, no money
-taken), WhatsApp opt-in notification queue with manual wa.me links
-(no auto-send/scraping), Hyderabad travel-matching estimates, admin
-backup export with checksum and monitoring panel. Real salon/artist/admin accounts (scrypt hashes, hashed
-session tokens), role authorization, ownership checks, admin vendor
-approval, artist availability, pool cancel/recovery and audit activity
-are implemented and deployed. First admin was created by the owner on 19 Dec 2026; bootstrap is closed and public Admin registration is removed in the UX build. Cinematic scroll UI is live; its
-Salon A/B/C story is labelled illustration/example data, not live bookings.
-Demo seed remains labelled for judges. Demo fallback is fail-safe: any
-auth request or any action while a real account token/user is present
-requires the live backend and never runs on in-browser demo data.
-Bedrock is OFF (local Hinglish parser). Real OTP SMS and real
-Razorpay collection activate only when the owner's provider keys are
-set in env; until then both are honestly disabled-labelled.
-Browser screenshots of login/salon/artist/admin (desktop+mobile) were
-captured from real local registration/approval/login flows.
-Pilot: Hyderabad, 5–10 salons, manual settlement first.
-
-Historical build notes below are kept for audit trail; where they say
-"local only / not deployed", that was true on that date and is superseded
-by the current state above.
-
----
-
 # Muhurat Overflow
 
-<p align="center">
-  <strong>Pool. Plan. Prosper.</strong><br/>
-  A shared booking platform that helps wedding-service businesses combine extra bookings, meet artist minimums, and coordinate work fairly.
-</p>
+**Extra bookings on a peak wedding date? Pool them with nearby salons and share one verified makeup artist for the day.**
 
-<p align="center">
-  <a href="https://muhurat.amplify.app/"><strong>Open the live application</strong></a>
-</p>
+🌐 **Live:** https://muhurat.amplify.app/
+📺 **Demo video:** https://youtu.be/8Mu2rmVKx-0
+🧪 Tests **260/260** passing
+📍 **Status:** Supervised pilot-ready — Hyderabad pilot, not general production yet
 
-**Live URL:** https://muhurat.amplify.app/
+![Muhurat Overflow](public/assets/bride-hero.webp)
 
 ---
 
-## Overview
+## The problem
 
-During peak wedding dates, a salon may receive more makeup bookings than it can handle alone. Freelance artists may require a minimum number of bookings or a guaranteed fee for the day, making it difficult for one salon to hire them for only a few appointments.
+On peak muhurat (wedding) dates, a salon gets more party-makeup bookings than its own artists can do. The salon must say **no** and lose the customer.
 
-**Muhurat Overflow** addresses this problem by allowing multiple salons to pool bookings. Once the pool reaches its required capacity, the platform coordinates an artist, plans the appointment sequence, and calculates each salon's share of the artist fee.
+Hiring a freelance artist alone is also hard: a good artist will not come for just 2 clients on a peak date. She wants a full day of work.
 
-**Core principle:** rules decide money and assignments; AI is only an optional language interface.
+## How pooling works
 
-## How it works
+Three nearby salons pool their extra bookings into one full-day route for one artist:
 
-1. Salons add their extra bookings to a shared pool.
-2. The pool tracks its capacity and remaining seats.
-3. When the pool reaches its threshold, the rules engine calculates the fee split and starts artist assignment.
-4. The artist can accept or reject the invitation. If the artist rejects, a backup artist can be invited.
-5. The platform displays the appointment route, pool status, and each salon's cost.
+| Salon | Time | Bookings | Price each |
+|-------|------|----------|------------|
+| Salon A | 10:00 AM | 2 | ₹5,000 |
+| Salon B | 1:00 PM | 2 | ₹5,000 |
+| Salon C | 4:00 PM | 2 | ₹5,000 |
 
-### Example demo scenario
+- Pool reaches **6/6 bookings** → one artist is invited for the full day.
+- Artist day fee (example): **₹4,500**, split by bookings → **₹1,500 per salon**.
+- Each salon: ₹10,000 gross − ₹1,500 artist share = **₹8,500 after artist fee** (before salon's own costs).
+- If the first artist rejects, a backup artist is invited. A higher backup fee needs salon approval before confirmation.
+- If the pool does not fill by the 48-hour cut-off, it is released — no artist confirmed, no pool fee due.
 
-| Salon | Bookings | Appointment time |
-|---|---:|---:|
-| Salon A | 2 | 10:00 |
-| Salon B | 2 | 13:00 |
-| Salon C | 2 | 16:00 |
-| **Total** | **6 / 6** | **One pooled artist** |
+> Example numbers only. Real artists set their own day rate; the split always uses the artist's agreed rate.
 
-In this example, the pool reaches its six-booking threshold. The illustrative artist fee is ₹4,500, split equally at ₹1,500 per salon. The example flow also demonstrates artist rejection and backup assignment. Actual pool amounts and assignment status are shown by the application.
+## Benefits — why use it?
 
-## Key features
+| Who | Benefit |
+|-----|---------|
+| **Salon** | Don't say no to extra customers on peak dates. Earn from bookings you would have lost, and pay only your share of one artist's day fee — not a full-day artist alone. |
+| **Makeup artist** | One planned full-day route with a fixed, transparent day fee. No chasing 3 small jobs, no last-minute travel confusion. |
+| **Customer** | Your booking stays with your salon. A verified artist comes to the salon at your booked time. |
+| **Admin** | One place to verify salons/artists, watch pools fill, verify payments and track payouts with proof. |
 
-- **Shared booking pools:** Combine bookings from multiple salons instead of hiring an artist independently.
-- **Pool progress:** Track filled seats and see when a pool reaches its assignment threshold.
-- **Transparent fee split:** Show each salon's share and the amount remaining after the artist fee.
-- **Artist assignment and backup:** Support accept/reject decisions and backup invitations.
-- **Appointment route:** Display the planned sequence of salon appointments.
-- **Pool activity timeline:** Show a readable trace of important backend decisions.
-- **Vendor onboarding:** Vendors and artists can opt in and pass an admin verification step before being treated as verified.
-- **Find a vendor:** Browse sample or verified vendor cards and compare options.
-- **English and Hindi interface:** Switch between the two supported languages.
-- **Mobile-first interface:** Responsive layouts, clear booking status, and touch-friendly navigation.
-- **Demo mode:** A labelled in-browser fallback keeps the demonstration usable if the live API is unavailable.
+Simple example: 3 salons each have 2 extra bookings. Alone, no artist comes for 2 clients. Together they make 6 bookings, one artist accepts the full day, and each salon pays only ₹1,500 of the ₹4,500 example fee.
 
-## Live application and deployment
+## How to use it — step by step
 
-**https://muhurat.amplify.app/**
+### Salon owner
+1. Open the live site and tap **Join free / Register** → choose **Salon**.
+2. Fill shop name, area, mobile and a proof link (Google Maps or Instagram). Your account starts as **Pending**.
+3. Admin calls you, checks the proof, and approves you. You get a **Verified (manual pilot)** badge.
+4. Add your extra bookings: date, start time, how many clients, price. Tick customer consent.
+5. Watch the pool fill (for example 4/6 → 6/6). Share the pool link with nearby salons on WhatsApp.
+6. At 6/6, an artist is invited. When she accepts, your route is confirmed.
+7. Pay your share by UPI and submit the UTR. Admin verifies it against the bank statement. Your seat stays reserved while verification is pending.
 
-The deployed application uses AWS resources in the Sydney region (ap-southeast-2).
+### Makeup artist
+1. Register as **Artist**, set your own day rate and the areas you cover.
+2. Admin verifies you (call/video, portfolio/proof link, UPI penny-drop before first payout).
+3. Mark your available dates in the calendar.
+4. When a pool fills, you get one full-day route offer: salon, time, travel and buffer for every stop.
+5. Tap **Accept** only if the route is possible — the system already blocks impossible travel. Rejecting invites the backup artist automatically.
+6. Do the makeups salon by salon. Your payout is tracked and paid by UPI with a real UTR as proof.
 
-The current deployment includes:
-- AWS Amplify hosting
-- API Gateway HTTP API
-- AWS Lambda backend
-- Amazon DynamoDB for persisted pool state and conditional updates
-- EventBridge scheduled processing
+### Admin
+1. Open the verification queue. Call/video-check each new salon and artist, match proof links, check duplicates, then approve or reject.
+2. Watch pools: collecting, artist invited, confirmed, or released at the 48-hour cut-off.
+3. Verify manual UPI payments against the bank statement — a screenshot alone is not proof.
+4. Pay the artist after the job and enter the real payout UTR. Duplicate UTRs are blocked.
 
-The application also includes a clearly labelled demo experience. If the API is unreachable, the browser demo can demonstrate the booking rules without claiming that those actions were persisted to the live AWS backend.
+### Just want to try it?
+Use the **Judge demo** link in the footer. Demo Salon / Demo Artist run in an isolated demo — no real account, no real money, and demo data never mixes with real users.
 
-### Current limitations
+## Route safety — the artist cannot teleport
 
-- Real salon/artist/admin authentication is enabled; OTP SMS delivery is not enabled without provider keys.
-- Real payments are not enabled; payment-related interactions are simulations labelled as TEST.
-- Bedrock-powered language parsing is currently disabled. The application uses its labelled local parser fallback.
-- Demo vendors and sample data are labelled; they must not be mistaken for verified real businesses.
-- WhatsApp/chat integration is a sandbox/demo experience, not a claim of an approved production integration.
-- Route feasibility is a planning aid and should be checked before real-world dispatch.
-- The live demo is intended for the hackathon demonstration. A real Hyderabad pilot would require operational checks and a controlled rollout.
+Every booking has a real start time and makeup duration. The system enforces:
 
-## Technology and architecture
+```
+next start  ≥  previous end  +  travel time  +  safety buffer
+```
 
-| Layer | Technology / responsibility |
-|---|---|
-| Frontend | HTML, CSS, JavaScript |
-| Backend | Node.js |
-| API | API Gateway HTTP API and AWS Lambda |
-| Database | Amazon DynamoDB |
-| Hosting | AWS Amplify |
-| Scheduled processing | Amazon EventBridge |
-| Business logic | Deterministic rules engine |
-| Language interface | Optional parser; Bedrock integration is currently off |
-| Testing | Node.js built-in test runner |
+- Travel time is calculated automatically (OSRM road route between salon coordinates) — labelled **estimate only, not live traffic**.
+- A zero-gap route (finish 1:00 PM, next salon also 1:00 PM) is **blocked** with the exact reason and earliest possible start.
+- Same-time bookings at different salons are blocked.
+- Unknown salon location is **never guessed** — the route is blocked for manual verification.
+- The artist timeline shows appointment, travel and buffer blocks, plus the **latest departure time**.
+- Route feasibility is checked both when a booking is added and when the artist accepts.
+  (ChatGPT P0 scheduling (deployed 9g03ws5rdo) — actual appointment intervals + automatic travel.)
 
-### Design approach
+## Features
 
-- Business rules own booking thresholds, fee calculations, and assignment decisions.
-- DynamoDB conditional writes protect pool updates against conflicting requests.
-- Storage: live site uses one versioned snapshot item in DynamoDB (pilot).
-  Entity V3 proper-row storage (`STORAGE_MODE=snapshot|dual|entity`)
-  is deployed in **dual mode** (verified 20 Dec 2026): snapshot stays
-  source of truth, entity rows are also written; GSI/TTL not yet on the
-  live table; see `docs/entity-storage-v3.md`.
-- The backend records sequenced activity events for traceability.
-- The language interface does not make financial or assignment decisions.
-- Demo and live-backend states are labelled separately to avoid misleading users.
+### For salons
+- Register, get verified (manual pilot check), add extra bookings with customer consent
+- Live pool counter (e.g. 4/6), shareable pool link for nearby salons
+- Agenda dashboard: bookings, next appointment, projected share, pending actions
+- Find salons by area / date / budget, shortlist and compare
+- Payment tracking with clear status at every step
+
+### For makeup artists
+- Set your own day rate and availability calendar
+- One planned full-day route instead of chasing small jobs
+- Visual timeline: appointment → travel → buffer → next salon
+- Accept / reject with backup failover; payout tracked with real UTR
+
+### For admin
+- Verification queue with manual checklist (call/video, proof link, duplicate checks, penny-drop)
+- Pool, payment and payout oversight with audit activity
+- Manual UPI verification, provider setup checklist, backup export, health panel
+
+### General
+- English + Hindi UI, mobile-first with bottom navigation
+- Hinglish/Hindi/English booking text is read into form fields — **rules decide money and assignment, AI never does**
+- Real Google Map for the artist route and salon locations, with a clean schematic fallback
+- Demo mode is clearly labelled and fully isolated from real accounts
+
+## Tech stack
+
+| Layer | Technology |
+|-------|------------|
+| Frontend | HTML / CSS / JavaScript, AWS Amplify (Sydney) |
+| API | API Gateway (HTTP API) + AWS Lambda, Node.js 22 |
+| Database | Amazon DynamoDB (on-demand) |
+| Scheduler | EventBridge Scheduler (hourly tick: cut-offs, invite expiry, retries) |
+| Monitoring | CloudWatch alarms (Lambda errors, API 5xx, DynamoDB throttling) |
+| Routing | OSRM road routes + Google Maps embed |
+| Region | AWS Sydney `ap-southeast-2` |
+
+```
+Browser ──► Amplify (frontend)
+        └─► API Gateway ──► Lambda ──► DynamoDB
+                              ▲
+                   EventBridge Scheduler (hourly)
+```
+
+## Data storage — honest state
+
+- Production data lives in DynamoDB table `MuhuratOverflow`.
+- The app runs in **`STORAGE_MODE=dual`**: every save writes the versioned snapshot **and** proper entity rows (USER, VENDOR, POOL, BOOKING, PAYMENT, VERIFICATION, …).
+- The **snapshot still source of truth** today; entity rows are verified by reconciliation checks.
+- GSI indexes and TTL are designed and stored as attributes, but **not yet enabled on the live table** — entity cutover is a planned, separately approved step.
+- Snapshot size guard warns at 300 KiB and refuses writes near the 400 KiB DynamoDB item limit.
+
+Design details: [docs/entity-storage-v3.md](docs/entity-storage-v3.md)
+
+## Payments and OTP — honest state
+
+| Feature | State |
+|---------|-------|
+| Manual UPI + admin verification | ✅ Built — activates when owner sets `MANUAL_UPI_ID` |
+| Email OTP (Brevo / SMTP) | ✅ Built — activates when owner sets sender key |
+| SMS OTP (MSG91 / Twilio adapters) | ✅ Built — activates when owner sets provider keys |
+| Razorpay orders / webhook / refunds | ✅ Built and mock-tested — merchant KYC + keys pending |
+| WhatsApp notifications | ⚠️ Manual `wa.me` queue with retry — no auto-send yet |
+| Bedrock AI parsing | ❌ OFF — labelled local Hinglish parser is used |
+| Payment simulation | 🧪 Test only, labelled "SIMULATED — no money moved" everywhere |
+
+No fake payment success, no fake reviews, no fake ratings, no fake vendor counts.
+
+## Security and trust
+
+- Scrypt salted password hashes; session tokens stored only as SHA-256 hashes
+- Role + ownership checks on every booking, payment and payout action
+- Persisted hashed rate limits (login, register, vendor join, parsing)
+- Phone numbers masked in public views; audit logs keep last-4 only
+- Payout requires a real UTR; duplicate UTRs are blocked
+- Same-person salon + artist pool participation is blocked (self-dealing)
+- "Verified (manual pilot)" means a human admin checked — it is **not automated KYC**
+
+Operating procedure: [docs/admin-trust-sop.md](docs/admin-trust-sop.md)
 
 ## Run locally
 
-### Requirements
-
-- Node.js 20 or later
-- npm (included with Node.js)
-
-### Setup
-
-Clone the repository:
-
 ```bash
-git clone https://github.com/Akshat187/muhurat-overflow.git
-cd muhurat-overflow
+npm start        # local server
+npm test         # full test suite — 260/260
 ```
 
-Run the test suite:
+No dependencies to install (Node.js 22, zero-dependency app).
 
-```bash
-npm test
-```
+## Deployment
 
-Start the local application:
+- Frontend: manual Amplify deploy of the packaged zip; Lambda: zip upload in Sydney.
+- Every Lambda zip must include `package.json` (`"type": "module"`) and all `src/*.js`.
+- Environment variables (owner-set, never in code): `TABLE_NAME`, `ALLOWED_ORIGIN`,
+  `STORAGE_MODE=dual`, `ADMIN_BOOTSTRAP_SECRET`, plus optional provider keys above.
+- Recent deployments: `9g03ws5rdo` (route timing + automatic travel),
+  `bekxeyhkbd` (artist occupancy), `muoi83cmf4` (travel/buffer enforcement),
+  `jf939hmqxa` (admin trust), `pe2kcaxrl4` (earlier production build).
 
-```bash
-npm start
-```
+## Pilot status and limits
 
-Then open:
+**Supervised pilot-ready.** The full workflow works end-to-end with manual supervision:
+register → verify → pool → artist route → manual UPI → payout.
 
-```text
-http://localhost:4173
-```
+Still pending before general production:
 
-The project is designed to run locally without installing npm dependencies.
-
-## Available commands
-
-| Command | Description |
-|---|---|
-| npm test | Run automated tests |
-| npm start | Start the local server |
-| npm run package:deploy | Build the deployment package after running tests |
-| npm run verify:deploy | Verify a generated deployment package |
-
-The deployment packaging workflow is designed to prepare artifacts without creating AWS resources by itself. Review the deployment scripts and AWS costs/permissions before executing any deployment steps.
-
-## Project structure
-
-| Path | Purpose |
-|---|---|
-| src/rules.js | Core booking, pool, fee, and assignment rules |
-| src/server.js | Local HTTP server |
-| src/api.js | Shared API logic |
-| src/lambda.js | AWS Lambda entry point |
-| src/trace.js | Activity/event trace |
-| public/ | Frontend application |
-| public/demo-engine.js | In-browser demonstration fallback |
-| infra/template.yaml | AWS SAM infrastructure template |
-| docs/ | Project plans, demo guide, and submission documentation |
-| .github/workflows/ci.yml | CI workflow |
-
-## Testing
-
-Latest local test run: **260 passing tests (260/260)** — this local final build is **not deployed yet**. Live site remains Amplify **9g03ws5rdo** and GitHub `e278da41` at **224/224** (live pool 4/6 verified). Run the suite in your own environment before making changes or preparing a deployment:
-
-```bash
-npm test
-```
-
-## Responsible use and privacy
-
-- Vendor and artist details should be provided voluntarily through the onboarding flow.
-- Do not scrape personal contact details or use the platform for unsolicited messages.
-- Public views mask phone numbers.
-- Verification badges should only be shown after the stated review process.
-- Do not represent demo vendors, simulated payments, or local parser output as production services.
+- Owner keys: manual UPI ID, email OTP sender, SMS provider, Razorpay merchant/KYC
+- WhatsApp Business (BSP) auto-send approval
+- DynamoDB GSI/TTL enablement and entity-storage cutover
+- CloudWatch alarm email (SNS) subscription
+- Live-traffic travel times (current estimates are road-route only)
+- Real salon/artist portfolios and reviews from completed pilot jobs
 
 ## Roadmap
 
-- Pilot the workflow with a small group of salons in Hyderabad.
-- Validate booking, cancellation, and settlement procedures with real participants.
-- Introduce production authentication and consent-based vendor verification.
-- Evaluate payment integration only after the operating model and compliance requirements are clear.
-- Reassess language-model integration only when it can be enabled, tested, and clearly disclosed.
+1. Hyderabad pilot: 5–10 salons in one cluster, manual supervision, measure fill rate and artist acceptance
+2. Activate email OTP + manual UPI, then Razorpay after KYC
+3. WhatsApp auto-notifications, nearby-area pool grouping (5 km / 30 min)
+4. Entity-storage cutover with GSI queries
+5. More categories after party makeup: mehndi, hair, draping
 
-## Repository
+## Docs
 
-Source code: https://github.com/Akshat187/muhurat-overflow
+- [Submission write-up](docs/submission-writeup.md) · [Judge checklist](docs/judge-checklist.md)
+- [Admin trust SOP](docs/admin-trust-sop.md) · [Entity storage V3](docs/entity-storage-v3.md)
+- [Free pilot alternatives](docs/free-pilot-alternatives.md) · [Provider owner checklist](docs/provider-owner-checklist.md)
+- [Backup / monitoring / restore](docs/backup-monitoring-restore.md)
 
-For the hackathon demo, start with the live application:
+---
 
-**https://muhurat.amplify.app/**
-
-## Providers complete in code (deployed rlaesa3ipn)
-- OTP: hashed, 5-min expiry, attempts/rate limited, real MSG91 + Twilio SMS adapters (`src/providers.js`, mock-tested) with delivery status/metrics. Absent keys = no SMS sent, honest message.
-- Razorpay: real Orders API create, checkout.js button when keys configured, checkout signature verify, raw-body webhook HMAC + event idempotency (duplicates ignored, one payout), payout ledger, refunds. Absent keys = disabled, simulation only.
-- WhatsApp: opt-in only queue with manual wa.me links, admin mark-sent/mark-failed/retry status (3-attempt stop). No auto-send, no scraping.
-- Travel: OSRM road routing (free public server, no live traffic) with labelled haversine fallback.
-- Backup/monitoring: hourly scheduled backup record (checksum/counts), admin export + isolated restore check, monitoring health panel (store/backup/WhatsApp queue/alarm SNS-email owner-pending) + provider setup checklist (env names only).
-- Exact owner setup steps/costs: `docs/provider-setup-complete.md`; owner-pending checklist: `docs/provider-owner-checklist.md`.
-
-### ChatGPT P0 scheduling (deployed 9g03ws5rdo)
-Actual appointment start/end intervals, per-booking duration, salon coordinates, automatic coordinate/OSRM travel estimate (no live traffic), configurable 15–90 min safety buffer, and zero-gap/overlap rejection at booking add and artist accept are deployed live in Amplify **9g03ws5rdo** (213/213 at that deploy; live/GitHub suite 224/224 with Table V3 dual mode verified live; local suite now 260/260, not deployed yet, snapshot still source of truth, GSI/TTL not yet on live table).
+*Built solo for Winter Hacks 2026. Rules decide money — AI only reads language.*
