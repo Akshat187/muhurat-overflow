@@ -1,5 +1,6 @@
 // Muhurat Overflow Trimmed V2 — deterministic rules engine.
 // Rules decide money and assignment. AI (Bedrock) only parses language.
+import { createHash } from "node:crypto";
 import { pushTrace } from "./trace.js";
 export const MAX_BOOKINGS_PER_POOL = 6;
 export const MAX_SALONS_PER_POOL = 3;
@@ -30,9 +31,9 @@ const key = (b) => `${b.date}|${b.area.trim().toLowerCase()}|${b.category}`;
 // (or clearly-labelled demo) vendors can add bookings. Phone stays masked in
 // every public view; OTP/photo/location checks are real-launch steps, not claimed here.
 export const DEMO_VENDORS = [
-  { id: "demo-salon-a", shopName: "Salon A (demo)", area: "Sector 12", type: "salon", dayRate: 9000 },
-  { id: "demo-salon-b", shopName: "Salon B (demo)", area: "Sector 12", type: "salon", dayRate: 11000 },
-  { id: "demo-salon-c", shopName: "Salon C (demo)", area: "Sector 12", type: "salon", dayRate: 14000 },
+  { id: "demo-salon-a", shopName: "Salon A (demo)", area: "Sector 12", type: "salon", dayRate: 9000, lat: 17.4156, lng: 78.4347 },
+  { id: "demo-salon-b", shopName: "Salon B (demo)", area: "Sector 12", type: "salon", dayRate: 11000, lat: 17.4239, lng: 78.4738 },
+  { id: "demo-salon-c", shopName: "Salon C (demo)", area: "Sector 12", type: "salon", dayRate: 14000, lat: 17.4483, lng: 78.3915 },
 ];
 export function seedDemoVendors(store) {
   for (const v of DEMO_VENDORS)
@@ -58,8 +59,8 @@ export function publicVendor(v, store = null) {
     dayRate: v.dayRate, proofLink: v.proofLink, status: v.status, demo: !!v.demo,
     ownerUserId: v.ownerUserId || null, duplicateProof,
     verified: v.status === "approved",
-    verifiedLabel: v.status === "approved" ? "Verified (manual pilot)" : null,
-    phoneMasked: maskPhone(v.phone) };
+    verifiedLabel: v.status === "approved" ? "Verified (manual pilot)" : null, lat: v.lat ?? null, lng: v.lng ?? null,
+    phoneMasked: v.phone ? maskPhone(v.phone) : (v.phoneMasked || "—") };
 }
 export function joinVendor(store, input) {
   const shopName = String(input.shopName || "").trim();
@@ -70,6 +71,10 @@ export function joinVendor(store, input) {
   const workType = String(input.workType || "party-makeup").trim();
   const dayRate = Number(input.dayRate);
   const proofLink = String(input.proofLink || "").trim();
+  const lat = input.lat === "" || input.lat == null ? null : Number(input.lat);
+  const lng = input.lng === "" || input.lng == null ? null : Number(input.lng);
+  if ((lat === null) !== (lng === null) || (lat !== null && (!(lat >= -90 && lat <= 90) || !(lng >= -180 && lng <= 180))))
+    throw new RuleError("BAD_COORDS", "Salon coordinates must be a valid latitude/longitude pair");
   if (shopName.length < 2 || shopName.length > 80) throw new RuleError("BAD_SHOP", "Shop / artist name required (2–80 characters)");
   if (ownerName.length < 2) throw new RuleError("BAD_OWNER", "Owner name required");
   if (!area) throw new RuleError("BAD_AREA", "Area required");
@@ -80,10 +85,10 @@ export function joinVendor(store, input) {
     throw new RuleError("BAD_PROOF", "Add a Google Maps or Instagram link (https://…)");
   if (!(dayRate > 0) || dayRate > 1000000) throw new RuleError("BAD_RATE", "Day rate must be positive");
   for (const v of store.vendors.values())
-    if (v.phone === phone && v.status !== "rejected")
+    if ((v.phone === phone || (v.phoneHash && v.phoneHash === createHash("sha256").update(phone).digest("hex"))) && v.status !== "rejected")
       throw new RuleError("DUPLICATE_VENDOR", "This phone number has already applied");
   const id = "vendor-" + (++store.vendorSeq);
-  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, dayRate, proofLink, status: "pending", demo: false, ownerUserId: input.ownerUserId || null };
+  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null };
   store.vendors.set(id, vendor);
   pushTrace(store, "vendor_applied_pending", { vendor: id });
   return publicVendor(vendor, store);
@@ -119,54 +124,110 @@ export function validateBooking(b, today = new Date().toISOString().slice(0, 10)
   if (!(b.pricePer > 0) || b.pricePer > 100000) throw new RuleError("BAD_PRICE", "Price per booking must be positive");
   if (b.durationMins !== undefined && (!Number.isFinite(Number(b.durationMins)) || Number(b.durationMins) < 15 || Number(b.durationMins) > 180))
     throw new RuleError("BAD_DURATION", "Makeup duration must be 15–180 minutes per booking");
-  if (b.travelMins !== undefined && (!Number.isFinite(Number(b.travelMins)) || Number(b.travelMins) < 0 || Number(b.travelMins) > 180))
-    throw new RuleError("BAD_TRAVEL", "Travel estimate must be 0–180 minutes between salons");
+  // travelMins from a client is IGNORED: travel is calculated automatically
+  // from salon coordinates via OSRM (area-coordinate fallback), never guessed.
+  if (b.startTime !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.startTime))
+    throw new RuleError("BAD_START_TIME", "Appointment start time must be HH:MM (24-hour)");
+  if (b.bufferMins !== undefined && (!Number.isFinite(Number(b.bufferMins)) || Number(b.bufferMins) < 15 || Number(b.bufferMins) > 90))
+    throw new RuleError("BAD_BUFFER", "Safety buffer must be 15–90 minutes");
+  const hasLat = b.lat !== undefined && b.lat !== null && b.lat !== "", hasLng = b.lng !== undefined && b.lng !== null && b.lng !== "";
+  if (hasLat !== hasLng || (hasLat && (!(Number(b.lat) >= -90 && Number(b.lat) <= 90) || !(Number(b.lng) >= -180 && Number(b.lng) <= 180))))
+    throw new RuleError("BAD_COORDS", "Salon coordinates must be a valid latitude/longitude pair");
   return cfg;
 }
 
-// TC-05: travel + buffer is enforced, not only shown in the calculator.
-// One artist pace for the route: the longest declared makeup duration and
-// travel estimate apply to every leg. Defaults: 60 min/makeup, 15 min travel,
-// 15 min buffer inside each 3-hour slot gap.
-export function routeConflict(bookings, bufferMins = 15) {
-  const bySlot = new Map();
-  for (const b of bookings) bySlot.set(b.slot, (bySlot.get(b.slot) || 0) + b.count);
-  const stops = [...bySlot].sort().map(([slot, count]) => ({ slot, count }));
-  if (stops.length < 2) return null;
-  const durationMins = Math.max(...bookings.map((x) => Number(x.durationMins || 60)));
-  const travelMins = Math.max(...bookings.map((x) => Number(x.travelMins ?? 15)));
-  for (let i = 0; i < stops.length - 1; i++) {
-    const gapMins = (Number(stops[i + 1].slot.slice(0, 2)) - Number(stops[i].slot.slice(0, 2))) * 60;
-    const workMins = stops[i].count * durationMins;
-    const slackMins = gapMins - workMins - travelMins - bufferMins;
-    if (slackMins < 0) return { fromSlot: stops[i].slot, toSlot: stops[i + 1].slot,
-      workMins, travelMins, bufferMins, gapMins, slackMins, durationMins };
+// ChatGPT P0: real appointment intervals are enforced, not advisory.
+// Each stop: startTime + count*durationMins = endTime. Next stop must start
+// at/after prevEnd + travel + safety buffer. Travel uses salon coordinates
+// (haversine planning estimate, 25 km/h, no live traffic) when both stops
+// have them, otherwise the declared travel estimate. Zero-gap and overlaps
+// at different salons are rejected at booking add AND artist accept.
+export const AREA_COORDS = {
+  "banjara hills":[17.4156,78.4347],"jubilee hills":[17.4239,78.4738],"madhapur":[17.4483,78.3915],
+  "hitech city":[17.4435,78.3772],"gachibowli":[17.4401,78.3489],"kondapur":[17.4622,78.3568],
+  "kukatpally":[17.4948,78.3996],"secunderabad":[17.4399,78.4983],"begumpet":[17.4447,78.4664],
+  "ameerpet":[17.4375,78.4483],"dilsukhnagar":[17.3688,78.5247],"lb nagar":[17.3457,78.5522],
+  "sector 12":[17.4156,78.4347],"hyderabad":[17.3850,78.4867],
+};
+export function coordsFor(area, lat, lng) {
+  if (lat!==null&&lat!==undefined&&lat!==""&&lng!==null&&lng!==undefined&&lng!==""&&Number.isFinite(Number(lat))&&Number.isFinite(Number(lng)))
+    return { lat:Number(lat), lng:Number(lng), source:"salon-coordinates" };
+  const c=AREA_COORDS[String(area||"").trim().toLowerCase()]||AREA_COORDS.hyderabad;
+  return { lat:c[0], lng:c[1], source:"area-coordinates-fallback" };
+}
+export const timeMins = (t) => Number(String(t).slice(0,2))*60 + Number(String(t).slice(3,5)||0);
+export const minsTime = (m) => `${String(Math.floor(m/60)).padStart(2,"0")}:${String(m%60).padStart(2,"0")}`;
+export function appointmentInterval(b) {
+  const startTime = b.startTime || b.slot;
+  const startMins = timeMins(startTime);
+  const workMins = b.count * Number(b.durationMins || 60);
+  return { startTime, startMins, workMins, endMins: startMins + workMins, endTime: minsTime(startMins + workMins) };
+}
+function coordTravelMins(a,b) {
+  const ca=coordsFor(a.area,a.lat,a.lng), cb=coordsFor(b.area,b.lat,b.lng);
+  const rad=d=>d*Math.PI/180, dLat=rad(cb.lat-ca.lat), dLng=rad(cb.lng-ca.lng);
+  const h=Math.sin(dLat/2)**2+Math.cos(rad(ca.lat))*Math.cos(rad(cb.lat))*Math.sin(dLng/2)**2;
+  const km=6371*2*Math.asin(Math.sqrt(h));
+  const fallback=ca.source!=="salon-coordinates"||cb.source!=="salon-coordinates";
+  return { travelMins: Math.max(1,Math.ceil(km/25*60)), distanceKm: Math.round(km*10)/10,
+    source: fallback?"area-coordinates-fallback":"coordinates-estimate-no-live-traffic" };
+}
+export function routeLegs(bookings) {
+  const stops=[...bookings].map(b=>({...b,...appointmentInterval(b)})).sort((a,b)=>a.startMins-b.startMins);
+  const overrides=new Map();
+  for(const b of bookings) for(const l of (b.routeTravelLegs||[])) overrides.set(`${l.fromVendorId}|${l.toVendorId}`,l);
+  const legs=[];
+  for(let i=0;i<stops.length-1;i++){
+    const a=stops[i], b=stops[i+1];
+    const auto=overrides.get(`${a.vendorId}|${b.vendorId}`)||coordTravelMins(a,b);
+    const travelMins=auto.travelMins;
+    const bufferMins=Math.max(Number(a.bufferMins??15),Number(b.bufferMins??15),15);
+    const earliestStartMins=a.endMins+travelMins+bufferMins;
+    legs.push({fromSlot:a.slot,toSlot:b.slot,fromVendor:a.vendor,toVendor:b.vendor,fromVendorId:a.vendorId||null,toVendorId:b.vendorId||null,
+      startTime:a.startTime,endTime:a.endTime,nextStartTime:b.startTime,workMins:a.workMins,
+      travelMins,bufferMins,gapMins:b.startMins-a.startMins,slackMins:b.startMins-earliestStartMins,
+      earliestStartTime:minsTime(earliestStartMins),distanceKm:auto.distanceKm??null,
+      travelSource:auto.source,durationMins:Number(a.durationMins||60)});
   }
-  return null;
+  return legs;
+}
+export function routeConflict(bookings) {
+  return routeLegs(bookings).find(l=>l.slackMins<0)||null;
 }
 export function assertRouteFeasible(bookings) {
-  const c = routeConflict(bookings);
-  if (c) throw new RuleError("ROUTE_TOO_TIGHT",
-    `Route too tight ${c.fromSlot}→${c.toSlot}: ${c.workMins} min makeup work + ${c.travelMins} min travel estimate + ${c.bufferMins} min buffer does not fit the ${c.gapMins} min gap (short by ${-c.slackMins} min). Reduce makeup duration/travel or choose another slot.`);
+  const c=routeConflict(bookings);
+  if(c) throw new RuleError("ROUTE_TOO_TIGHT",
+    `Route too tight — impossible route ${c.startTime}–${c.endTime} at ${c.fromVendor} → next starts ${c.nextStartTime} at ${c.toVendor}: need ${c.travelMins} min travel + ${c.bufferMins} min buffer, earliest possible start ${c.earliestStartTime} (short by ${-c.slackMins} min). Move the appointment later or reduce makeup duration. Travel was calculated automatically (${c.travelSource}), not guessed.`);
   return true;
 }
 const bookingFingerprint = (b) => JSON.stringify({
   vendorId: b.vendorId || null, vendor: b.vendor || null, date: b.date, area: b.area,
   category: b.category, slot: b.slot, count: b.count, pricePer: b.pricePer,
-  durationMins: Number(b.durationMins || 60), travelMins: Number(b.travelMins ?? 15),
+  durationMins: Number(b.durationMins || 60), startTime:b.startTime||b.slot, bufferMins:Number(b.bufferMins??15), lat:b.lat??null,lng:b.lng??null,
 });
 export function addBooking(store, b, idempotencyKey) {
   const fingerprint = bookingFingerprint(b);
-  if (idempotencyKey && store.idempotency.has(idempotencyKey)) {
-    const prior = store.idempotency.get(idempotencyKey);
+  // Entity V3 stores idempotency keys hashed; check raw (snapshot) and
+  // hashed (migrated) forms so replay protection survives cutover.
+  const hashedKey = idempotencyKey
+    ? createHash("sha256").update(String(idempotencyKey)).digest("hex") : null;
+  if (idempotencyKey && (store.idempotency.has(idempotencyKey) || store.idempotency.has(hashedKey))) {
+    const prior = store.idempotency.get(idempotencyKey) || store.idempotency.get(hashedKey);
     // Backwards-compatible with any in-memory result saved by older code.
     if (prior.fingerprint && prior.fingerprint !== fingerprint)
       throw new RuleError("IDEMPOTENCY_CONFLICT", "Same idempotency key was used for a different booking");
     return { ...(prior.result || prior), duplicate: true };
   }
-  if (b.vendorId) b = { ...b, vendor: requireBookableVendor(store, b.vendorId).shopName };
+  const vendorRecord = b.vendorId ? requireBookableVendor(store, b.vendorId) : null;
+  if (vendorRecord) b = { ...b, vendor: vendorRecord.shopName, area: b.area || vendorRecord.area,
+    lat: b.lat ?? vendorRecord.lat ?? null, lng: b.lng ?? vendorRecord.lng ?? null,
+    coordArea: vendorRecord.area };
   const cfg = validateBooking(b, b._today);
-  b = { ...b, durationMins: Number(b.durationMins || 60), travelMins: Number(b.travelMins ?? 15) };
+  const coords=coordsFor(b.coordArea||b.area,b.lat,b.lng);
+  b = { ...b, startTime: b.startTime || b.slot, durationMins: Number(b.durationMins || 60),
+    travelMins: null, travelSource: "automatic-osrm-or-area-fallback", bufferMins: Number(b.bufferMins ?? 15),
+    lat: coords.lat, lng: coords.lng, coordSource: coords.source, routeTravelLegs: Array.isArray(b.routeTravelLegs)?b.routeTravelLegs:[] };
+  b.endTime = appointmentInterval(b).endTime;
   const k = key(b);
   let pool = store.pools.get(k);
   if (!pool) {
@@ -184,7 +245,7 @@ export function addBooking(store, b, idempotencyKey) {
   if (total + b.count > cfg.threshold)
     throw new RuleError("OVER_THRESHOLD", `Only ${cfg.threshold - total} places left in this pool`);
   assertRouteFeasible([...pool.bookings, b]);
-  pool.bookings.push({ vendor: b.vendor.trim(), vendorId: b.vendorId || null, ownerUserId: b.ownerUserId || store.vendors.get(b.vendorId)?.ownerUserId || null, demo: !!store.vendors.get(b.vendorId)?.demo, slot: b.slot, count: b.count, pricePer: b.pricePer, durationMins: b.durationMins, travelMins: b.travelMins });
+  pool.bookings.push({ vendor: b.vendor.trim(), vendorId: b.vendorId || null, ownerUserId: b.ownerUserId || store.vendors.get(b.vendorId)?.ownerUserId || null, demo: !!store.vendors.get(b.vendorId)?.demo, slot: b.slot, startTime:b.startTime, endTime:b.endTime, count: b.count, pricePer: b.pricePer, durationMins: b.durationMins, travelMins: null, travelSource:b.travelSource, bufferMins:b.bufferMins, lat:b.lat, lng:b.lng, coordSource:b.coordSource, area:b.area, routeTravelLegs:b.routeTravelLegs });
   const newTotal = total + b.count;
   pushTrace(store, "booking_added", { pool: k, counter: `${newTotal}/${cfg.threshold}` });
   let triggered = false;
@@ -302,7 +363,7 @@ export function recoverPool(store, poolId, today = new Date().toISOString().slic
 }
 export function buildAssignment(pool, cfg, artist, previous = null) {
   const route = [...pool.bookings].sort((a, b) => a.slot.localeCompare(b.slot))
-    .map(x => ({ slot: x.slot, vendor: x.vendor, vendorId: x.vendorId || null, count: x.count, durationMins: x.durationMins || 60, travelMins: x.travelMins ?? 15 }));
+    .map(x => ({ slot: x.slot, startTime:x.startTime||x.slot, endTime:x.endTime||appointmentInterval(x).endTime, vendor: x.vendor, vendorId: x.vendorId || null, count: x.count, durationMins: x.durationMins || 60, travelMins: null, travelSource:"automatic-osrm-or-area-fallback", bufferMins:x.bufferMins??15, lat:x.lat??null, lng:x.lng??null, coordSource:x.coordSource||null }));
   const guaranteeFee = artist.guaranteeFee || cfg.guaranteeFee;
   const shares = splitFee(pool.bookings, guaranteeFee);
   // Split is frozen at lock: a later cancel is blocked (POOL_CLOSED) and the
@@ -538,7 +599,7 @@ export function publicPool(pool, cfg = CATEGORIES[pool.category]) {
   const openSlots = cfg.slots.filter((s) => pool.bookings.filter((x) => x.slot === s).reduce((n, x) => n + x.count, 0) < cfg.slotCapacity);
   return { id: pool.id, date: pool.date, area: pool.area, category: pool.category, status: pool.status,
     counter: total, threshold: cfg.threshold, bookings: pool.bookings, commitments: pool.commitments || [], ledger: pool.ledger || [], assignment: pool.assignment, triggerCount: pool.triggerCount,
-    seatsLeft: Math.max(0, cfg.threshold - total), openSlots, cutoffAt: cutoff.toISOString(),
+    seatsLeft: Math.max(0, cfg.threshold - total), openSlots, cutoffAt: cutoff.toISOString(), routeLegs: routeLegs(pool.bookings),
     timeline: ["open", "assigned", "confirmed"] };
 }
 

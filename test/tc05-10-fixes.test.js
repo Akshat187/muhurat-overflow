@@ -13,8 +13,8 @@ function pool46(s, extra = {}) {
 
 test("TC-05 add booking enforces travel + buffer (90 min makeup blocked)", () => {
   const s = seeded(); pool46(s);
-  assert.throws(() => addBooking(s, { ...base, vendorId: "demo-salon-c", slot: "16:00", durationMins: 90, travelMins: 8 }),
-    /ROUTE_TOO_TIGHT|Route too tight 10:00→13:00.*short by/);
+  assert.throws(() => addBooking(s, { ...base, vendorId: "demo-salon-c", slot: "16:00", startTime: "15:30", durationMins: 90, travelMins: 8 }),
+    /Route too tight.*earliest possible start.*short by/);
   assert.equal([...s.pools.values()][0].bookings.length, 2);
   const ok = addBooking(s, { ...base, vendorId: "demo-salon-c", slot: "16:00", durationMins: 60, travelMins: 8 });
   assert.equal(ok.pool.counter, 6);
@@ -40,7 +40,7 @@ test("TC-08 reserved availability slot cannot be removed silently", () => {
 
 test("TC-05/08 demo engine mirrors route + reserved guards", () => {
   const demo = createDemoApi();
-  const tight = demo.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", slot: "16:00", count: 2, pricePer: 5000, date: "2026-12-25", area: "Sector 12", durationMins: 90, travelMins: 8 });
+  const tight = demo.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", slot: "16:00", startTime: "15:30", count: 2, pricePer: 5000, date: "2026-12-25", area: "Sector 12", durationMins: 90, travelMins: 8 });
   assert.equal(tight.status, 422); assert.match(tight.body.message, /Route too tight/);
   assert.equal(demo.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", slot: "16:00", count: 2, pricePer: 5000, date: "2026-12-25", area: "Sector 12" }).status, 201);
   const blocked = demo.handle("POST", "/api/availability", { artistId: "priya", date: "2026-12-25", slots: ["10:00", "16:00"] });
@@ -63,6 +63,6 @@ test("TC-06/07/09/10 UI: pending guidance, role lock, error banner, human parser
   assert.doesNotMatch(app, /chatRead\(JSON\.stringify/);
   assert.match(css, /button\.danger\{background:#8c2b1f;color:#fff/);
   assert.match(html, /name="durationMins"/);
-  assert.match(html, /name="travelMins"/);
+  assert.doesNotMatch(html, /name="travelMins"/); assert.match(html, /Travel time: automatic/);
   assert.match(html, /Route check is enforced/);
 });

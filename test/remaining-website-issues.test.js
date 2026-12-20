@@ -80,7 +80,7 @@ test("travel estimate explains formula, risk, latest leave and assumptions", () 
   assert.match(r.note, /not live traffic/);
   assert.equal(r.legs.length, 1);
   const leg = r.legs[0];
-  assert.equal(leg.source, "haversine-estimate");
+  assert.equal(leg.source, "coordinates-estimate-no-live-traffic");
   assert.match(leg.formula, /180 min gap − 120 min makeup work − \d+ min travel estimate − 15 min buffer = -?\d+ min spare/);
   assert.match(leg.assumptions, /Estimate only/);
   assert.match(leg.assumptions, /Not live traffic/);
@@ -136,7 +136,7 @@ test("UI: disabled OTP/payment, retry queue, health panel, checklist, travel cla
   assert.match(app, /providerSetupChecklist/);
   assert.match(app, /Estimate only/);
   assert.match(app, /latest leave/);
-  assert.match(app, /How to read: slot gap must fit/);
+  assert.match(app, /How to read: each appointment end/);
   assert.match(css, /\.status-badge\.pending/);
   assert.match(css, /button\[disabled\]/);
 });

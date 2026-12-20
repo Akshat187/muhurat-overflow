@@ -56,7 +56,7 @@ export function publicUser(user, store = null) {
     id: user.id,
     name: user.name,
     email: user.email,
-    phoneMasked: user.phone ? "••••••" + user.phone.slice(-4) : "—",
+    phoneMasked: user.phone ? "••••••" + user.phone.slice(-4) : (user.phoneMasked || "—"),
     role: user.role,
     area: user.area || "Hyderabad",
     city: "Hyderabad",
@@ -94,7 +94,8 @@ export function registerUser(store, input, actor = null, env = process.env) {
   const data = validateRegistration(input || {});
   for (const user of store.users.values()) {
     if (user.email === data.email) throw new RuleError("EMAIL_EXISTS", "An account with this email already exists");
-    if (user.phone === data.phone) throw new RuleError("PHONE_EXISTS", "An account with this phone already exists");
+    if (user.phone === data.phone || (user.phoneHash && user.phoneHash === createHash("sha256").update(data.phone).digest("hex")))
+      throw new RuleError("PHONE_EXISTS", "An account with this phone already exists");
   }
   const hasAdmin = [...store.users.values()].some((u) => u.role === "admin");
   if (data.role === "admin" && hasAdmin && actor?.role !== "admin") {
@@ -137,7 +138,7 @@ export function registerUser(store, input, actor = null, env = process.env) {
         phone: data.phone,
         type: data.role,
         dayRate: Number(input.dayRate || (data.role === "artist" ? 4500 : 6000)),
-        proofLink: clean(input.proofLink, 300),
+        proofLink: clean(input.proofLink, 300), lat: input.lat ?? null, lng: input.lng ?? null,
         ownerUserId: id,
       });
       user.vendorId = vendor.id;
@@ -193,7 +194,8 @@ export function recoverProductionAdmin(store, input = {}, env = process.env, now
 
   const data = validateRegistration({ ...input, role: "admin" });
   const byEmail = [...store.users.values()].find((u) => u.email === data.email);
-  const byPhone = [...store.users.values()].find((u) => u.phone === data.phone);
+  const byPhone = [...store.users.values()].find((u) => u.phone === data.phone ||
+    (u.phoneHash && u.phoneHash === createHash("sha256").update(data.phone).digest("hex")));
   if (byPhone && byPhone !== byEmail)
     fail("PHONE_EXISTS", "Production already has a different account with this mobile. Use that account's email or another mobile", 409, "phone_exists");
 

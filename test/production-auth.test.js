@@ -195,7 +195,9 @@ test("demo fallback fail-safe: real account actions never run on demo data", asy
   assert.match(html, /Illustration \(example data, not live bookings\)/);
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
   assert.match(readme, /pe2kcaxrl4/);
-  assert.match(readme, /Tests \*\*201\/201\*\*/);
+  assert.match(readme, /Tests \*\*224\/224\*\*/);
+  assert.match(readme, /9g03ws5rdo/);
+  assert.match(readme, /STORAGE_MODE=dual/);
 });
 
 test("proofLink server validation: https only, javascript: rejected", () => {

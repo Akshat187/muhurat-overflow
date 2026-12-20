@@ -19,13 +19,13 @@ test("T22 zero gap: work ending exactly at next slot start is blocked", () => {
     { slot: "13:00", count: 2, durationMins: 90, travelMins: 0 },
     { slot: "16:00", count: 2, durationMins: 90, travelMins: 0 }];
   const c = routeConflict(bookings);
-  assert.ok(c); assert.equal(c.fromSlot, "10:00"); assert.equal(c.slackMins, -15);
+  assert.ok(c); assert.equal(c.fromSlot, "10:00"); assert.equal(c.slackMins, -16); // 1 min automatic travel + 15 buffer, zero gap
   // Even with zero travel declared, the 15 min buffer alone blocks zero gap.
   const s = seeded();
   addBooking(s, { ...base, area: "Sector 12", vendorId: "demo-salon-a", slot: "10:00", durationMins: 90, travelMins: 0 });
   assert.throws(
     () => addBooking(s, { ...base, area: "Sector 12", vendorId: "demo-salon-b", slot: "13:00", durationMins: 60, travelMins: 0 }),
-    /Route too tight 10:00→13:00/);
+    /Route too tight.*10:00–13:00.*earliest possible start/);
 });
 
 test("T22 occupancy: accepted-pending-fee artist cannot accept a second pool same date", () => {

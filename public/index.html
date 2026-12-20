@@ -175,13 +175,47 @@
       </div>
       <label><span data-i18n="priceEach"></span>
         <input name="pricePer" type="number" min="1" max="100000" value="5000" required></label>
-      <div class="pair">
-        <label><span>Makeup time per booking (minutes)</span>
-          <input name="durationMins" type="number" min="15" max="180" value="60" required></label>
-        <label><span>Travel estimate between salons (minutes)</span>
-          <input name="travelMins" type="number" min="0" max="180" value="15" required></label>
-      </div>
-      <p class="hint">Route check is enforced: makeup work + travel estimate + 15 min buffer must fit each 3-hour gap, or the booking is blocked with the reason.</p>
+      <section class="route-panel" aria-labelledby="routePanelTitle">
+        <div class="route-panel-head">
+          <div><h3 id="routePanelTitle">Route timing check</h3><p>One artist must finish, travel and still reach the next salon on time.</p></div>
+          <span class="route-enforced">✓ Enforced</span>
+        </div>
+        <ol class="route-equation" aria-label="Route timing rule">
+          <li><b id="routeWorkChip">2 × 60 min makeup</b><small>appointment work</small></li>
+          <li aria-hidden="true">+</li>
+          <li><b id="routeTravelChip">Auto travel</b><small id="routeTravelSource">OSRM road route · no live traffic</small></li>
+          <li aria-hidden="true">+</li>
+          <li><b id="routeBufferChip">30 min buffer</b><small>setup / delay safety</small></li>
+          <li aria-hidden="true">≤</li>
+          <li><b>Next salon start</b><small>or booking is blocked</small></li>
+        </ol>
+        <div class="pair">
+          <label><span>Actual appointment start time</span>
+            <input name="startTime" type="time" value="16:00" required></label>
+          <label><span>Makeup time per booking (minutes)</span>
+            <input name="durationMins" type="number" min="15" max="180" value="60" required></label>
+        </div>
+        <div class="pair">
+          <label><span>Safety buffer (minutes)</span>
+            <input name="bufferMins" type="number" min="15" max="90" value="30" required></label>
+          <div class="route-auto-travel" id="routeAutoTravel" role="status">
+            <b>Travel time: automatic</b>
+            <span>Calculated by OSRM from salon locations. If salon coordinates are missing, area coordinates are used as fallback. You do not enter travel minutes.</span>
+          </div>
+        </div>
+        <div class="route-preview" id="routePreview" role="status" aria-live="polite"></div>
+        <details class="route-location">
+          <summary>Salon location for automatic OSRM travel <span>Optional — area fallback</span></summary>
+          <div class="pair">
+            <label><span>Salon latitude</span>
+              <input name="lat" type="number" step="any" min="-90" max="90" placeholder="17.4156"></label>
+            <label><span>Salon longitude</span>
+              <input name="lng" type="number" step="any" min="-180" max="180" placeholder="78.4347"></label>
+          </div>
+          <p class="hint">Exact coordinates give the best OSRM road route. Without them, your salon area coordinates are used. No live traffic.</p>
+        </details>
+        <p class="hint route-rule-note">Route check is enforced on actual times: appointment end + automatic OSRM travel (area-coordinate fallback when salon coordinates are missing, no live traffic) + safety buffer must be before the next salon start, or booking is blocked with earliest possible start and travel source.</p>
+      </section>
       <button type="submit" class="primary" id="addBtn" data-i18n="addToPool"></button>
     </form>
     <p id="msg" role="status" aria-live="polite"></p>

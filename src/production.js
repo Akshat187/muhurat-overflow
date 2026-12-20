@@ -2,7 +2,7 @@
 // travel matching, backup export and monitoring. Provider keys are read from
 // env only; absent keys mean honestly disabled, never fake sent/paid claims.
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { RuleError } from "./rules.js";
+import { RuleError, appointmentInterval, AREA_COORDS, coordsFor, routeLegs } from "./rules.js";
 import { audit, createSession } from "./auth.js";
 import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, sendOtpEmail, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
 import { SNAPSHOT_MIGRATION_PLAN, snapshotSizeInfo } from "./persistence.js";
@@ -53,7 +53,7 @@ export function providerStatus(env = process.env) {
         : "Manual UPI disabled — owner sets MANUAL_UPI_ID to enable proof submission" },
     whatsapp: { mode: "manual_wa_me_opt_in_only", autoSend: false, maxAttempts: 3,
       state: "manual_opt_in_only", label: "WhatsApp manual opt-in only — no auto-send; admin retry queue tracks failed manual sends" },
-    routing: { provider: env.OSRM_ENABLED === "0" ? "haversine-estimate" : "osrm-road-no-traffic", fallback: "haversine-estimate",
+    routing: { provider: env.OSRM_ENABLED === "0" ? "area-coordinates-fallback" : "osrm-road-no-traffic", fallback: "area-coordinates-fallback",
       label: "Travel is an estimate only, not live traffic" },
     alerts: { cloudWatchAlarms: "configured_infra", snsEmailConfigured: snsConfigured,
       state: snsConfigured ? "configured" : "owner_pending",
@@ -142,9 +142,12 @@ export function requestOtp(store, input, env = process.env, now = new Date(), on
   const salt = randomBytes(12).toString("hex");
   const status = providerStatus(env).otp;
   const channelConfigured = channel === "email" ? status.emailConfigured : status.smsConfigured;
-  const record = { channel, identity, phone: channel === "sms" ? identity : null,
+  const identityHash = sha(String(identity).toLowerCase());
+  const record = { channel, identity, identityHash, phone: channel === "sms" ? identity : null,
     email: channel === "email" ? identity : null, purpose, salt,
-    codeHash: sha(`${salt}:${identity}:${code}`),
+    // Hash over identityHash (not plain identity) so entity V3 OTP rows,
+    // which store only the hash, can still verify after migration.
+    codeHash: sha(`${salt}:${identityHash}:${code}`),
     sentAt: now.getTime(), expiresAt: now.getTime() + 5 * 60e3, attempts: 0, consumedAt: null,
     history: [...recent, now.getTime()],
     delivery: channelConfigured ? "provider_queued" : "provider_not_configured" };
@@ -188,14 +191,18 @@ export async function requestOtpAsync(store, input, env = process.env, now = new
 export function verifyOtp(store, input, now = new Date()) {
   ensureProductionStore(store);
   const { channel, purpose, identity, key, auditId } = otpIdentity(input);
-  const rec = store.otps.get(key);
+  const identityHash = sha(String(identity).toLowerCase());
+  const rec = store.otps.get(key) || store.otps.get(`otp-v3|${channel}|${identityHash}|${purpose}`);
   if (!rec || rec.consumedAt) throw err("OTP_INVALID", "Request a new OTP first.", 401);
   if (now.getTime() > rec.expiresAt) throw err("OTP_EXPIRED", "OTP expired. Request a new one.", 401);
   if (rec.attempts >= 5) throw err("OTP_LOCKED", "Too many wrong attempts. Request a new OTP.", 429);
   rec.attempts++;
-  const candidate = Buffer.from(sha(`${rec.salt}:${identity}:${String(input?.code || "")}`));
+  const code = String(input?.code || "");
+  const candidates = [sha(`${rec.salt}:${identityHash}:${code}`),
+    sha(`${rec.salt}:${identity}:${code}`)]; // second = pre-V3 legacy records
   const expected = Buffer.from(rec.codeHash);
-  if (candidate.length !== expected.length || !timingSafeEqual(candidate, expected))
+  if (!candidates.some((c) => Buffer.from(c).length === expected.length &&
+      timingSafeEqual(Buffer.from(c), expected)))
     throw err("OTP_INVALID", "Wrong OTP.", 401);
   rec.consumedAt = now.toISOString();
   audit(store, null, "otp_verified", null, { purpose, channel, ...auditId });
@@ -205,7 +212,8 @@ export function verifyOtp(store, input, now = new Date()) {
 export function loginWithOtp(store, input, now = new Date()) {
   const { channel, identity } = otpIdentity(input);
   const user = [...store.users.values()].find((u) =>
-    channel === "email" ? u.email === identity : u.phone === identity);
+    channel === "email" ? u.email === identity
+      : u.phone === identity || (u.phoneHash && u.phoneHash === sha(identity)));
   if (!user) throw err("NO_ACCOUNT",
     channel === "email" ? "No account with this email. Register first." : "No account with this phone. Register first.", 404);
   verifyOtp(store, { ...input, purpose: "login" }, now);
@@ -458,11 +466,11 @@ export function markPayoutPaid(store, actor, input) {
     throw err("PAYOUT_UTR_REQUIRED",
       "Enter the real payout UTR/reference from your bank/UPI app (8-24 letters/numbers) before marking paid.");
   if (payout.status === "paid_manual") {
-    if (normalizeUtr(payout.reference) === utr) return payout; // idempotent repeat
+    if (utrMatches(payout, utr)) return payout; // idempotent repeat
     throw err("PAYOUT_ALREADY_PAID", "Payout already paid with a different UTR. Ledger is append-only; do not edit it.", 409);
   }
   if (store.payouts.some((x) => x.id !== payout.id && x.status === "paid_manual" &&
-      normalizeUtr(x.reference) === utr))
+      utrMatches(x, utr)))
     throw err("DUPLICATE_PAYOUT_UTR", "This payout UTR is already used for another payout.", 409);
   payout.status = "paid_manual"; payout.paidAt = new Date().toISOString();
   payout.reference = utr; payout.paidBy = actor?.id || null;
@@ -476,6 +484,10 @@ export function markPayoutPaid(store, actor, input) {
 // UPI/bank app. Nothing is auto-confirmed and no gateway/refund API is
 // involved; a verified record is labelled manual everywhere.
 const normalizeUtr = (v) => String(v || "").replace(/[\s-]/g, "").toUpperCase();
+// Entity V3 rows store UTR hash + last-4 only; duplicate checks must match
+// both plain (snapshot) and hashed (migrated) records.
+const utrMatches = (record, utr) => !!utr && (normalizeUtr(record?.utr || record?.reference) === utr ||
+  (!!record?.utrHash && record.utrHash === sha(utr)));
 export function submitManualUpiProof(store, actor, input, env = process.env, now = new Date()) {
   ensureProductionStore(store);
   const cfg = manualUpiConfig(env);
@@ -496,7 +508,7 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
   if (proofLink && !/^https:\/\//i.test(proofLink))
     throw err("BAD_PROOF_LINK", "Proof link must start with https://");
   const duplicate = store.payments.find((x) => x.provider === "manual_upi" &&
-    normalizeUtr(x.utr) === utr && x.status !== "manual_upi_rejected");
+    utrMatches(x, utr) && x.status !== "manual_upi_rejected");
   if (duplicate) throw err("DUPLICATE_UTR",
     "This UTR is already submitted. Do not pay again; admin will verify the first submission.", 409);
   let payment = store.payments.find((x) => x.poolId === pool.id && x.vendorId === input.vendorId &&
@@ -546,7 +558,7 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
     store.metrics.manualUpiRejected++;
   }
   audit(store, actor, approve ? "manual_upi_verified" : "manual_upi_rejected", payment.id,
-    { amount: payment.amount, utrLast4: normalizeUtr(payment.utr).slice(-4) });
+    { amount: payment.amount, utrLast4: payment.utrLast4 || normalizeUtr(payment.utr).slice(-4) });
   return payment;
 }
 
@@ -626,19 +638,29 @@ export function notificationQueueSummary(store) {
 }
 
 // ---- Travel matching (Hyderabad areas, haversine, no maps claim) ----
-export const AREA_COORDS = {
-  "banjara hills": [17.4156, 78.4347], "jubilee hills": [17.4239, 78.4738],
-  "madhapur": [17.4483, 78.3915], "hitech city": [17.4435, 78.3772],
-  "gachibowli": [17.4401, 78.3489], "kondapur": [17.4622, 78.3568],
-  "kukatpally": [17.4948, 78.3996], "secunderabad": [17.4399, 78.4983],
-  "begumpet": [17.4447, 78.4664], "ameerpet": [17.4375, 78.4483],
-  "dilsukhnagar": [17.3688, 78.5247], "lb nagar": [17.3457, 78.5522],
-  "sector 12": [17.4156, 78.4347], "hyderabad": [17.3850, 78.4867],
-};
-export function coordsOf(area, lat, lng) {
-  if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) && lat !== undefined && lng !== undefined)
-    return [Number(lat), Number(lng)];
-  return AREA_COORDS[String(area || "").trim().toLowerCase()] || null;
+export { AREA_COORDS };
+export function coordsOf(area, lat, lng) { const c=coordsFor(area,lat,lng); return [c.lat,c.lng]; }
+export const coordSourceOf=(area,lat,lng)=>coordsFor(area,lat,lng).source;
+// Automatic travel for booking add / artist accept: OSRM road route between
+// salon coordinates; if OSRM is unavailable, area-coordinate fallback.
+// The person never enters/guesses travel minutes.
+export async function automaticRouteTravelLegs(store, bookings, env=process.env, fetchImpl=globalThis.fetch) {
+  ensureProductionStore(store);
+  const stops=[...bookings].sort((a,b)=>String(a.startTime||a.slot).localeCompare(String(b.startTime||b.slot)));
+  const legs=[];
+  for(let i=0;i<stops.length-1;i++){
+    const av=store.vendors.get(stops[i].vendorId), bv=store.vendors.get(stops[i+1].vendorId);
+    const ca=coordsFor(stops[i].coordArea||av?.area||stops[i].area, stops[i].lat??av?.lat, stops[i].lng??av?.lng);
+    const cb=coordsFor(stops[i+1].coordArea||bv?.area||stops[i+1].area, stops[i+1].lat??bv?.lat, stops[i+1].lng??bv?.lng);
+    const route=await osrmRoute({from:[ca.lat,ca.lng],to:[cb.lat,cb.lng],env,fetchImpl});
+    if(route){ store.metrics.osrmHits++; legs.push({fromVendorId:stops[i].vendorId||null,toVendorId:stops[i+1].vendorId||null,...route}); }
+    else { store.metrics.osrmFallbacks++;
+      const km=distanceKm([ca.lat,ca.lng],[cb.lat,cb.lng]);
+      legs.push({fromVendorId:stops[i].vendorId||null,toVendorId:stops[i+1].vendorId||null,
+        distanceKm:km,travelMins:Math.max(1,Math.ceil(km/25*60)),
+        source:(ca.source!=="salon-coordinates"||cb.source!=="salon-coordinates")?"area-coordinates-fallback":"coordinates-estimate-no-live-traffic"}); }
+  }
+  return legs;
 }
 export function distanceKm(a, b) {
   if (!a || !b) return null;
@@ -670,23 +692,26 @@ export function travelMatch(store, input = {}) {
   ensureProductionStore(store);
   const pool = input.poolId ? store.pools.get(input.poolId) : null;
   const stops = pool ? [...pool.bookings].sort((x, y) => x.slot.localeCompare(y.slot))
-    : (input.stops || []).map((s) => ({ slot: s.slot, vendor: s.name || s.area, area: s.area, count: s.count || 2, lat: s.lat, lng: s.lng }));
+    : (input.stops || []).map((s) => ({ slot: s.slot || s.startTime, startTime: s.startTime || s.slot, vendor: s.name || s.vendor || s.area, vendorId:s.vendorId, area: s.area, count: s.count || 2, durationMins:s.durationMins, travelMins:s.travelMins, bufferMins:s.bufferMins, lat: s.lat, lng: s.lng }));
   if (stops.length < 2) throw err("BAD_ROUTE", "Need at least two salon stops for travel matching");
-  const durationMins = Number(input.durationMins || 60), speedKmh = Number(input.speedKmh || 25), bufferMins = Number(input.bufferMins || 15);
+  const speedKmh = Number(input.speedKmh || 25);
   const legs = [];
   for (let i = 0; i < stops.length - 1; i++) {
     const fromVendor = store.vendors.get(stops[i].vendorId), toVendor = store.vendors.get(stops[i + 1].vendorId);
     const km = distanceKm(coordsOf(stops[i].area || fromVendor?.area || pool?.area, stops[i].lat ?? fromVendor?.lat, stops[i].lng ?? fromVendor?.lng),
       coordsOf(stops[i + 1].area || toVendor?.area || pool?.area, stops[i + 1].lat ?? toVendor?.lat, stops[i + 1].lng ?? toVendor?.lng));
-    const slotGap = (Number(stops[i + 1].slot.slice(0, 2)) - Number(stops[i].slot.slice(0, 2))) * 60;
-    const workMins = (stops[i].count || 2) * durationMins;
+    const fromInterval = appointmentInterval({ ...stops[i], durationMins: stops[i].durationMins || input.durationMins || 60 });
+    const toInterval = appointmentInterval({ ...stops[i+1], durationMins: stops[i+1].durationMins || input.durationMins || 60 });
+    const bufferMins = Math.max(Number(stops[i].bufferMins ?? input.bufferMins ?? 15), Number(stops[i+1].bufferMins ?? input.bufferMins ?? 15), 15);
+    const slotGap = toInterval.startMins - fromInterval.startMins;
+    const workMins = fromInterval.workMins;
     const travelMins = km === null ? null : Math.ceil(km / speedKmh * 60);
-    const slackMins = travelMins === null ? null : slotGap - workMins - travelMins - bufferMins;
-    legs.push({ from: stops[i].vendor, to: stops[i + 1].vendor, fromSlot: stops[i].slot, toSlot: stops[i + 1].slot,
+    const slackMins = travelMins === null ? null : toInterval.startMins - fromInterval.endMins - travelMins - bufferMins;
+    legs.push({ from: stops[i].vendor, to: stops[i + 1].vendor, fromSlot: stops[i].slot, toSlot: stops[i + 1].slot, startTime: fromInterval.startTime, endTime: fromInterval.endTime, nextStartTime: toInterval.startTime, earliestStartTime: travelMins===null?null:fmtMins(fromInterval.endMins+travelMins+bufferMins),
       distanceKm: km, workMins, travelMins, bufferMins, slotGapMins: slotGap, slackMins,
       feasible: slackMins !== null && slackMins >= 0, unknownDistance: km === null,
-      source: km === null ? "unknown-area" : "haversine-estimate",
-      ...travelLegClarity({ fromSlot: stops[i].slot, toSlot: stops[i + 1].slot, workMins, travelMins, bufferMins, slotGap, slackMins, km, speedKmh }) });
+      source: (coordSourceOf(stops[i].area||fromVendor?.area||pool?.area, stops[i].lat??fromVendor?.lat, stops[i].lng??fromVendor?.lng)!=="salon-coordinates"||coordSourceOf(stops[i+1].area||toVendor?.area||pool?.area, stops[i+1].lat??toVendor?.lat, stops[i+1].lng??toVendor?.lng)!=="salon-coordinates") ? "area-coordinates-fallback" : "coordinates-estimate-no-live-traffic",
+      ...travelLegClarity({ fromSlot: fromInterval.startTime, toSlot: toInterval.startTime, workMins, travelMins, bufferMins, slotGap, slackMins, km, speedKmh }) });
   }
   const first = coordsOf(stops[0].area || pool?.area, stops[0].lat, stops[0].lng);
   const artists = [...store.vendors.values()]
@@ -697,7 +722,7 @@ export function travelMatch(store, input = {}) {
     .sort((a, b) => a.score - b.score);
   const knownSlack = legs.map((l) => l.slackMins).filter((x) => x !== null);
   return { feasible: legs.every((l) => l.feasible), legs, artists, manualEstimate: true,
-    routingSource: legs.some((l) => l.unknownDistance) ? "unknown-area" : "haversine-estimate",
+    routingSource: legs.some((l)=>l.source==="area-coordinates-fallback") ? "area-coordinates-fallback" : "coordinates-estimate-no-live-traffic",
     estimateLabel: "Travel estimate only — not live traffic",
     summary: { totalTravelMins: legs.reduce((n, l) => n + (l.travelMins || 0), 0),
       minSlackMins: knownSlack.length ? Math.min(...knownSlack) : null,
@@ -711,27 +736,28 @@ export async function travelMatchAsync(store, input = {}, env = process.env, fet
   const base = travelMatch(store, input);
   const pool = input.poolId ? store.pools.get(input.poolId) : null;
   const stops = pool ? [...pool.bookings].sort((x, y) => x.slot.localeCompare(y.slot))
-    : (input.stops || []).map((s) => ({ area: s.area, lat: s.lat, lng: s.lng }));
+    : (input.stops || []).map((s) => ({ area: s.area, vendorId:s.vendorId, lat: s.lat, lng: s.lng }));
   let osrmUsed = false;
   for (let i = 0; i < base.legs.length; i++) {
-    const a = coordsOf(stops[i]?.area || pool?.area, stops[i]?.lat, stops[i]?.lng);
-    const b = coordsOf(stops[i + 1]?.area || pool?.area, stops[i + 1]?.lat, stops[i + 1]?.lng);
+    const av = store.vendors.get(stops[i]?.vendorId), bv = store.vendors.get(stops[i+1]?.vendorId);
+    const a = coordsOf(stops[i]?.area || av?.area || pool?.area, stops[i]?.lat ?? av?.lat, stops[i]?.lng ?? av?.lng);
+    const b = coordsOf(stops[i + 1]?.area || bv?.area || pool?.area, stops[i + 1]?.lat ?? bv?.lat, stops[i + 1]?.lng ?? bv?.lng);
     const route = a && b ? await osrmRoute({ from: a, to: b, env, fetchImpl }) : null;
     if (route) {
       osrmUsed = true; store.metrics.osrmHits++;
       const leg = base.legs[i];
       leg.distanceKm = route.distanceKm; leg.travelMins = route.travelMins; leg.source = route.source;
-      leg.slackMins = leg.slotGapMins - leg.workMins - leg.travelMins - leg.bufferMins;
+      leg.slackMins = leg.slotGapMins - leg.workMins - leg.travelMins - leg.bufferMins; leg.earliestStartTime = fmtMins(slotMins(leg.endTime) + leg.travelMins + leg.bufferMins);
       leg.feasible = leg.slackMins >= 0; leg.unknownDistance = false;
-      Object.assign(leg, travelLegClarity({ fromSlot: leg.fromSlot, toSlot: leg.toSlot, workMins: leg.workMins,
+      Object.assign(leg, travelLegClarity({ fromSlot: leg.startTime || leg.fromSlot, toSlot: leg.nextStartTime || leg.toSlot, workMins: leg.workMins,
         travelMins: leg.travelMins, bufferMins: leg.bufferMins, slotGap: leg.slotGapMins,
         slackMins: leg.slackMins, km: leg.distanceKm }));
       leg.assumptions = `Estimate only: OSRM road distance/time with no live traffic, makeup work ${leg.workMins} min, buffer ${leg.bufferMins} min. Confirm salon locations.`;
-    } else { store.metrics.osrmFallbacks++; base.legs[i].source = "haversine-estimate"; }
+    } else { store.metrics.osrmFallbacks++; /* keep area/coordinates fallback source */ }
   }
   base.feasible = base.legs.every((l) => l.feasible);
   base.manualEstimate = !osrmUsed;
-  base.routingSource = osrmUsed ? "osrm-road-no-traffic" : "haversine-estimate";
+  base.routingSource = osrmUsed ? "osrm-road-no-traffic" : (base.legs.some((l)=>l.source==="area-coordinates-fallback")?"area-coordinates-fallback":"coordinates-estimate-no-live-traffic");
   const knownSlack = base.legs.map((l) => l.slackMins).filter((x) => x !== null);
   base.summary = { totalTravelMins: base.legs.reduce((n, l) => n + (l.travelMins || 0), 0),
     minSlackMins: knownSlack.length ? Math.min(...knownSlack) : null,

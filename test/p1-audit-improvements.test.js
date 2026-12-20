@@ -21,7 +21,7 @@ test("availability calendar statuses and route timeline",()=>{
   assert.ok(html.includes('id="artistCalendar"'));
   for(const s of ["available","reserved","confirmed","unavailable"]) assert.ok(js.includes(s)&&css.includes("."+s));
   assert.ok(html.includes('id="salonRouteTimeline"')&&html.includes('id="artistRouteTimeline"'));
-  assert.match(js,/route-timeline/); assert.match(js,/15 min buffer/); assert.match(js,/not live traffic/);
+  assert.match(js,/route-timeline/); assert.match(js,/min buffer/); assert.match(js,/not live traffic/);
 });
 test("payment tracking breakdown separates fee contribution status ids refund settlement",()=>{
   assert.ok(html.includes('id="salonPaymentTracking"'));

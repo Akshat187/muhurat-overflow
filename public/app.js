@@ -101,7 +101,13 @@ const toast = (m) => {
   box.appendChild(el);
   setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 380); }, 3600);
 };
-const setMsg = (m) => { $("#msg").textContent = m || ""; toast(m); };
+const setMsg = (m) => {
+  const el = $("#msg"); el.textContent = m || "";
+  const isError = /^(⚠|🔒)/.test(m || "");
+  el.className = m ? (isError ? "msg-error" : "msg-success") : "";
+  el.setAttribute("role", isError ? "alert" : "status");
+  if (!isError) toast(m); // errors stay beside the form; no duplicate toast covering it
+};
 async function withBusy(btn, busyLabel, fn) {
   const old = btn.textContent; btn.disabled = true; btn.textContent = busyLabel;
   try { return await fn(); } finally { btn.disabled = false; btn.textContent = old; }
@@ -254,10 +260,11 @@ function routeTimelineHtml(p) {
   const stops = a?.route?.length ? a.route : [...(p?.bookings || [])].sort((x, y) => x.slot.localeCompare(y.slot));
   if (!stops.length) return `<p class="hint">Route timeline appears when the first salon adds bookings. Stops will show time, salon, makeups, travel estimate and buffer.</p>`;
   const legs = stops.map((r, i) => {
-    const travel = i === 0 ? "Start here" : "Then travel estimate (admin route check) · not live traffic";
-    return `<li class="route-stop ${a?.status === "accepted" ? "confirmed" : "reserved"}"><span class="route-dot">${i + 1}</span><div><b>${esc(r.slot)} · ${esc(r.vendor)}</b><small>${r.count} party makeups · about ${r.count * 60} min work · ${travel} · 15 min buffer</small></div><span class="route-state">${a?.status === "accepted" ? "Confirmed" : a ? "Reserved" : "Collecting"}</span></li>`;
+    const leg = (p.routeLegs || [])[i - 1];
+    const travel = i === 0 ? "Start here" : leg ? `Auto travel ${leg.travelMins} min · ${leg.travelSource} · ${leg.distanceKm ?? "?"} km · no live traffic` : "Auto travel by OSRM · area fallback · no live traffic";
+    return `<li class="route-stop ${a?.status === "accepted" ? "confirmed" : "reserved"}"><span class="route-dot">${i + 1}</span><div><b>${esc(r.startTime || r.slot)}–${esc(r.endTime || "")} · ${esc(r.vendor)}</b><small>${r.count} party makeups · ${r.count * (r.durationMins || 60)} min work · ${travel} · ${r.bufferMins ?? 15} min buffer</small></div><span class="route-state">${a?.status === "accepted" ? "Confirmed" : a ? "Reserved" : "Collecting"}</span></li>`;
   }).join("");
-  return `<ol class="route-timeline" aria-label="Artist route timeline">${legs}</ol><p class="hint">How to read: slot gap must fit makeup work (about 60 min each) + travel estimate + 15 min buffer. Estimate only, not live traffic; confirm salon locations. Artist: ${esc(a?.artist?.name || "invited at 6/6")} · ${esc(a ? (t().assignStatus[a.status] || a.status) : "Collecting " + p.counter + "/" + p.threshold)}</p>`;
+  return `<ol class="route-timeline" aria-label="Artist route timeline">${legs}</ol><p class="hint">How to read: each appointment end + travel estimate + safety buffer must be before the next salon start. Estimate only, not live traffic; confirm salon locations. Artist: ${esc(a?.artist?.name || "invited at 6/6")} · ${esc(a ? (t().assignStatus[a.status] || a.status) : "Collecting " + p.counter + "/" + p.threshold)}</p>`;
 }
 function paymentTrackingHtml(state, p, salonId, fee, myShare) {
   const payment = (state.payments || []).find((x) => x.poolId === p?.id && x.vendorId === salonId)
@@ -543,6 +550,7 @@ function render(state) {
   renderOtpVisibility(state);
   renderVendors(state.vendors || []);
   renderDashboards(state);
+  if (typeof updateRoutePreview === "function") updateRoutePreview();
   if (!pool) {
     $("#seatStamp").textContent = t().seatsLeft(6);
     $("#seats").innerHTML = ["A", "B", "C"].flatMap((L) => [1, 2].map((n) => `<div class="seat empty">${L}·${n}</div>`)).join("");
@@ -660,7 +668,8 @@ $("#parseBtn").onclick = async (e) => {
     const d = await withBusy(e.currentTarget, t().reading, () => api("/api/parse", { text: $("#chat").value }));
     const f = $("#form");
     for (const k of ["date", "area", "slot", "count", "pricePer"]) if (d[k] != null) f.elements[k].value = d[k];
-    updateDateHint();
+    if (d.slot) f.elements.startTime.value = d.slot;
+    updateDateHint(); updateRoutePreview();
     const parts = [d.count ? `${d.count} extra makeup` : "", d.date ? fmtDate(d.date) : "", d.slot ? `at ${d.slot}` : "", d.area || "", d.pricePer ? `${inr(d.pricePer)} each` : ""].filter(Boolean);
     setMsg(parts.length ? `✓ Read your message: ${parts.join(" · ")}. Please check the form, then tap Add to pool.` : t().chatFail);
   } catch (err) { setMsg("⚠ " + err.message); }
@@ -668,7 +677,7 @@ $("#parseBtn").onclick = async (e) => {
 $("#form").onsubmit = async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
-  const body = { vendorId: f.get("vendorId"), date: f.get("date"), area: f.get("area"), category: "party-makeup", slot: f.get("slot"), count: Number(f.get("count")), pricePer: Number(f.get("pricePer")), durationMins: Number(f.get("durationMins") || 60), travelMins: Number(f.get("travelMins") ?? 15), idempotencyKey: crypto.randomUUID() };
+  const body = { vendorId: f.get("vendorId"), date: f.get("date"), area: f.get("area"), category: "party-makeup", slot: f.get("slot"), count: Number(f.get("count")), pricePer: Number(f.get("pricePer")), durationMins: Number(f.get("durationMins") || 60), startTime: f.get("startTime") || f.get("slot"), bufferMins: Number(f.get("bufferMins") ?? 30), lat: f.get("lat") ? Number(f.get("lat")) : undefined, lng: f.get("lng") ? Number(f.get("lng")) : undefined, idempotencyKey: crypto.randomUUID() };
   try {
     const r = await withBusy($("#addBtn"), t().adding, () => api("/api/bookings", body));
     setMsg(r.triggered ? t().complete : t().added(r.pool.counter, r.pool.threshold));
@@ -707,6 +716,30 @@ $("#artistDashAccept").onclick = (e) => respond(true, e.currentTarget);
 $("#artistDashReject").onclick = (e) => respond(false, e.currentTarget);
 function updateDateHint() { $("#dateHint").textContent = fmtDate($("#dateInput").value); }
 $("#dateInput").addEventListener("change", updateDateHint);
+function clockLabel(mins) {
+  const h = Math.floor(mins / 60) % 24, m = mins % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+function updateRoutePreview() {
+  const f = $("#form"); if (!f || !$("#routePreview")) return;
+  const count = Math.max(1, Number(f.elements.count.value) || 1);
+  const duration = Math.max(1, Number(f.elements.durationMins.value) || 60);
+  const buffer = Math.max(0, Number(f.elements.bufferMins.value) || 0);
+  const [h, m] = String(f.elements.startTime.value || f.elements.slot.value || "16:00").split(":").map(Number);
+  const start = (h || 0) * 60 + (m || 0), work = count * duration, end = start + work;
+  $("#routeWorkChip").textContent = `${count} × ${duration} min makeup`;
+  $("#routeTravelChip").textContent = "Auto travel";
+  const legs = pool?.routeLegs || [];
+  if ($("#routeTravelSource")) $("#routeTravelSource").textContent = legs.length
+    ? legs.map(l=>`${l.travelMins} min · ${l.travelSource}`).join(" · ")
+    : "OSRM road route · area fallback · no live traffic";
+  $("#routeBufferChip").textContent = `${buffer} min buffer`;
+  const legText = legs.length ? legs.map(l=>`${esc(l.fromVendor)} → ${esc(l.toVendor)}: <b>${l.travelMins} min</b> (${esc(l.travelSource)}, ${l.distanceKm ?? "?"} km)`).join("<br>") : "Travel will be calculated automatically by OSRM from salon locations (area-coordinate fallback).";
+  $("#routePreview").innerHTML = `<b>${clockLabel(start)}–${clockLabel(end)}</b> at this salon · <b>${buffer} min</b> safety buffer · travel automatic, not entered by you; earliest next salon start is checked on Add.<br>${legText}`;
+}
+$("#form").addEventListener("input", updateRoutePreview);
+$("#form").elements.slot.addEventListener("change", (e) => { $("#form").elements.startTime.value = e.target.value; updateRoutePreview(); });
+updateRoutePreview();
 // ---- Pool-first views: pool is home; vendor + find are separate pages ----
 let view = "pool", budget = 15000, lastFind = null;
 function setAuthTab(tab) {

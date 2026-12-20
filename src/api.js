@@ -13,7 +13,7 @@ import { pushTrace } from "./trace.js";
 import { checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
-  providerStatus, requestOtp, requestOtpAsync, reviewManualUpiProof, scheduledBackupRecord, setWhatsappOptIn, submitManualUpiProof, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
+  automaticRouteTravelLegs, providerStatus, requestOtp, requestOtpAsync, reviewManualUpiProof, scheduledBackupRecord, setWhatsappOptIn, submitManualUpiProof, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
 
 export const DEMO_DATE = "2026-12-25";
 const POST_ROUTES = new Set([
@@ -397,6 +397,26 @@ export function createApi(options = {}) {
         requireRole(actor, ["admin"]);
         const refund = await createRefundAsync(store, actor, body, envOf(), options.fetch || globalThis.fetch);
         return ok(201, { refund, state: state(actor) });
+      }
+      if (verb === "POST" && path === "/api/bookings") {
+        const actor = authenticate(store, normalizedHeaders);
+        assertSalonOwnership(actor, body.vendorId);
+        const vendor = store.vendors.get(body.vendorId);
+        const candidate = { ...body, vendor: vendor?.shopName, area: body.area || vendor?.area,
+          lat: body.lat ?? vendor?.lat ?? null, lng: body.lng ?? vendor?.lng ?? null, coordArea: vendor?.area };
+        delete candidate.travelMins; // never trust a guessed travel time
+        const poolId = `${body.date}|${String(candidate.area||"").trim().toLowerCase()}|party-makeup`;
+        const existing = store.pools.get(poolId)?.bookings || [];
+        candidate.routeTravelLegs = await automaticRouteTravelLegs(store, [...existing, candidate], envOf(), options.fetch || globalThis.fetch);
+        return handle(method, path, candidate, headers, rawBody);
+      }
+      if (verb === "POST" && path === "/api/accept") {
+        const pool = store.pools.get(body.poolId);
+        if (pool?.bookings?.length > 1) {
+          const legs = await automaticRouteTravelLegs(store, pool.bookings, envOf(), options.fetch || globalThis.fetch);
+          if (legs.length) pool.bookings[pool.bookings.length-1].routeTravelLegs = legs;
+        }
+        return handle(method, path, body, headers, rawBody);
       }
       if (verb === "POST" && path === "/api/travel/match") {
         const actor = authenticate(store, normalizedHeaders);

@@ -61,7 +61,8 @@ export function createDemoApi() {
     const cutoff = new Date(pool.date + "T00:00:00Z"); cutoff.setUTCHours(cutoff.getUTCHours() - 48);
     return { ...pool, counter: total, threshold: 6, seatsLeft: Math.max(0, 6 - total),
       openSlots: SLOTS.filter((s) => pool.bookings.filter((x) => x.slot === s).reduce((n, x) => n + x.count, 0) < 2),
-      cutoffAt: cutoff.toISOString(), timeline: ["open", "assigned", "confirmed"] };
+      cutoffAt: cutoff.toISOString(), timeline: ["open", "assigned", "confirmed"],
+      routeLegs: pool.bookings.slice(0,-1).map((a,i)=>{const b=pool.bookings[i+1];const rad=d=>d*Math.PI/180,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng);const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2;const km=Math.round(6371*2*Math.asin(Math.sqrt(h))*10)/10;return{fromVendor:a.vendor,toVendor:b.vendor,travelMins:Math.max(1,Math.ceil(km/25*60)),distanceKm:km,travelSource:"area-coordinates-fallback"};}) };
   };
   const state = () => ({
     pools: pool ? [pubPool()] : [],
@@ -77,9 +78,9 @@ export function createDemoApi() {
     vendors = new Map(); trace = []; seq = 0; idem = new Map();
     availability = { priya: { "2026-12-25": [...SLOTS] }, neha: { "2026-12-25": [...SLOTS] } };
     for (const v of [
-      { id: "demo-salon-a", shopName: "Salon A (demo)", area: "Sector 12", type: "salon", dayRate: 9000 },
-      { id: "demo-salon-b", shopName: "Salon B (demo)", area: "Sector 12", type: "salon", dayRate: 11000 },
-      { id: "demo-salon-c", shopName: "Salon C (demo)", area: "Sector 12", type: "salon", dayRate: 14000 },
+      { id: "demo-salon-a", shopName: "Salon A (demo)", area: "Sector 12", type: "salon", dayRate: 9000, lat:17.4156,lng:78.4347 },
+      { id: "demo-salon-b", shopName: "Salon B (demo)", area: "Sector 12", type: "salon", dayRate: 11000, lat:17.4239,lng:78.4738 },
+      { id: "demo-salon-c", shopName: "Salon C (demo)", area: "Sector 12", type: "salon", dayRate: 14000, lat:17.4483,lng:78.3915 },
     ]) vendors.set(v.id, { ...v, ownerName: "Demo", phone: "", workType: "party-makeup", proofLink: "", status: "demo", demo: true });
     vendors.set("sample-glow", { id: "sample-glow", shopName: "Glow Studio (sample application)", ownerName: "Sample Owner",
       area: "Sector 12", phone: "9800000001", type: "salon", workType: "party-makeup", dayRate: 6000,
@@ -91,7 +92,7 @@ export function createDemoApi() {
   }
   function buildAssignment(artist, previous = null) {
     const route = [...pool.bookings].sort((a, b) => a.slot.localeCompare(b.slot))
-      .map((x) => ({ slot: x.slot, vendor: x.vendor, vendorId: x.vendorId || null, count: x.count, durationMins: x.durationMins || 60, travelMins: x.travelMins ?? 15 }));
+      .map((x) => ({ slot: x.slot, startTime:x.startTime||x.slot, endTime:x.endTime, vendor: x.vendor, vendorId: x.vendorId || null, count: x.count, durationMins: x.durationMins || 60, travelMins: null, travelSource:"automatic-osrm-or-area-fallback", bufferMins:x.bufferMins??15, lat:x.lat??null,lng:x.lng??null }));
     // Same rule as Lambda: split by bookings (₹750/booking at 6/6),
     // largest-remainder rounding, frozen at lock.
     const totalBookings = pool.bookings.reduce((s, x) => s + x.count, 0);
@@ -116,19 +117,14 @@ export function createDemoApi() {
         approvedBy: [] } };
   }
   const err = (code, message) => Object.assign(new Error(message), { code });
+  const timeMins=(t)=>Number(String(t).slice(0,2))*60+Number(String(t).slice(3,5)||0);
+  const minsTime=(m)=>`${String(Math.floor(m/60)).padStart(2,"0")}:${String(m%60).padStart(2,"0")}`;
   function assertRouteFeasible(bookings) {
-    const bySlot = new Map();
-    for (const b of bookings) bySlot.set(b.slot, (bySlot.get(b.slot) || 0) + b.count);
-    const stops = [...bySlot].sort().map(([slot, count]) => ({ slot, count }));
-    if (stops.length < 2) return;
-    const durationMins = Math.max(...bookings.map((x) => Number(x.durationMins || 60)));
-    const travelMins = Math.max(...bookings.map((x) => Number(x.travelMins ?? 15)));
-    for (let i = 0; i < stops.length - 1; i++) {
-      const gapMins = (Number(stops[i + 1].slot.slice(0, 2)) - Number(stops[i].slot.slice(0, 2))) * 60;
-      const workMins = stops[i].count * durationMins, slackMins = gapMins - workMins - travelMins - 15;
-      if (slackMins < 0) throw err("ROUTE_TOO_TIGHT",
-        `Route too tight ${stops[i].slot}→${stops[i + 1].slot}: ${workMins} min makeup work + ${travelMins} min travel estimate + 15 min buffer does not fit the ${gapMins} min gap (short by ${-slackMins} min). Reduce makeup duration/travel or choose another slot.`);
-    }
+    const stops=[...bookings].map(b=>{const start=timeMins(b.startTime||b.slot);const work=b.count*Number(b.durationMins||60);return {...b,start,end:start+work,work};}).sort((a,b)=>a.start-b.start);
+    for(let i=0;i<stops.length-1;i++){const a=stops[i],b=stops[i+1];let travel=15;
+      if([a.lat,a.lng,b.lat,b.lng].every(x=>x!==null&&x!==undefined)){const rad=d=>d*Math.PI/180,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng);const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2;travel=Math.ceil(6371*2*Math.asin(Math.sqrt(h))/25*60);}
+      const buffer=Math.max(Number(a.bufferMins??15),Number(b.bufferMins??15),15),earliest=a.end+travel+buffer;
+      if(b.start<earliest) throw err("ROUTE_TOO_TIGHT",`Route too tight — impossible route ${minsTime(a.start)}–${minsTime(a.end)} at ${a.vendor} → next starts ${minsTime(b.start)} at ${b.vendor}: need ${travel} min travel + ${buffer} min buffer, earliest possible start ${minsTime(earliest)} (short by ${earliest-b.start} min). Move the appointment later or reduce duration/travel.`);}
   }
   function addBooking(b, key) {
     if (key && idem.has(key)) return { ...idem.get(key), duplicate: true };
@@ -139,9 +135,10 @@ export function createDemoApi() {
     if (!SLOTS.includes(b.slot)) throw err("BAD_SLOT", `Slot must be one of ${SLOTS.join(", ")}`);
     if (!Number.isInteger(b.count) || b.count < 1 || b.count > 2) throw err("BAD_COUNT", "Count must be 1–2 per slot");
     if (!(b.pricePer > 0)) throw err("BAD_PRICE", "Price per booking must be positive");
-    b = { ...b, durationMins: Number(b.durationMins || 60), travelMins: Number(b.travelMins ?? 15) };
+    b = { ...b, vendor:v.shopName, startTime:b.startTime||b.slot, durationMins: Number(b.durationMins || 60), travelMins: null, bufferMins:Number(b.bufferMins??15), lat:b.lat??v.lat??null, lng:b.lng??v.lng??null }; b.endTime=minsTime(timeMins(b.startTime)+b.count*b.durationMins);
     if (!(b.durationMins >= 15 && b.durationMins <= 180)) throw err("BAD_DURATION", "Makeup duration must be 15–180 minutes per booking");
-    if (!(b.travelMins >= 0 && b.travelMins <= 180)) throw err("BAD_TRAVEL", "Travel estimate must be 0–180 minutes between salons");
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.startTime)) throw err("BAD_START_TIME","Appointment start time must be HH:MM (24-hour)");
+    if (!(b.bufferMins>=15&&b.bufferMins<=90)) throw err("BAD_BUFFER","Safety buffer must be 15–90 minutes");
     if (!pool || pool.date !== b.date || pool.area.toLowerCase() !== String(b.area || "").trim().toLowerCase()) {
       if (pool && counter() > 0 && pool.status === "open" && (pool.date !== b.date))
         throw err("BAD_DATE", "Demo pool is for 25 Dec 2026, Sector 12");
@@ -157,7 +154,7 @@ export function createDemoApi() {
       throw err("SLOT_FULL", `${b.slot} slot full (${slotUsed}/2). Pick another slot — one artist cannot be in two salons at once.`);
     if (counter() + b.count > 6) throw err("OVER_THRESHOLD", `Only ${6 - counter()} places left in this pool`);
     assertRouteFeasible([...pool.bookings, b]);
-    pool.bookings.push({ vendor: v.shopName, vendorId: v.id, slot: b.slot, count: b.count, pricePer: b.pricePer, durationMins: b.durationMins, travelMins: b.travelMins });
+    pool.bookings.push({ vendor: v.shopName, vendorId: v.id, slot: b.slot, startTime:b.startTime,endTime:b.endTime,count: b.count, pricePer: b.pricePer, durationMins: b.durationMins, travelMins: null, travelSource:"area-coordinates-fallback",bufferMins:b.bufferMins,lat:b.lat,lng:b.lng });
     push("booking_added", { pool: pool.id, counter: `${counter()}/6` });
     let triggered = false;
     if (counter() === 6 && pool.triggerCount === 0) {

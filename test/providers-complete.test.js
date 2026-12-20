@@ -104,7 +104,7 @@ test("OSRM road route used, fallback haversine labelled on failure", async () =>
   assert.equal(match.body.legs[0].source, "osrm-road-no-traffic");
   const bad = confirmedApi({ fetch: async () => { throw new Error("down"); } });
   const fb = await bad.api.handleAsync("POST", "/api/travel/match", { poolId: bad.pool.id }, { "x-demo-session": "demo-test" });
-  assert.equal(fb.body.routingSource, "haversine-estimate");
+  assert.equal(fb.body.routingSource, "coordinates-estimate-no-live-traffic");
   assert.match(fb.body.note, /estimate/);
 });
 

@@ -7,6 +7,8 @@
 import { createApi } from "./api.js";
 import { audit, createSession, publicUser, secretMatches, verifyPassword } from "./auth.js";
 import { SnapshotTooLargeError, assertSnapshotWithinLimit } from "./persistence.js";
+import { entityChecksum, entityItemsToStore, marshallItem, storageMode,
+  storeToEntityItems, unmarshallItem } from "./entity-store.js";
 
 const json = (statusCode, value, headers = {}) => ({
   statusCode,
@@ -118,6 +120,81 @@ function dynamoPersistence(tableName, sessionId, scope = "demo") {
           ? undefined
           : { ":expected": { N: String(expectedVersion) } },
       }));
+    },
+    // Entity V3 storage (STORAGE_MODE=dual|entity, production scope only).
+    // Items are proper per-entity rows; a manifest item lists the live key
+    // set + version + checksum so load is BatchGet (no table Scan) and
+    // deletions are honoured. GSI attributes are on the items for the V3
+    // access patterns once GSIs are added to the table with approval.
+    async loadEntities() {
+      const { sdk, db } = await client();
+      const manifestKey = { PK: { S: `ENTITY#${scope}` }, SK: { S: "MANIFEST" } };
+      const manifestOut = await db.send(new sdk.GetItemCommand({
+        TableName: tableName, Key: manifestKey, ConsistentRead: true }));
+      if (!manifestOut.Item) return null;
+      const manifest = unmarshallItem(manifestOut.Item);
+      const keys = (manifest.keys || []).map((k) => {
+        const [PK, SK] = String(k).split("\n");
+        return { PK: { S: PK }, SK: { S: SK } };
+      });
+      const items = [];
+      for (let i = 0; i < keys.length; i += 100) {
+        let batch = keys.slice(i, i + 100);
+        for (let retry = 0; retry < 5 && batch.length; retry++) {
+          const out = await db.send(new sdk.BatchGetItemCommand({
+            RequestItems: { [tableName]: { Keys: batch, ConsistentRead: true } } }));
+          for (const raw of out.Responses?.[tableName] || []) items.push(unmarshallItem(raw));
+          batch = out.UnprocessedKeys?.[tableName]?.Keys || [];
+        }
+        if (batch.length) throw new Error("Entity BatchGet incomplete after retries");
+      }
+      if (items.length !== keys.length)
+        throw new Error(`Entity manifest lists ${keys.length} items but ${items.length} were readable`);
+      return { items, version: Number(manifest.version) || 0, checksum: manifest.checksum || null };
+    },
+    async saveEntities(items, expectedVersion) {
+      const { sdk, db } = await client();
+      const manifestKey = { PK: { S: `ENTITY#${scope}` }, SK: { S: "MANIFEST" } };
+      const current = await db.send(new sdk.GetItemCommand({
+        TableName: tableName, Key: manifestKey, ConsistentRead: true }));
+      const currentVersion = current.Item ? Number(current.Item.version.N) : null;
+      const expected = expectedVersion === undefined ? null : expectedVersion;
+      if (currentVersion !== expected) {
+        const e = new Error("Entity manifest version conflict");
+        e.name = "ConditionalCheckFailedException"; throw e;
+      }
+      const oldKeys = current.Item
+        ? (unmarshallItem(current.Item).keys || []).map(String) : [];
+      const newKeys = items.map((i) => `${i.PK}\n${i.SK}`);
+      const newKeySet = new Set(newKeys);
+      const requests = [
+        ...items.map((item) => ({ PutRequest: { Item: marshallItem(item) } })),
+        ...oldKeys.filter((k) => !newKeySet.has(k)).map((k) => {
+          const [PK, SK] = k.split("\n");
+          return { DeleteRequest: { Key: { PK: { S: PK }, SK: { S: SK } } } };
+        }),
+      ];
+      for (let i = 0; i < requests.length; i += 25) {
+        let batch = requests.slice(i, i + 25);
+        for (let retry = 0; retry < 5 && batch.length; retry++) {
+          const out = await db.send(new sdk.BatchWriteItemCommand({
+            RequestItems: { [tableName]: batch } }));
+          batch = out.UnprocessedItems?.[tableName] || [];
+        }
+        if (batch.length) throw new Error("Entity BatchWrite incomplete after retries");
+      }
+      const creating = expected === null;
+      await db.send(new sdk.PutItemCommand({
+        TableName: tableName,
+        Item: marshallItem({ PK: `ENTITY#${scope}`, SK: "MANIFEST",
+          entityType: "ENTITY_MANIFEST", version: creating ? 1 : expected + 1,
+          checksum: entityChecksum(items), itemCount: items.length,
+          keys: newKeys, updatedAt: new Date().toISOString() }),
+        ConditionExpression: creating ? "attribute_not_exists(PK)" : "version = :expected",
+        ExpressionAttributeValues: creating ? undefined
+          : { ":expected": { N: String(expected) } },
+      }));
+      return { version: creating ? 1 : expected + 1, itemCount: items.length };
     },
     // Independent backup artifact: separate S3 object when BACKUP_BUCKET is
     // configured, otherwise a separate DynamoDB item (BACKUP#<scope>) that
@@ -276,9 +353,23 @@ export function createHandler(options = {}) {
         return json(result.status, result.body, result.headers || {});
       }
 
+      // STORAGE_MODE: snapshot (default, unchanged) | dual | entity.
+      // Only the shared production scope migrates; demo sessions keep
+      // their isolated snapshot so judges never touch production rows.
+      const mode = scope === "production" ? storageMode(env) : "snapshot";
+      if (mode !== "snapshot" &&
+          (typeof persistence.loadEntities !== "function" ||
+           typeof persistence.saveEntities !== "function"))
+        return json(503, { error: "STORAGE_MODE_NOT_SUPPORTED",
+          message: `STORAGE_MODE=${mode} needs entity persistence; refusing to guess` });
       for (let attempt = 0; attempt < 3; attempt++) {
-        const loaded = await persistence.load();
-        const api = loaded ? createApi({ snapshot: loaded.payload, mode: "aws", scope, env, fetch: options.fetch }) : createApi({ mode: "aws", scope, env, fetch: options.fetch });
+        let loaded = null, loadedEntities = null;
+        if (mode === "entity") loadedEntities = await persistence.loadEntities();
+        if (!loadedEntities) loaded = await persistence.load();
+        const api = loadedEntities
+          ? createApi({ store: entityItemsToStore(loadedEntities.items), mode: "aws", scope, env, fetch: options.fetch })
+          : loaded ? createApi({ snapshot: loaded.payload, mode: "aws", scope, env, fetch: options.fetch })
+          : createApi({ mode: "aws", scope, env, fetch: options.fetch });
         const result = await api.handleAsync(method, path, body, headers, rawBody);
         if (result.backupArtifact && result.body?.backup) {
           if (typeof persistence.saveBackup === "function") {
@@ -291,11 +382,35 @@ export function createHandler(options = {}) {
             result.body.backup.storage = "not-stored-no-backup-writer";
           }
         }
-        if (!loaded || isMutating(method, path)) {
+        if ((!loaded && !loadedEntities) || isMutating(method, path)) {
           try {
-            const snap = api.snapshot();
-            assertSnapshotWithinLimit(snap, env);
-            await persistence.save(snap, loaded ? loaded.version : null);
+            if (mode === "entity") {
+              const { items, conflicts } = storeToEntityItems(api.store, { scope });
+              if (conflicts.length)
+                console.error("Entity save conflicts", JSON.stringify(conflicts).slice(0, 500));
+              await persistence.saveEntities(items,
+                loadedEntities ? loadedEntities.version : null);
+            } else {
+              const snap = api.snapshot();
+              assertSnapshotWithinLimit(snap, env);
+              await persistence.save(snap, loaded ? loaded.version : null);
+              if (mode === "dual") {
+                // Snapshot is source of truth in dual mode: an entity
+                // write failure is logged for reconciliation, never a
+                // reason to repeat a provider side effect or fail a
+                // request whose snapshot save already succeeded.
+                try {
+                  const { items, conflicts } = storeToEntityItems(api.store, { scope });
+                  if (conflicts.length)
+                    console.error("Dual-write entity conflicts", JSON.stringify(conflicts).slice(0, 500));
+                  const prior = await persistence.loadEntities();
+                  await persistence.saveEntities(items, prior ? prior.version : null);
+                } catch (dualError) {
+                  console.error("Dual-write entity save failed (snapshot kept)",
+                    dualError?.name || "Error");
+                }
+              }
+            }
           } catch (error) {
             if (error?.name === "ConditionalCheckFailedException" && attempt < 2) {
               // Provider side effects (Razorpay order/refund, OTP SMS) must
