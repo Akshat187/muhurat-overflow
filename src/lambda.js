@@ -7,6 +7,9 @@
 import { createApi } from "./api.js";
 import { audit, createSession, publicUser, secretMatches, verifyPassword } from "./auth.js";
 import { SnapshotTooLargeError, assertSnapshotWithinLimit } from "./persistence.js";
+import { assertManifestSafe } from "./reservation.js";
+import { validateWaitlist, waitlistItems, publicWaitlistLead } from "./waitlist.js";
+import { RuleError } from "./rules.js";
 import { entityChecksum, entityItemsToStore, marshallItem, storageMode,
   storeToEntityItems, unmarshallItem } from "./entity-store.js";
 
@@ -42,7 +45,7 @@ const corsPreflight = () => ({
 export const MUTATING = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/otp/request", "/api/auth/otp/verify", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid", "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry",
   "/api/admin/claim-production", "/api/admin/recover-production", "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
-  "/api/vendors", "/api/profile/day-rate", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
+  "/api/vendors", "/api/waitlist", "/api/profile/day-rate", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);
 export const isMutating = (method, path) =>
   method === "POST" && (MUTATING.has(path) || /^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path));
@@ -67,6 +70,7 @@ export function chooseSnapshotScope(method, path, headers = {}, body = {}, sched
   if (/^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path)) return "production";
   if (path === "/api/vendors" && method === "POST") return "production"; // real application, admin must see it
   if (path === "/api/vendors/find") return "production";
+  if (path === "/api/waitlist" || path.startsWith("/api/catalog/") || path === "/api/admin/waitlist") return "production";
   // Travel: real-pool access needs production auth; only an explicit demo
   // session may read the labelled demo pool from its isolated snapshot.
   if (path === "/api/travel/match" && !h["x-demo-session"]) return "production";
@@ -153,6 +157,7 @@ function dynamoPersistence(tableName, sessionId, scope = "demo") {
       return { items, version: Number(manifest.version) || 0, checksum: manifest.checksum || null };
     },
     async saveEntities(items, expectedVersion) {
+      assertManifestSafe(items);
       const { sdk, db } = await client();
       const manifestKey = { PK: { S: `ENTITY#${scope}` }, SK: { S: "MANIFEST" } };
       const current = await db.send(new sdk.GetItemCommand({
@@ -342,6 +347,20 @@ export function createHandler(options = {}) {
       if (scheduled) headers = { ...headers, "x-scheduler": "muhurat" };
       if (!scheduled && method === "POST" && path === "/api/admin/claim-production")
         return claimProductionAdmin(headers, body);
+      if (!scheduled && method === "POST" && path === "/api/waitlist" && useDynamo && !options.persistence && !options.persistenceFor) {
+        try {
+          const lead = validateWaitlist(body, RuleError);
+          const sdk = await import("@aws-sdk/client-dynamodb");
+          const db = new sdk.DynamoDBClient({});
+          await db.send(new sdk.TransactWriteItemsCommand({ TransactItems: waitlistItems(lead).map(item => ({
+            Put: { TableName: process.env.TABLE_NAME, Item: marshallItem(item), ConditionExpression: "attribute_not_exists(PK)" } })) }));
+          return json(201, publicWaitlistLead(lead));
+        } catch (e) {
+          if (e instanceof RuleError) return json(e.status || 422, { error: e.code, message: e.message });
+          if (e?.name === "TransactionCanceledException") return json(200, { duplicate: true, message: "Already on the waitlist for this category." });
+          throw e;
+        }
+      }
       const scope = chooseSnapshotScope(method, path, headers, body, scheduled);
       const persistence = persistenceFor(scope, headers["x-demo-session"]);
       if (!persistence) {

@@ -320,6 +320,15 @@
       <div class="service"><div class="tile t8">🐴</div><h3 data-i18n="svcBand"></h3><span class="tag" data-i18n="comingNext"></span></div>
     </div>
     <p class="hint" data-i18n="soonNote"></p>
+    <form id="waitlistForm"><h3>Join waitlist</h3>
+      <p class="hint">Coming next — not available for booking yet. Pricing not available yet. No payment taken.</p>
+      <label>Category <select id="waitlistCategory"><option value="mehndi">Mehndi</option><option value="photographer">Photographer</option><option value="dj">DJ</option><option value="tent">Tent</option><option value="caterer">Caterer</option><option value="pandit">Pandit Ji</option><option value="band">Band</option></select></label>
+      <label>Name <input id="waitlistName" autocomplete="name"></label>
+      <label>Email <input id="waitlistEmail" type="email" required autocomplete="email"></label>
+      <label>Phone (optional) <input id="waitlistPhone" inputmode="tel" autocomplete="tel"></label>
+      <label><input id="waitlistConsent" type="checkbox" required> I agree to launch updates for this category.</label>
+      <button type="submit" class="primary">Join waitlist</button>
+      <p class="hint" id="waitlistMsg" role="status"></p></form>
   </section>
   <details class="card saas" id="traceCard" open>
     <summary data-i18n="traceTitle"></summary>

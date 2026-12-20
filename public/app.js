@@ -1619,3 +1619,15 @@ document.querySelectorAll("[data-role-choice]").forEach((b) => b.onclick = () =>
     x.classList.toggle("is-selected", on); x.setAttribute("aria-pressed", String(on));
   });
 });
+
+document.querySelector("#waitlistForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = document.querySelector("#waitlistMsg");
+  try {
+    const r = await api("/api/waitlist", { categoryId: document.querySelector("#waitlistCategory").value,
+      name: document.querySelector("#waitlistName").value, email: document.querySelector("#waitlistEmail").value,
+      phone: document.querySelector("#waitlistPhone").value || undefined,
+      consent: document.querySelector("#waitlistConsent").checked });
+    msg.textContent = r.message || "You are on the waitlist.";
+  } catch (err) { msg.textContent = err.message || "Could not join waitlist. Please retry."; }
+});

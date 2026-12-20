@@ -4,12 +4,8 @@ import { createHash } from "node:crypto";
 import { pushTrace } from "./trace.js";
 export const MAX_BOOKINGS_PER_POOL = 6;
 export const MAX_SALONS_PER_POOL = 3;
-export const CATEGORIES = {
-  "party-makeup": { label: "Party Makeup", threshold: MAX_BOOKINGS_PER_POOL, guaranteeFee: 4500, slotCapacity: 2, slots: ["10:00", "13:00", "16:00"], live: true },
-  // Config-only proof of extensibility (not built end-to-end in hackathon):
-  "mehndi": { label: "Mehndi", threshold: 8, guaranteeFee: 6000, slotCapacity: 3, slots: ["09:00", "13:00", "17:00"], live: false },
-  "room-heaters": { label: "Room Heaters", threshold: 20, guaranteeFee: 8000, slotCapacity: 10, slots: ["12:00", "18:00"], live: false },
-};
+import { CATEGORY_REGISTRY, typedBooking, vendorCategories } from "./categories.js";
+export const CATEGORIES = CATEGORY_REGISTRY;
 export const ARTISTS = [
   { id: "priya", name: "Priya (demo artist)", area: "Sector 12", guaranteeFee: 4500 },
   { id: "neha", name: "Neha (demo backup)", area: "Sector 12", guaranteeFee: 4800 },
@@ -140,7 +136,7 @@ export function publicVendor(v, store = null) {
     dayRate: v.dayRate, proofLink: v.proofLink, status: v.status, demo: !!v.demo,
     ownerUserId: v.ownerUserId || null, duplicateProof,
     verified: v.status === "approved",
-    verifiedLabel: v.status === "approved" ? "Verified (manual pilot)" : null, lat: v.lat ?? null, lng: v.lng ?? null,
+    verifiedLabel: v.status === "approved" ? "Verified (manual pilot)" : null, categories: vendorCategories(v), lat: v.lat ?? null, lng: v.lng ?? null,
     phoneMasked: v.phone ? maskPhone(v.phone) : (v.phoneMasked || "—") };
 }
 export function joinVendor(store, input) {
@@ -169,7 +165,7 @@ export function joinVendor(store, input) {
     if ((v.phone === phone || (v.phoneHash && v.phoneHash === createHash("sha256").update(phone).digest("hex"))) && v.status !== "rejected")
       throw new RuleError("DUPLICATE_VENDOR", "This phone number has already applied");
   const id = "vendor-" + (++store.vendorSeq);
-  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null };
+  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null };
   store.vendors.set(id, vendor);
   pushTrace(store, "vendor_applied_pending", { vendor: id });
   return publicVendor(vendor, store);
@@ -193,7 +189,7 @@ export function requireBookableVendor(store, vendorId) {
 export function validateBooking(b, today = new Date().toISOString().slice(0, 10)) {
   const cfg = CATEGORIES[b.category];
   if (!cfg) throw new RuleError("BAD_CATEGORY", "Unknown category");
-  if (!cfg.live) throw new RuleError("CATEGORY_NOT_LIVE", `${cfg.label} is config-only in this demo`);
+  if (!cfg.live || cfg.placeholder) { const e=new RuleError("CATEGORY_NOT_LIVE", `${cfg.label} is not live yet (CATEGORY_NOT_LIVE) — join the waitlist`); e.status=403; throw e; }
   if (!b.vendor?.trim()) throw new RuleError("BAD_VENDOR", "Vendor name required");
   const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(b.date || "") ? new Date(b.date + "T00:00:00Z") : null;
   if (!parsedDate || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== b.date || b.date < today)
@@ -350,7 +346,7 @@ export function addBooking(store, b, idempotencyKey) {
     throw new RuleError("OVER_THRESHOLD", `Only ${cfg.threshold - total} places left in this pool`);
   assertRouteFeasible([...pool.bookings, b]);
   pool.bookings.push({ vendor: b.vendor.trim(), vendorId: b.vendorId || null, ownerUserId: b.ownerUserId || store.vendors.get(b.vendorId)?.ownerUserId || null, demo: !!store.vendors.get(b.vendorId)?.demo, slot: b.slot, startTime:b.startTime, endTime:b.endTime, count: b.count, pricePer: b.pricePer, durationMins: b.durationMins, travelMins: null, travelSource:b.travelSource, bufferMins:b.bufferMins, lat:b.lat, lng:b.lng, coordSource:b.coordSource, coordArea:b.coordArea||b.area, area:b.area, routeTravelLegs:b.routeTravelLegs,
-    customerConsent: b.customerConsent, customerConsentAt: b.customerConsentAt,
+    ...typedBooking(b), customerConsent: b.customerConsent, customerConsentAt: b.customerConsentAt,
     customerConsentVersion: b.customerConsentVersion });
   const newTotal = total + b.count;
   pushTrace(store, "booking_added", { pool: k, counter: `${newTotal}/${cfg.threshold}` });

@@ -10,6 +10,8 @@ import { audit, authenticate, createSession, ensureAuthStore, loginUser, logoutU
 import { parseWithFallback } from "./aws-plan.js";
 import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
+import { publicCategories } from "./categories.js";
+import { validateWaitlist, publicWaitlistLead } from "./waitlist.js";
 import { checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
@@ -23,7 +25,7 @@ const POST_ROUTES = new Set([
   "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry", "/api/travel/match", "/api/admin/recover-production",
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/profile/day-rate", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability",
-  "/api/jobs/run",
+  "/api/jobs/run", "/api/waitlist",
 ]);
 
 export function createApi(options = {}) {
@@ -73,7 +75,7 @@ export function createApi(options = {}) {
     payouts: actor?.role === "admin" ? store.payouts : store.payouts.filter((x) => x.artistId === actor?.id),
     refunds: actor?.role === "admin" ? store.refunds : [],
     notifications: actor?.role === "admin" ? store.notifications.slice(-100).reverse() : store.notifications.filter((x) => x.userId === actor?.id),
-    categories: CATEGORIES, availability: store.availability || {}, artists: artists(),
+    categories: CATEGORIES, categoryRegistry: publicCategories(), availability: store.availability || {}, artists: artists(),
     demoDate: DEMO_DATE,
   });
 
@@ -146,6 +148,15 @@ export function createApi(options = {}) {
       if (path === "/api/state") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
         return ok(200, state(actor));
+      }
+      if (path === "/api/catalog/categories") {
+        if (verb !== "GET") return methodNotAllowed(["GET"]);
+        return ok(200, { categories: publicCategories() });
+      }
+      if (path === "/api/admin/waitlist") {
+        if (verb !== "GET") return methodNotAllowed(["GET"]);
+        requireRole(actor, ["admin"]);
+        return ok(200, { waitlist: store.waitlist || [] });
       }
       if (path === "/api/auth/me") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
@@ -283,11 +294,24 @@ export function createApi(options = {}) {
         return ok(200, state(actor));
       }
       if (path === "/api/bookings") {
+        const cat = CATEGORIES[body.category || body.categoryId || "party-makeup"];
+        if (!cat) throw new RuleError("BAD_CATEGORY", "Unknown category");
+        if (!cat.live || cat.placeholder) { const e = new RuleError("CATEGORY_NOT_LIVE", `${cat.label} is not live yet (CATEGORY_NOT_LIVE) — join the waitlist`); e.status = 403; throw e; }
         assertSalonOwnership(actor, body.vendorId);
         const vendor = store.vendors.get(body.vendorId);
         const result = addBooking(store, { ...body, ownerUserId: vendor?.ownerUserId || null }, normalizedHeaders["idempotency-key"] || body.idempotencyKey);
         audit(store, actor, "booking_added", result.pool.id, { vendorId: body.vendorId, counter: result.pool.counter });
         return ok(201, { ...result, state: state(actor) });
+      }
+      if (path === "/api/waitlist") {
+        rateLimit("waitlist", String(body.email || "").toLowerCase());
+        const lead = validateWaitlist(body, RuleError);
+        store.waitlist ||= [];
+        if (store.waitlist.some(x => x.categoryId === lead.categoryId && x.email === lead.email))
+          return ok(200, { ...publicWaitlistLead(lead), duplicate: true, message: "Already on the waitlist for this category." });
+        store.waitlist.push(lead);
+        audit(store, actor, "waitlist_joined", lead.categoryId, { leadId: lead.id });
+        return ok(201, publicWaitlistLead(lead));
       }
       if (path === "/api/vendors/find")
         return ok(200, { vendors: findVendors([...store.vendors.values()], { budget: Number(body.budget) || 0, area: body.area || "", lat: body.lat ?? null, lng: body.lng ?? null, viewerAuthenticated: !!actor }) });
