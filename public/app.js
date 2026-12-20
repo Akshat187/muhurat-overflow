@@ -153,7 +153,7 @@ function handleSessionExpired() {
   if (typeof showView === "function") showView("auth");
   if (typeof setAuthTab === "function") setAuthTab("login");
 }
-const api = async (p, body, opts = {}) => {
+const api = async (p, body, opts = {}, attempt = 0) => {
   if (demoApi && !needsLiveBackend(p)) return demoCall(p, body);
   // Real accounts never act on demo data, but a slow first load must not
   // trap login in demo mode forever: auth/admin always retry the live
@@ -161,7 +161,7 @@ const api = async (p, body, opts = {}) => {
   try {
     const ctl = new AbortController();
     const longTimeout = /^\/api\/(auth|admin|payments|payouts)\//.test(p);
-    const timer = setTimeout(() => ctl.abort(), longTimeout ? 15000 : 8000);
+    const timer = setTimeout(() => ctl.abort(), longTimeout ? 25000 : 15000);
     let r;
     try {
       const sendDemoSession = opts.demoSession || (!authToken && !currentUser && !isProductionPath(p));
@@ -171,7 +171,7 @@ const api = async (p, body, opts = {}) => {
     // Static hosting (Amplify zip, no backend yet): /api/* is 403/404/405,
     // or 200 with index.html. Switch once to the labelled demo engine and
     // replay THIS request so the first click also works, not only refresh.
-    if (backendLooksUnreachable(p, r.status, d)) { if (needsLiveBackend(p)) throw new Error("Live backend required for real accounts. Please retry when it is reachable."); setOfflineDemo(true); setOfflineDemo(true); return demoCall(p, body); }
+    if (backendLooksUnreachable(p, r.status, d)) { if (needsLiveBackend(p)) { if (attempt < 2 && /^\/api\/(auth|admin)\//.test(p)) { await new Promise((res) => setTimeout(res, 1200)); return api(p, body, opts, attempt + 1); } throw new Error("Live backend required for real accounts. Please retry when it is reachable."); } setOfflineDemo(true); setOfflineDemo(true); return demoCall(p, body); }
     if (!r.ok) { const err = new Error(d?.message || d?.error || "Request failed");
       err.status = r.status; err.code = d?.error || "";
       const sessionExpired = r.status === 401 && authToken &&
@@ -186,7 +186,7 @@ const api = async (p, body, opts = {}) => {
     return d;
   } catch (e) {
     if (e.name === "AbortError" || e instanceof TypeError) {
-      if (needsLiveBackend(p)) { const err = new Error(e.name === "AbortError" ? "Slow network" : "Backend unavailable");
+      if (needsLiveBackend(p)) { if (attempt < 2 && /^\/api\/(auth|admin)\//.test(p)) { await new Promise((res) => setTimeout(res, 1200)); return api(p, body, opts, attempt + 1); } const err = new Error(e.name === "AbortError" ? "Slow network" : "Backend unavailable");
         err.kind = e.name === "AbortError" ? "slow" : "backend"; throw err; }
       setOfflineDemo(true); return demoCall(p, body); }
     throw e;

@@ -78,7 +78,7 @@ test("dashboard: own-pool selector + aggregates, not pools[0]", () => {
 });
 
 test("api timeout: auth/payment 15s, loading + distinct errors", () => {
-  assert.match(appJs, /longTimeout \? 15000 : 8000/);
+  assert.match(appJs, /longTimeout \? 25000 : 15000/);
   assert.match(appJs, /signingIn/); assert.match(appJs, /slowNetwork/);
   assert.match(appJs, /backendUnavailable/); assert.match(appJs, /invalidCredentials/);
 });
