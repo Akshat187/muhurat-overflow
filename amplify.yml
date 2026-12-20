@@ -1,0 +1,16 @@
+version: 1
+frontend:
+  phases:
+    build:
+      commands:
+        # Static site, no compile step. Bake the Sydney API Gateway URL
+        # into config.js so the GitHub-connected Amplify build talks to
+        # the live backend (repo config.js stays empty for local dev).
+        - printf 'window.MUHURAT_API_BASE = "https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com";\nwindow.MUHURAT_GOOGLE_MAPS_API_KEY = "";\n' > public/config.js
+        - ls public
+  artifacts:
+    baseDirectory: public
+    files:
+      - '**/*'
+  cache:
+    paths: []

@@ -2,9 +2,11 @@
 
 > **20 Dec 2026 update (supersedes older numbers below; dated counts further
 > down are history):** supervised pilot-ready workflow, not general
-> production. Local tests **260/260** — local final build **not deployed
-> yet**; live Amplify deployment **9g03ws5rdo**, GitHub `e278da41` at
-> **224/224**, live pool 4/6 verified.
+> production. Tests **260/260**, GitHub commit `18d3139`, CI #24 success.
+> Final Lambda deployed 20 Dec evening; final Amplify frontend deploy
+> still pending/retrying (AWS internal error), so live frontend remains
+> deployment **9g03ws5rdo**, live pool 4/6 verified. Demo video:
+> https://youtu.be/8Mu2rmVKx-0
 > Live now: pool, backup artist, fee approval, real Salon/Artist accounts and
 > labelled demo. Pending owner setup: OTP delivery, Razorpay gateway/real
 > settlement and WhatsApp auto-send are disabled until owner keys/setup.
@@ -50,13 +52,13 @@ WedMeGood, WedEazzy, Wedzi and Wedvue are vendor-listing marketplaces: a custome
 
 ```
 All backend resources are in Sydney (ap-southeast-2), spend limit kept.
-- AWS Amplify — live website https://muhurat.amplify.app/ (deployment 9g03ws5rdo; GitHub e278da41 at 224/224; local final 260/260 not deployed yet). The site labels itself "Live AWS backend — API Gateway + Lambda + DynamoDB" and the demo data is labelled.
+- AWS Amplify — live website https://muhurat.amplify.app/ (live frontend deployment 9g03ws5rdo, final frontend deploy pending/retrying; GitHub 18d3139, CI #24 success, tests 260/260; final Lambda deployed). The site labels itself "Live AWS backend — API Gateway + Lambda + DynamoDB" and the demo data is labelled.
 - Amazon API Gateway — public API https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com (health check: /healthz).
 - AWS Lambda — function muhurat-overflow-api runs the deterministic rules engine: slot-clash check, proportional fee split, idempotency keys, backup reassignment, vendor gate.
 - Amazon DynamoDB — table MuhuratOverflow stores the versioned pool state with conditional writes, so the 6/6 trigger fires exactly once even under duplicate taps. Verified live 18 Dec 2026: 6/6 split (per salon ₹10,000 / ₹1,500 / ₹8,500; totals ₹30,000 / ₹4,500 / ₹25,500) stayed after page refresh, artist Reject invited backup Neha at ₹4,800 and also stayed after refresh, then the pool was reseeded to 4/6.
 - Amazon EventBridge — hourly tick runs the cut-off / reminder checks (48-hour incomplete-pool release, 24-hour route reminder), logged in-app. No SMS is claimed.
 - Amazon Bedrock (Nova Micro) — wired in code behind a switch (USE_BEDROCK) for Hinglish/Hindi chat to strict JSON, but it is OFF today (USE_BEDROCK=0, waiting on AWS sign-in). The labelled local parser does the parsing today (parse source "local"). We do not claim Bedrock is live; it will only be turned on after a verified live test. Either way, AI never computes money or assignments.
-Local tests: 260/260 passing (local final build, not deployed yet; live/GitHub 224/224).
+Tests: 260/260 passing, GitHub 18d3139, CI #24 success. Final Lambda deployed; final Amplify frontend pending/retrying, live frontend 9g03ws5rdo.
 ```
 
 ## How to test in 60 seconds
@@ -114,9 +116,9 @@ AI coding assistant: Muse did the implementation (code, tests, docs), directed a
 
 ```
 Live demo: https://muhurat.amplify.app/
-Repo: https://github.com/Akshat187/muhurat-overflow
+Repo: https://github.com/Akshat187/muhurat-overflow (commit 18d3139, CI #24 success, tests 260/260)
 API health: https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com/healthz
-Demo video: <paste video link after recording — under 3 minutes>
+Demo video: https://youtu.be/8Mu2rmVKx-0
 ```
 
 ## Cost and stop plan
