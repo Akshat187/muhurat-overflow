@@ -1,5 +1,15 @@
 # Muhurat Overflow — submission form answers (paste-ready)
 
+> **19 Dec 2026 consensus update (supersedes older numbers below):** supervised
+> pilot-ready workflow, not general production. Local tests **201/201**, live Amplify deployment **bekxeyhkbd** (20 Dec, T22 artist-occupancy fix, live pool 4/6 verified after deploy).
+> Live now: pool, backup artist, fee approval, real Salon/Artist accounts and
+> labelled demo. Pending owner setup: OTP delivery, Razorpay gateway/real
+> settlement and WhatsApp auto-send are disabled until owner keys/setup.
+> Payment shown in the demo is **SIMULATED — no money moved / no gateway /
+> no settlement**. If a pool does not reach 6/6 by the 48-hour cut-off, it
+> is released: no artist is confirmed and no pool fee is due. Consensus UI, admin trust, TC-05 to TC-10 and T22 occupancy fixes are deployed and live-verified (pool 4/6).
+
+
 Copy each block below into the matching form field. True live state as of
 18 Dec 2026. Bedrock is OFF — the wording below already says so honestly.
 

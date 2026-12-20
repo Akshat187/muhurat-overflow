@@ -57,7 +57,7 @@ export function createApi(options = {}) {
   const state = (actor = null) => ({
     mode: (options.mode || "local").startsWith("aws") ? "live-aws" : "demo",
     pools: [...store.pools.values()].map((p) => publicPool(p)),
-    vendors: [...store.vendors.values()].map(publicVendor),
+    vendors: [...store.vendors.values()].map((v) => publicVendor(v, store)),
     trace: store.trace,
     me: publicUser(actor, store),
     audit: actor?.role === "admin" ? store.audit.slice(-100).reverse() : [],

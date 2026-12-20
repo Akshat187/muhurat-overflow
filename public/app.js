@@ -123,21 +123,41 @@ function artistStatusText(p) {
   if ((a.rejectedBy || []).length) return `${t().backupArtist}: ${a.artist.name} — ${t().phaseInvited}. ${t().backupPendingNext}${a.feeApprovalRequired && !a.feeApproval?.approved ? " " + t().backupFeeNote(inr(a.guaranteeFee)) : ""}`;
   return `${t().primaryArtist}: ${a.artist.name} — ${t().phaseInvited}. ${t().artistPendingNext} ${t().backupArtist}: ${t().notAssigned}.`;
 }
+function canActAsArtist(artistId) {
+  if (currentUser) return currentUser.role === "artist" && (!artistId || currentUser.id === artistId);
+  if (demoRole) return demoRole === "artist";
+  return role === "artist";
+}
+function setArtistError(message) {
+  ["#artistError", "#artistDashError"].forEach((sel) => { const el = $(sel); if (el) { el.textContent = message || ""; el.hidden = !message; } });
+}
 function renderVendors(vendors) {
   let bookable = vendors.filter((v) => v.status === "approved" || v.status === "demo");
   if (currentUser?.role === "salon") bookable = bookable.filter((v) => v.id === currentUser.vendorId);
   const sel = $("#vendorSelect"), keep = sel.value;
-  sel.innerHTML = bookable.map((v) =>
-    `<option value="${esc(v.id)}">${esc(v.shopName)}${v.verified ? " ✓" : ""}</option>`).join("");
+  const ownVendor = currentUser?.vendorId ? vendors.find((v) => v.id === currentUser.vendorId) : null;
+  sel.innerHTML = bookable.length ? bookable.map((v) =>
+    `<option value="${esc(v.id)}">${esc(v.shopName)}${v.verified ? " ✓" : ""}</option>`).join("")
+    : `<option value="">No approved salon available yet</option>`;
   if (bookable.some((v) => v.id === keep)) sel.value = keep;
   else if (bookable.some((v) => v.id === role)) sel.value = role;
+  sel.disabled = !bookable.length;
+  const addBtn = $("#addBtn"); if (addBtn) addBtn.disabled = !bookable.length;
+  const guidance = $("#vendorGuidance");
+  if (guidance) guidance.textContent = ownVendor?.status === "pending"
+    ? `⏳ ${ownVendor.shopName} is pending admin approval (manual pilot verification). You cannot add bookings yet — admin must approve your salon first. We will show your salon here once approved.`
+    : ownVendor?.status === "rejected"
+      ? `⚠ ${ownVendor.shopName} was rejected by admin and cannot add bookings. Contact admin or apply again with correct proof.`
+      : !bookable.length
+        ? "No approved salon is available to add bookings yet. Join as a salon and wait for admin approval, or use Demo Salon."
+        : "";
   $("#adminHint").hidden = currentUser?.role === "admin";
   const vendorImgs=["assets/salon-room.webp","assets/bride-detail.webp","assets/kit.webp"];
   $("#vendorList").innerHTML = vendors.map((v,i) => `
     <li class="salon-card"><img class="salon-photo" src="${vendorImgs[i%vendorImgs.length]}" alt="Beauty salon and makeup work">
       <div class="vhead"><b>${esc(v.shopName)}</b>${badgeFor(v)}</div>
       <div class="vmeta">${esc(v.area)} · ${esc(v.type)} · ${esc(v.workType)}${v.dayRate ? ` · ${inr(v.dayRate)}${t().perDay}` : ""} · ${t().phoneMasked}: ${esc(v.phoneMasked)}
-      ${v.proofLink ? ` · <a href="${esc(v.proofLink)}" target="_blank" rel="noopener noreferrer">Maps/Instagram</a>` : ""}</div>
+      ${v.proofLink ? ` · <a href="${esc(v.proofLink)}" target="_blank" rel="noopener noreferrer">Maps/Instagram</a>` : ""}${v.duplicateProof && currentUser?.role === "admin" ? ` · <span class="status-badge bad">⚠ Duplicate proof link — check before approving</span>` : ""}</div>
       ${v.status === "pending" && currentUser?.role === "admin" ? `<div class="vactions">
         <button type="button" class="primary" data-approve="${esc(v.id)}">${t().approve}</button>
         <button type="button" class="danger" data-reject-vendor="${esc(v.id)}">${t().rejectVendor}</button></div>` : ""}
@@ -247,10 +267,10 @@ function paymentTrackingHtml(state, p, salonId, fee, myShare) {
   const rows = [
     ["Artist fee (full route)", inr(fee)],
     ["Your salon contribution", inr(payment?.amount ?? myShare)],
-    ["Payment status", payment?.status || (p?.status === "confirmed" ? "Awaiting payment" : "Opens after confirmation")],
-    ["Transaction ID", payment?.razorpayPaymentId || payment?.id || "Not created yet"],
+    ["Payment status", payment?.status === "PAID_SIMULATION" ? "SIMULATED — no money moved / no gateway / no settlement" : payment?.status || (p?.status === "confirmed" ? "Awaiting payment" : "Opens after confirmation")],
+    ["Transaction ID", payment?.status === "PAID_SIMULATION" ? payment.id ? payment.id ? `Simulation ledger ID ${payment.id} (not a gateway transaction)` : "Simulation ledger only (not a gateway transaction)" : "Simulation ledger only (not a gateway transaction)" : payment?.razorpayPaymentId || payment?.id || "Not created yet"],
     ["Refund status", refund ? `${refund.status}${refund.razorpayRefundId ? " · " + refund.razorpayRefundId : ""}` : "No refund"],
-    ["Artist settlement", payout ? `${payout.status} · ${inr(payout.amount)}` : "Manual settlement after route"],
+    ["Artist settlement", payment?.status === "PAID_SIMULATION" ? "No settlement — SIMULATED payment only" : payout ? `${payout.status} · ${inr(payout.amount)}` : "Manual settlement after route"],
   ];
   const rz = state.backend?.providers?.razorpay;
   const upi = state.backend?.providers?.manualUpi;
@@ -268,7 +288,7 @@ function paymentTrackingHtml(state, p, salonId, fee, myShare) {
             : `<p class="hint"><span class="status-badge ok">Manual UPI ready</span> Login as the salon to pay ${inr(myShare)} to ${esc(upi.upiId)} and submit UTR proof for admin verification.</p>`;
   return `<div class="table-wrap"><table class="payment-table"><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table></div>` + manualHtml +
     (rz?.configured ? `<p class="hint"><span class="status-badge ok">Razorpay configured</span> Real checkout opens only for a confirmed pool.</p>`
-      : `<p class="hint"><span class="status-badge pending">Gateway payment disabled</span> Owner Razorpay keys pending — TEST simulation only, no gateway money is taken.</p><button type="button" disabled aria-disabled="true" title="Owner Razorpay keys pending">Gateway payment disabled — keys pending</button>`);
+      : `<p class="hint"><span class="status-badge pending">Gateway payment disabled</span> Owner Razorpay keys pending — SIMULATED payment only: no money moved, no gateway, no settlement.</p><button type="button" disabled aria-disabled="true" title="Owner Razorpay keys pending">Gateway payment disabled — keys pending</button>`);
 }
 function availabilityCalendarHtml(state, artist, pools) {
   const base = pools[0]?.date || "2026-12-25";
@@ -383,7 +403,12 @@ function renderDashboards(state) {
        <p class="hint">${esc(t().artistTravel)}</p>
        ${a.feeApprovalRequired && !a.feeApproval?.approved ? `<p class="hint">⚠ ${esc(t().backupFeeNote(inr(a.guaranteeFee)))}</p>` : ""}`
     : `<p class="hint">${esc(t().artistWaiting)}${p ? ` (${p.counter}/${p.threshold})` : ""}</p>`;
-  $("#artistDashActions").hidden = !(a?.artist && a.status === "awaiting_accept");
+  const artistCanAct = canActAsArtist(a?.artist?.id);
+  $("#artistDashActions").hidden = !(a?.artist && a.status === "awaiting_accept" && artistCanAct);
+  const dashNote = $("#artistDashRoleNote");
+  if (dashNote) dashNote.textContent = a?.artist && a.status === "awaiting_accept" && !artistCanAct
+    ? `🔒 Artist actions are locked: only ${a.artist.name} can accept/reject this route or edit availability. ${currentUser ? "You are logged in as " + currentUser.role + "." : demoRole ? "You are in Demo " + demoRole + " mode — switch to Demo Artist." : "Switch to the Artist demo role or login as the artist."}`
+    : "";
   $("#artistCommitments").innerHTML = a && a.status === "accepted"
     ? `<ul class="dash-list"><li>${esc(t().phaseConfirmed)} — ${esc(t().commitmentsYes(a.artist?.name || "Artist", inr(a.guaranteeFee)))}</li></ul>`
     : a && a.status === "accepted_pending_fee_approval"
@@ -395,9 +420,9 @@ function renderDashboards(state) {
   $("#salonPaySim").innerHTML = !p?.assignment || p.status !== "confirmed"
     ? `<p class="hint">${esc(t().paySimPending)} · ${esc(t().paySimNote)}</p>`
     : myPayment?.status === "PAID_SIMULATION"
-      ? `<p class="hint">✓ ${esc(t().paySimPaid)} (${inr(myPayment.amount)})</p>`
+      ? `<p class="hint"><span class="status-badge simulated">SIMULATED</span> ✓ ${esc(t().paySimPaid)} (${inr(myPayment.amount)})</p>`
       : myPayment ? `<button type="button" class="primary" data-pay-sim="${esc(salonId)}">${esc(t().paySimBtn(inr(myPayment.amount)))}</button>` +
-        (state.backend?.providers?.razorpay?.configured && currentUser ? ` <button type="button" class="primary" data-pay-real="${esc(salonId)}">Pay ${esc(inr(myPayment.amount))} with Razorpay</button>` : ` <button type="button" disabled aria-disabled="true" title="Owner Razorpay keys pending">Real payment disabled — keys pending</button><p class="hint"><span class="status-badge pending">Disabled</span> Owner Razorpay keys pending — simulation only, no real money.</p>`)
+        (state.backend?.providers?.razorpay?.configured && currentUser ? ` <button type="button" class="primary" data-pay-real="${esc(salonId)}">Pay ${esc(inr(myPayment.amount))} with Razorpay</button>` : ` <button type="button" disabled aria-disabled="true" title="Owner Razorpay keys pending">Real payment disabled — keys pending</button><p class="hint"><span class="status-badge pending">Disabled</span> Owner Razorpay keys pending — SIMULATED only: no money moved, no gateway, no settlement.</p>`)
       : `<p class="hint">${esc(t().paySimPending)}</p>`;
   document.querySelectorAll("[data-pay-sim]").forEach((b) => b.onclick = async () => {
     try { await withBusy(b, "…", () => api("/api/pay-simulation", { poolId: pool.id, vendorId: b.dataset.paySim })); setMsg(t().paySimPaid); await refresh(); }
@@ -426,14 +451,15 @@ function renderDashboards(state) {
   $("#artistAvailability").innerHTML = visibleArtists.map((artist) => {
     const date = artist.demo ? "2026-12-25" : "2026-12-27";
     const slots = avail[artist.id]?.[date] || (artist.demo ? ["10:00", "13:00", "16:00"] : []);
-    return `<div class="avail-row"><b>${esc(artist.name)}</b><label class="hint">Date <input type="date" data-avail-date="${esc(artist.id)}" value="${date}"></label><div class="avail-slots">${["10:00", "13:00", "16:00"].map((slot) =>
-      `<label class="check"><input type="checkbox" data-avail-artist="${esc(artist.id)}" value="${slot}" ${slots.includes(slot) ? "checked" : ""}> ${slot}</label>`).join("")}</div>
-      <button type="button" data-avail-save="${esc(artist.id)}">${esc(t().availSave)}</button></div>`;
+    const canEdit = canActAsArtist(artist.id);
+    return `<div class="avail-row"><b>${esc(artist.name)}</b>${canEdit ? "" : ` <span class="status-badge pending">🔒 Artist only</span>`}<label class="hint">Date <input type="date" data-avail-date="${esc(artist.id)}" value="${date}" ${canEdit ? "" : "disabled"}></label><div class="avail-slots">${["10:00", "13:00", "16:00"].map((slot) =>
+      `<label class="check"><input type="checkbox" data-avail-artist="${esc(artist.id)}" value="${slot}" ${slots.includes(slot) ? "checked" : ""} ${canEdit ? "" : "disabled"}> ${slot}</label>`).join("")}</div>
+      <button type="button" data-avail-save="${esc(artist.id)}" ${canEdit ? "" : "disabled aria-disabled=\"true\""}>${esc(t().availSave)}</button></div>`;
   }).join("");
   document.querySelectorAll("[data-avail-save]").forEach((b) => b.onclick = async () => {
     const slots = [...document.querySelectorAll(`[data-avail-artist="${b.dataset.availSave}"]:checked`)].map((x) => x.value);
-    try { await withBusy(b, "…", () => api("/api/availability", { artistId: b.dataset.availSave, date: document.querySelector(`[data-avail-date="${b.dataset.availSave}"]`)?.value || "2026-12-27", slots })); setMsg(t().availSaved); await refresh(); }
-    catch (e) { setMsg("⚠ " + e.message); }
+    try { await withBusy(b, "…", () => api("/api/availability", { artistId: b.dataset.availSave, date: document.querySelector(`[data-avail-date="${b.dataset.availSave}"]`)?.value || "2026-12-27", slots })); setArtistError(""); setMsg(t().availSaved); await refresh(); }
+    catch (e) { setArtistError("⚠ " + e.message); setMsg("⚠ " + e.message); await refresh().catch(() => {}); }
   });
   const pending = vendors.filter((v) => v.status === "pending");
   const failed = pools.filter((x) => x.status === "unfilled" || x.assignment?.status === "unfilled").length;
@@ -450,23 +476,24 @@ function renderDashboards(state) {
   $("#adminPools").innerHTML = pools.length
     ? `<ul class="dash-list">${pools.map((x) => `<li><b>${esc(x.area)}</b> · ${esc(fmtDate(x.date))} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.status] || x.status)}<br>${esc(t().primaryArtist)}: ${x.assignment?.artist ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().backupArtist)}: ${(x.assignment?.rejectedBy || []).length ? esc(x.assignment.artist?.name || t().notAssigned) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().adminGuarantee)}: ${inr(x.assignment?.guaranteeFee ?? 4500)}</li>`).join("")}</ul>`
     : `<p class="hint">${esc(t().poolEmpty)}</p>`;
+  const trustChecklist = `<div class="queue-item"><p><b>Manual verification checklist (pilot — not automated KYC)</b></p><ol class="checklist-steps"><li>Call / WhatsApp video-call the registered number; confirm shop or artist name, area and owner.</li><li>Open the Maps/Instagram proof link; it must match the claimed business/work. ⚠ Duplicate proof link = check carefully before approving.</li><li>Same phone/email cannot register twice (blocked in code). One person cannot be salon + artist in the same pool (blocked in code).</li><li>Artist: confirm payout UPI belongs to the artist (₹1 penny-drop or statement name) before first payout.</li><li>Before pool lock: call each salon — real customers? Agree the split?</li><li>Approve only then: badge reads “Verified (manual pilot)”.</li></ol></div>`;
   $("#adminVerify").innerHTML = currentUser?.role !== "admin"
-    ? `<p class="hint">Login as admin to approve salon and artist profiles.</p>`
-    : pending.length
-      ? `<ul class="dash-list">${pending.map((v) => `<li><b>${esc(v.shopName)}</b> · ${esc(v.area)} · ${esc(v.type)} · ${esc(t().badgePending)} <button type="button" class="primary" data-admin-approve="${esc(v.id)}">Approve</button> <button type="button" class="danger" data-admin-reject="${esc(v.id)}">Reject</button></li>`).join("")}</ul>`
-      : `<p class="hint">No pending Hyderabad pilot applications.</p>`;
+    ? `<p class="hint">Login as admin to approve salon and artist profiles. Verification is manual for the pilot — not automated KYC.</p>`
+    : trustChecklist + (pending.length
+      ? `<ul class="dash-list">${pending.map((v) => `<li><b>${esc(v.shopName)}</b> · ${esc(v.area)} · ${esc(v.type)} · ${esc(t().badgePending)}${v.duplicateProof ? ` · <span class="status-badge bad">⚠ Duplicate proof link</span>` : ""} <button type="button" class="primary" data-admin-approve="${esc(v.id)}">Approve → Verified (manual pilot)</button> <button type="button" class="danger" data-admin-reject="${esc(v.id)}">Reject</button></li>`).join("")}</ul>`
+      : `<p class="hint">No pending Hyderabad pilot applications.</p>`);
   document.querySelectorAll("[data-admin-approve]").forEach((b) => b.onclick = () => review(b.dataset.adminApprove, true, b));
   document.querySelectorAll("[data-admin-reject]").forEach((b) => b.onclick = () => review(b.dataset.adminReject, false, b));
   const payEl=$("#adminPayments");
   if(payEl) payEl.innerHTML = currentUser?.role!=="admin" ? `<p class="hint">Login as admin for payments.</p>` :
     `<p class="hint"><span class="status-badge ${state.backend?.providers?.razorpay?.configured?"ok":"pending"}">${state.backend?.providers?.razorpay?.configured?"Razorpay configured":"Real payment disabled"}</span> ${esc(state.backend?.providers?.razorpay?.label || "Owner Razorpay keys pending — no money taken")} · <span class="status-badge ${state.backend?.providers?.otp?.configured?"ok":"pending"}">${state.backend?.providers?.otp?.configured?"OTP configured":"OTP disabled"}</span> ${esc(state.backend?.providers?.otp?.label || "Owner SMS keys pending")}</p>`+
     `<p class="hint"><span class="status-badge ${state.backend?.providers?.manualUpi?.configured?"ok":"pending"}">${state.backend?.providers?.manualUpi?.configured?"Manual UPI ready":"Manual UPI disabled"}</span> ${esc(state.backend?.providers?.manualUpi?.label || "Owner sets MANUAL_UPI_ID; admin verifies UTR manually, not a gateway.")}</p>`+
-    ((state.payments||[]).map(x=>`<div class="queue-item"><p>${esc(x.vendor)} · ${inr(x.amount)} · <b>${esc(x.status)}</b>${x.provider==="manual_upi"?` · Manual UPI (not gateway) · UTR ${esc(x.utr||"")}${x.proofLink?` · <a href="${esc(x.proofLink)}" target="_blank" rel="noopener noreferrer">Proof</a>`:""}`:""}</p>${x.status==="manual_upi_pending_verification"?`<p class="hint">Verify exact amount + UTR in the receiving UPI/bank app first.</p><div class="hero-cta"><button type="button" class="primary" data-upi-verify="${esc(x.id)}">Verify UPI payment</button><button type="button" class="danger" data-upi-reject="${esc(x.id)}">Reject proof</button></div>`:""}</div>`).join("")||`<p class="hint">No payment orders yet.</p>`)+
-    (state.payouts||[]).map(x=>`<p>Payout ${esc(x.artistName||"artist")} · ${inr(x.amount)} · <b>${esc(x.status)}</b> ${x.status!=="paid_manual"?`<button type="button" data-payout-paid="${esc(x.id)}">Mark paid</button>`:""}</p>`).join("")+
+    ((state.payments||[]).map(x=>`<div class="queue-item"><p>${esc(x.vendor)} · ${inr(x.amount)} · <b>${esc(x.status)}</b>${x.provider==="manual_upi"?` · Manual UPI (not gateway) · UTR ${esc(x.utr||"")}${x.proofLink?` · <a href="${esc(x.proofLink)}" target="_blank" rel="noopener noreferrer">Proof</a>`:""}`:""}</p>${x.status==="manual_upi_pending_verification"?`<p class="hint">Screenshot is NOT proof. In your bank/UPI statement match all four: UTR, exact amount, payer name/handle, timestamp. Reject reused UTR or amount mismatch.</p><div class="hero-cta"><button type="button" class="primary" data-upi-verify="${esc(x.id)}">Verify UPI payment</button><button type="button" class="danger" data-upi-reject="${esc(x.id)}">Reject proof</button></div>`:""}</div>`).join("")||`<p class="hint">No payment orders yet.</p>`)+
+    (state.payouts||[]).map(x=>`<div class="queue-item"><p>Payout ${esc(x.artistName||"artist")} · ${inr(x.amount)} · <b>${esc(x.status)}</b>${x.status==="paid_manual"?` · UTR …${esc(String(x.reference||"").slice(-4))}`:""}</p>${x.status!=="paid_manual"?`<p class="hint">Pay the artist first, then enter the real UTR from your bank/UPI app. No UTR = cannot mark paid.</p><label>Payout UTR / reference<input id="payoutUtr-${esc(x.id)}" maxlength="24" placeholder="Bank/UPI UTR number"></label> <button type="button" class="primary" data-payout-paid="${esc(x.id)}">Mark paid with UTR</button>`:""}</div>`).join("")+
     (state.refunds||[]).map(x=>`<p>Refund ${inr(x.amount)} · <b>${esc(x.status)}</b></p>`).join("");
   document.querySelectorAll("[data-upi-verify]").forEach(b=>b.onclick=async()=>{try{await api("/api/payments/manual-upi/review",{paymentId:b.dataset.upiVerify,decision:"verify"});setMsg("Manual UPI verified.");await refresh();}catch(e){setMsg("⚠ "+e.message);}});
   document.querySelectorAll("[data-upi-reject]").forEach(b=>b.onclick=async()=>{try{await api("/api/payments/manual-upi/review",{paymentId:b.dataset.upiReject,decision:"reject",note:"Admin could not verify UTR/amount"});setMsg("UPI proof rejected.");await refresh();}catch(e){setMsg("⚠ "+e.message);}});
-  document.querySelectorAll("[data-payout-paid]").forEach(b=>b.onclick=async()=>{await api("/api/payouts/mark-paid",{payoutId:b.dataset.payoutPaid,reference:"manual"});await refresh();});
+  document.querySelectorAll("[data-payout-paid]").forEach(b=>b.onclick=async()=>{try{const utr=document.getElementById("payoutUtr-"+b.dataset.payoutPaid)?.value||"";await api("/api/payouts/mark-paid",{payoutId:b.dataset.payoutPaid,utr});setMsg("Payout marked paid with UTR.");await refresh();}catch(e){setMsg("⚠ "+e.message);}});
   const waLabel = (x) => ({queued_manual_send:"Queued — manual send",retry_queued_manual_send:"Retry queued — manual send",failed_manual:"Failed — retry limit reached",sent_manual:"Sent manually"}[x.status] || x.status);
   const notEl=$("#adminNotifications");
   if(notEl) notEl.innerHTML = currentUser?.role!=="admin" ? `<p class="hint">Login as admin for WhatsApp queue.</p>` :
@@ -571,7 +598,8 @@ function render(state) {
   $("#poolReceipt").innerHTML = `<h3>${esc(t().receiptTitle)}</h3><p>${esc(pool.area)} · ${esc(fmtDate(pool.date))} · ${pool.counter}/${pool.threshold} · ${esc(t().poolStatusMap[pool.status] || pool.status)}</p>` +
     (pool.assignment?.artist ? `<p>${esc(pool.assignment.artist.name)} · ${t().fullDayGuarantee} ${inr(pool.assignment.guaranteeFee)}</p>` : "") +
     (pool.assignment ? pool.assignment.split.map((x) => `<p>${esc(x.vendor)}: ${inr(x.revenue)} − ${inr(x.feeShare)} = <b>${inr(x.keeps)}</b> ${esc(t().moneyKeeps)}</p>`).join("")
-      : `<p>${inr(10000)} − ${inr(1500)} = <b>${inr(8500)}</b> ${esc(t().moneyKeeps)} (projected)</p>`);
+      : `<p>${inr(10000)} − ${inr(1500)} = <b>${inr(8500)}</b> ${esc(t().moneyKeeps)} (projected)</p>`) +
+    `<p class="receipt-simulated"><b>Payment: SIMULATED — no money moved / no gateway / no settlement.</b> Demo figures are example data.</p>`;
   const a = pool.assignment;
   $("#assignCard").hidden = !a; if (!a) return;
   const totals = a.split.reduce((s, x) => ({ revenue: s.revenue + x.revenue, feeShare: s.feeShare + x.feeShare, keeps: s.keeps + x.keeps }), { revenue: 0, feeShare: 0, keeps: 0 });
@@ -593,7 +621,12 @@ function render(state) {
         <td data-label="${t().feeShare}">${inr(totals.feeShare)}</td>
         <td data-label="${t().keeps}">${inr(totals.keeps)}</td></tr></tfoot>
     </table></div>`;
-  $("#artistActions").style.display = a.artist && a.status === "awaiting_accept" ? "flex" : "none";
+  const canAct = canActAsArtist(a.artist?.id);
+  $("#artistActions").style.display = a.artist && a.status === "awaiting_accept" && canAct ? "flex" : "none";
+  const roleNote = $("#artistRoleNote");
+  if (roleNote) roleNote.textContent = a.artist && a.status === "awaiting_accept" && !canAct
+    ? `🔒 Only ${a.artist.name} can accept/reject this route. ${currentUser ? "You are logged in as " + currentUser.role + "." : demoRole ? "You are in Demo " + demoRole + " mode — switch to Demo Artist." : "Switch to the Artist demo role or login as the artist."}`
+    : "";
   bindFeeApproval();
 }
 async function refresh() { render(await api("/api/state")); }
@@ -628,13 +661,14 @@ $("#parseBtn").onclick = async (e) => {
     const f = $("#form");
     for (const k of ["date", "area", "slot", "count", "pricePer"]) if (d[k] != null) f.elements[k].value = d[k];
     updateDateHint();
-    setMsg(Object.values(d).some((v) => v != null) ? t().chatRead(JSON.stringify(d)) : t().chatFail);
+    const parts = [d.count ? `${d.count} extra makeup` : "", d.date ? fmtDate(d.date) : "", d.slot ? `at ${d.slot}` : "", d.area || "", d.pricePer ? `${inr(d.pricePer)} each` : ""].filter(Boolean);
+    setMsg(parts.length ? `✓ Read your message: ${parts.join(" · ")}. Please check the form, then tap Add to pool.` : t().chatFail);
   } catch (err) { setMsg("⚠ " + err.message); }
 };
 $("#form").onsubmit = async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
-  const body = { vendorId: f.get("vendorId"), date: f.get("date"), area: f.get("area"), category: "party-makeup", slot: f.get("slot"), count: Number(f.get("count")), pricePer: Number(f.get("pricePer")), idempotencyKey: crypto.randomUUID() };
+  const body = { vendorId: f.get("vendorId"), date: f.get("date"), area: f.get("area"), category: "party-makeup", slot: f.get("slot"), count: Number(f.get("count")), pricePer: Number(f.get("pricePer")), durationMins: Number(f.get("durationMins") || 60), travelMins: Number(f.get("travelMins") ?? 15), idempotencyKey: crypto.randomUUID() };
   try {
     const r = await withBusy($("#addBtn"), t().adding, () => api("/api/bookings", body));
     setMsg(r.triggered ? t().complete : t().added(r.pool.counter, r.pool.threshold));
@@ -652,11 +686,20 @@ $("#joinForm").onsubmit = async (e) => {
   } catch (err) { setMsg("⚠ " + err.message); }
 };
 const respond = async (ok, btn) => {
+  if (!canActAsArtist(pool?.assignment?.artist?.id)) {
+    const m = `🔒 Only ${pool?.assignment?.artist?.name || "the assigned artist"} can ${ok ? "accept" : "reject"} this route.`;
+    setArtistError(m); setMsg(m); return;
+  }
   try {
+    setArtistError("");
     await withBusy(btn, "…", () => api(ok ? "/api/accept" : "/api/reject", { poolId: pool.id, artistId: pool.assignment.artist.id }));
     await refresh();
     setMsg(!ok ? t().rejected : pool?.assignment?.status === "accepted_pending_fee_approval" ? t().acceptedPendingFee : t().accepted);
-  } catch (e) { setMsg("⚠ " + e.message); }
+  } catch (e) {
+    const m = `⚠ ${ok ? "Could not accept route" : "Could not reject route"}: ${e.message}`;
+    setArtistError(m); setMsg(m);
+    await refresh().catch(() => {}); setArtistError(m);
+  }
 };
 $("#acceptBtn").onclick = (e) => respond(true, e.currentTarget);
 $("#rejectBtn").onclick = (e) => respond(false, e.currentTarget);
@@ -892,6 +935,12 @@ async function enterDemo(nextRole) {
   setMsg(t().demoIsolated);
 }
 document.querySelectorAll("[data-demo-role]").forEach((b) => b.onclick = () => { if (["salon", "artist"].includes(b.dataset.demoRole)) enterDemo(b.dataset.demoRole); });
+document.querySelectorAll("[data-judge-demo]").forEach((b) => b.onclick = () => {
+  showView("pool");
+  const path = $("#judgeDemoPath");
+  path?.scrollIntoView({ behavior: "smooth", block: "center" });
+  path?.querySelector('[data-demo-role="salon"]')?.focus({ preventScroll: true });
+});
 $("#exitDemoBtn") && ($("#exitDemoBtn").onclick = () => { demoRole = ""; sessionStorage.removeItem("muhurat-demo-role"); renderDemoBanner(); showView("pool"); refresh().catch((e) => setMsg("\u26a0 " + humanError(e))); });
 $("#retryBtn") && ($("#retryBtn").onclick = async () => { demoApi = null; try { await refresh(); setOfflineDemo(false); setMsg(t().backendLive); } catch (e) { setOfflineDemo(true); setMsg("\u26a0 " + humanError(e)); } });
 renderDemoBanner();

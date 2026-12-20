@@ -1,5 +1,17 @@
 # Judge / submission checklist — Muhurat Overflow
 
+> **19 Dec 2026 consensus update (supersedes older numbers below):** supervised
+> pilot-ready workflow, not general production. Local tests **198/198**.
+> Live now: pool, backup artist, fee approval, real Salon/Artist accounts and
+> labelled demo. Pending owner setup: OTP delivery, Razorpay gateway/real
+> settlement and WhatsApp auto-send are disabled until owner keys/setup.
+> Payment shown in the demo is **SIMULATED — no money moved / no gateway /
+> no settlement**. If a pool does not reach 6/6 by the 48-hour cut-off, it
+> is released: no artist is confirmed and no pool fee is due. Consensus UI
+> fixes are local until Akshat approves deploy and the live build is verified;
+> do not claim a deployment ID for them before that check.
+
+
 Deadline: **20 Dec 2026, midnight IST** (target submit by 21:00 IST).
 Last live verification: **18 Dec 2026**.
 

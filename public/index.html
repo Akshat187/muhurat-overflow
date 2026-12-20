@@ -30,6 +30,7 @@
     </div>
   </div>
   <nav class="subnav" aria-label="Sections">
+    <button type="button" data-judge-demo data-i18n="judgeDemo"></button>
     <button type="button" data-view-link="pool" aria-pressed="true" aria-current="page" data-i18n="navPool"></button>
     <button type="button" data-go-add="1" data-i18n="navAdd"></button>
     <button type="button" data-view-link="find" aria-pressed="false" data-i18n="navFind"></button>
@@ -44,12 +45,18 @@
     <h2 data-i18n="heroTitle"></h2>
     <p class="hero-tagline" data-i18n="heroTagline"></p><p class="hero-sub" data-i18n="heroSub"></p>
     <p class="hero-short" data-i18n="heroShort"></p>
+    <section class="status-strip" aria-label="Live now and pending owner setup">
+      <p><b data-i18n="supervisedPilot"></b></p>
+      <div><span class="status-badge ok" data-i18n="statusLiveTitle"></span><span data-i18n="statusLiveText"></span></div>
+      <div><span class="status-badge pending" data-i18n="statusPendingTitle"></span><span data-i18n="statusPendingText"></span></div>
+    </section>
     <div class="hero-cta">
       <button type="button" class="primary" id="heroCta" data-i18n="getStarted"></button>
       <button type="button" class="learn-more" data-go="how" data-i18n="learnMore"></button>
     </div>
-    <section class="demo-entry" aria-label="Try demo">
-      <p><b data-i18n="tryDemo"></b><br><span data-i18n="demoIsolated"></span></p>
+    <section class="demo-entry" id="judgeDemoPath" aria-label="Judge demo path">
+      <p><b data-i18n="judgePathTitle"></b><br><span data-i18n="tryDemo"></span> · <span data-i18n="demoIsolated"></span></p>
+      <ol class="judge-steps"><li data-i18n="judgeStep1"></li><li data-i18n="judgeStep2"></li><li data-i18n="judgeStep3"></li><li data-i18n="judgeStep4"></li></ol>
       <div class="hero-cta"><button type="button" class="primary" data-demo-role="salon" data-i18n="demoSalon"></button><button type="button" data-demo-role="artist" data-i18n="demoArtist"></button></div>
     </section>
     <div class="feature-cards">
@@ -112,6 +119,7 @@
     </div>
     <ol id="timeline" class="timeline"></ol>
     <p class="hint" id="cutoffNote"></p>
+    <p class="hint pool-not-fill" data-i18n="poolNotFill"></p>
     <div id="seats" class="seats" aria-hidden="true"></div>
     <div id="slots" class="route-stops"></div>
     <div class="fill-steps" id="fillSteps">
@@ -151,6 +159,7 @@
     <form id="form">
       <label><span data-i18n="vendor"></span>
         <select name="vendorId" id="vendorSelect" required></select></label>
+      <p class="hint vendor-guidance" id="vendorGuidance" role="status" aria-live="polite"></p>
       <div class="pair">
         <label><span data-i18n="date"></span>
           <input name="date" id="dateInput" type="date" value="2026-12-25" required>
@@ -166,6 +175,13 @@
       </div>
       <label><span data-i18n="priceEach"></span>
         <input name="pricePer" type="number" min="1" max="100000" value="5000" required></label>
+      <div class="pair">
+        <label><span>Makeup time per booking (minutes)</span>
+          <input name="durationMins" type="number" min="15" max="180" value="60" required></label>
+        <label><span>Travel estimate between salons (minutes)</span>
+          <input name="travelMins" type="number" min="0" max="180" value="15" required></label>
+      </div>
+      <p class="hint">Route check is enforced: makeup work + travel estimate + 15 min buffer must fit each 3-hour gap, or the booking is blocked with the reason.</p>
       <button type="submit" class="primary" id="addBtn" data-i18n="addToPool"></button>
     </form>
     <p id="msg" role="status" aria-live="polite"></p>
@@ -174,6 +190,8 @@
   <section class="card saas" id="assignCard" hidden>
     <h2 data-i18n="assignTitle"></h2>
     <div id="assign"></div>
+    <p class="hint" id="artistRoleNote" role="status"></p>
+    <p class="error-banner" id="artistError" role="alert" hidden></p>
     <div id="artistActions">
       <button type="button" id="acceptBtn" class="primary" data-i18n="artistAccept"></button>
       <button type="button" id="rejectBtn" class="danger" data-i18n="artistReject"></button>
@@ -289,7 +307,7 @@
 
         <div class="auth-tabpanel" role="tabpanel" id="authPanel-login" data-auth-panel="login" aria-labelledby="authTab-login">
           <div class="auth-role-cards" aria-label="Who is this for">
-            <button type="button" class="auth-role-card" data-role-choice="salon"><span class="auth-role-icon" aria-hidden="true">✦</span><b>Salon / User</b><small>Pool extra party-makeup bookings</small></button>
+            <button type="button" class="auth-role-card" data-role-choice="salon"><span class="auth-role-icon" aria-hidden="true">✦</span><b>Salon</b><small>Pool extra party-makeup bookings</small></button>
             <button type="button" class="auth-role-card" data-role-choice="artist"><span class="auth-role-icon" aria-hidden="true">◆</span><b>Freelance Artist</b><small>One full-day route, three salons</small></button>
           </div>
           <form id="loginForm" class="auth-form">
@@ -315,7 +333,7 @@
         <div class="auth-tabpanel" role="tabpanel" id="authPanel-register" data-auth-panel="register" aria-labelledby="authTab-register" hidden>
           <form id="registerForm" class="auth-form">
             <div class="auth-role-cards" role="group" aria-label="I am a">
-              <button type="button" class="auth-role-card is-selected" data-register-role="salon" aria-pressed="true"><span class="auth-role-icon" aria-hidden="true">✦</span><b>Salon / User</b><small>I have extra bookings</small></button>
+              <button type="button" class="auth-role-card is-selected" data-register-role="salon" aria-pressed="true"><span class="auth-role-icon" aria-hidden="true">✦</span><b>Salon</b><small>I have extra bookings</small></button>
               <button type="button" class="auth-role-card" data-register-role="artist" aria-pressed="false"><span class="auth-role-icon" aria-hidden="true">◆</span><b>Freelance Artist</b><small>I take the shared route</small></button>
             </div>
             <select name="role" id="registerRole" class="auth-role-select" aria-label="I am a"><option value="salon">Salon</option><option value="artist">Freelance artist</option></select>
@@ -513,6 +531,8 @@
   <section class="card saas" id="artistDash"><h2 data-i18n="artistDashTitle"></h2><p class="hint" data-i18n="artistDashSub"></p>
     <img loading="lazy" class="dash-photo" src="assets/artist-close.webp" alt="Makeup artist applying party makeup to a client"><div id="artistAccount" class="account-panel"></div><h3 data-i18n="artistRoutes"></h3>
     <div class="dash-grid summary-cards" id="artistSummary" aria-label="Artist summary"></div><div id="artistOffer"></div><h3>Route timeline</h3><div id="artistRouteTimeline"></div><div class="live-panel" id="artistLive"></div>
+    <p class="hint" id="artistDashRoleNote" role="status"></p>
+    <p class="error-banner" id="artistDashError" role="alert" hidden></p>
     <div class="hero-cta" id="artistDashActions" hidden>
       <button type="button" class="primary" id="artistDashAccept" data-i18n="artistAccept"></button>
       <button type="button" class="danger" id="artistDashReject" data-i18n="artistReject"></button>

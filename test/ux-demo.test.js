@@ -16,7 +16,7 @@ test("offline banner skeleton retry human errors",()=>{
  assert.match(js,/setOfflineDemo\(true\)/); assert.match(js,/humanError/); assert.match(i18n,/Offline demo/);
 });
 test("notification expectation + simulate payment test only EN/HI",()=>{
- assert.match(i18n,/Simulate payment \(test only\)/); assert.match(i18n,/केवल टेस्ट/);
+ assert.match(i18n,/SIMULATED payment \(test only\)/); assert.match(i18n,/केवल टेस्ट/);
  assert.match(i18n,/No automatic messages, no spam/); assert.match(html,/notifExpect/);
 });
 test("accessibility skip focus aria contrast",()=>{

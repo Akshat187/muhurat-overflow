@@ -231,6 +231,24 @@ test("UI: email OTP fields, manual UPI form/admin verify, snapshot card, checkli
   assert.match(js, /Snapshot size/);
   assert.match(js, /checklist-steps/);
   assert.match(css, /\.manual-upi/);
+  // Consensus fixes: live/pending strip, judge path, simulated point-of-use labels.
+  const i18n = fs.readFileSync("public/i18n.js", "utf8");
+  assert.match(html, /class="status-strip"/);
+  assert.match(html, /data-judge-demo/);
+  assert.match(html, /id="judgeDemoPath"/);
+  assert.match(html, /data-i18n="poolNotFill"/);
+  assert.match(i18n, /Supervised pilot-ready workflow — not general production yet/);
+  assert.match(i18n, /Pending owner setup/);
+  assert.match(i18n, /48-hour cut-off, it is released: no artist is confirmed and no pool fee is due/);
+  assert.match(i18n, /Artist invited — not confirmed until they accept/);
+  assert.doesNotMatch(i18n, /Artist booked/);
+  assert.match(i18n, /SIMULATED — no money moved, no gateway, no settlement/);
+  assert.match(js, /SIMULATED — no money moved \/ no gateway \/ no settlement/);
+  assert.match(js, /Simulation ledger/);
+  assert.match(js, /receipt-simulated/);
+  assert.match(js, /data-judge-demo/);
+  assert.match(css, /\.status-strip/);
+  assert.match(css, /\.status-badge\.simulated/);
   const doc = fs.readFileSync("docs/free-pilot-alternatives.md", "utf8");
   assert.match(doc, /Brevo/);
   assert.match(doc, /not a payment gateway/);

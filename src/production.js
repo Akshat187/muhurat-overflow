@@ -451,9 +451,22 @@ export function markPayoutPaid(store, actor, input) {
   ensureProductionStore(store);
   const payout = store.payouts.find((p) => p.id === input?.payoutId);
   if (!payout) throw err("NO_PAYOUT", "Payout not found", 404);
+  // Admin trust SOP: payout is paid only with the real bank/UPI UTR from
+  // the admin's own statement — never on trust, never a placeholder.
+  const utr = normalizeUtr(input?.utr || input?.reference);
+  if (!/^[A-Z0-9]{8,24}$/.test(utr) || utr === "MANUAL")
+    throw err("PAYOUT_UTR_REQUIRED",
+      "Enter the real payout UTR/reference from your bank/UPI app (8-24 letters/numbers) before marking paid.");
+  if (payout.status === "paid_manual") {
+    if (normalizeUtr(payout.reference) === utr) return payout; // idempotent repeat
+    throw err("PAYOUT_ALREADY_PAID", "Payout already paid with a different UTR. Ledger is append-only; do not edit it.", 409);
+  }
+  if (store.payouts.some((x) => x.id !== payout.id && x.status === "paid_manual" &&
+      normalizeUtr(x.reference) === utr))
+    throw err("DUPLICATE_PAYOUT_UTR", "This payout UTR is already used for another payout.", 409);
   payout.status = "paid_manual"; payout.paidAt = new Date().toISOString();
-  payout.reference = String(input.reference || "").slice(0, 80);
-  audit(store, actor, "payout_paid_manual", payout.id, { amount: payout.amount });
+  payout.reference = utr; payout.paidBy = actor?.id || null;
+  audit(store, actor, "payout_paid_manual", payout.id, { amount: payout.amount, utrLast4: utr.slice(-4) });
   return payout;
 }
 

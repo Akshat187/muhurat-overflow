@@ -51,7 +51,7 @@ test("UI banner, share link, receipt, pricing note EN+HI", () => {
   assert.match(html, /demoBanner/); assert.match(html, /copyPoolLinkBtn/);
   assert.match(html, /printReceiptBtn/); assert.match(html, /poolReceipt/);
   assert.match(js, /urlParams\.get\("area"\)/); assert.match(js, /window\.print/);
-  assert.match(i18n, /Live AWS backend · Hyderabad pilot real accounts · demo seed\/story is labelled illustration · no real payments yet/);
+  assert.match(i18n, /Supervised pilot-ready workflow · Live AWS backend · demo data labelled · OTP and real payments disabled until owner setup/);
   assert.match(i18n, /डेमो मोड/);
   assert.match(i18n, /validated with one real artist/);
   assert.match(css, /@media print/);

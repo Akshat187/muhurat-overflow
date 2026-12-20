@@ -63,7 +63,7 @@ test("Razorpay disabled honest, webhook HMAC, payout and refund ledger", () => {
     const refund = api.handle("POST", "/api/payments/refund", { paymentId: order.body.payment.id, amount: 100 }, auth(a.token));
     assert.equal(refund.body.refund.status, "provider_disabled");
     assert.match(refund.body.refund.message, /NOT sent/);
-    const paid = api.handle("POST", "/api/payouts/mark-paid", { payoutId: state.payouts[0].id, reference: "upi-ref" }, auth(a.token));
+    const paid = api.handle("POST", "/api/payouts/mark-paid", { payoutId: state.payouts[0].id, reference: "UTR123456789" }, auth(a.token));
     assert.equal(paid.body.payout.status, "paid_manual");
   } finally { delete process.env.RAZORPAY_WEBHOOK_SECRET; }
 });

@@ -27,7 +27,7 @@ const SERVICES = {
   vendor_rejected: "Demo engine (browser) — admin review",
   chat_parsed: "Local Hinglish parser (Bedrock Nova Micro on AWS)",
   salon_committed_share: "Demo engine (browser) — salon committed its share",
-  payment_simulation_paid: "Demo engine (browser) — TEST payment simulation, no real money",
+  payment_simulation_paid: "Demo engine (browser) — SIMULATED payment, no money moved / no gateway / no settlement",
   artist_availability_updated: "Demo engine (browser) — artist availability updated",
 };
 const mask = (phone) => {
@@ -91,7 +91,7 @@ export function createDemoApi() {
   }
   function buildAssignment(artist, previous = null) {
     const route = [...pool.bookings].sort((a, b) => a.slot.localeCompare(b.slot))
-      .map((x) => ({ slot: x.slot, vendor: x.vendor, vendorId: x.vendorId || null, count: x.count }));
+      .map((x) => ({ slot: x.slot, vendor: x.vendor, vendorId: x.vendorId || null, count: x.count, durationMins: x.durationMins || 60, travelMins: x.travelMins ?? 15 }));
     // Same rule as Lambda: split by bookings (₹750/booking at 6/6),
     // largest-remainder rounding, frozen at lock.
     const totalBookings = pool.bookings.reduce((s, x) => s + x.count, 0);
@@ -116,6 +116,20 @@ export function createDemoApi() {
         approvedBy: [] } };
   }
   const err = (code, message) => Object.assign(new Error(message), { code });
+  function assertRouteFeasible(bookings) {
+    const bySlot = new Map();
+    for (const b of bookings) bySlot.set(b.slot, (bySlot.get(b.slot) || 0) + b.count);
+    const stops = [...bySlot].sort().map(([slot, count]) => ({ slot, count }));
+    if (stops.length < 2) return;
+    const durationMins = Math.max(...bookings.map((x) => Number(x.durationMins || 60)));
+    const travelMins = Math.max(...bookings.map((x) => Number(x.travelMins ?? 15)));
+    for (let i = 0; i < stops.length - 1; i++) {
+      const gapMins = (Number(stops[i + 1].slot.slice(0, 2)) - Number(stops[i].slot.slice(0, 2))) * 60;
+      const workMins = stops[i].count * durationMins, slackMins = gapMins - workMins - travelMins - 15;
+      if (slackMins < 0) throw err("ROUTE_TOO_TIGHT",
+        `Route too tight ${stops[i].slot}→${stops[i + 1].slot}: ${workMins} min makeup work + ${travelMins} min travel estimate + 15 min buffer does not fit the ${gapMins} min gap (short by ${-slackMins} min). Reduce makeup duration/travel or choose another slot.`);
+    }
+  }
   function addBooking(b, key) {
     if (key && idem.has(key)) return { ...idem.get(key), duplicate: true };
     const v = vendors.get(b.vendorId);
@@ -125,6 +139,9 @@ export function createDemoApi() {
     if (!SLOTS.includes(b.slot)) throw err("BAD_SLOT", `Slot must be one of ${SLOTS.join(", ")}`);
     if (!Number.isInteger(b.count) || b.count < 1 || b.count > 2) throw err("BAD_COUNT", "Count must be 1–2 per slot");
     if (!(b.pricePer > 0)) throw err("BAD_PRICE", "Price per booking must be positive");
+    b = { ...b, durationMins: Number(b.durationMins || 60), travelMins: Number(b.travelMins ?? 15) };
+    if (!(b.durationMins >= 15 && b.durationMins <= 180)) throw err("BAD_DURATION", "Makeup duration must be 15–180 minutes per booking");
+    if (!(b.travelMins >= 0 && b.travelMins <= 180)) throw err("BAD_TRAVEL", "Travel estimate must be 0–180 minutes between salons");
     if (!pool || pool.date !== b.date || pool.area.toLowerCase() !== String(b.area || "").trim().toLowerCase()) {
       if (pool && counter() > 0 && pool.status === "open" && (pool.date !== b.date))
         throw err("BAD_DATE", "Demo pool is for 25 Dec 2026, Sector 12");
@@ -139,7 +156,8 @@ export function createDemoApi() {
     if (slotUsed + b.count > 2)
       throw err("SLOT_FULL", `${b.slot} slot full (${slotUsed}/2). Pick another slot — one artist cannot be in two salons at once.`);
     if (counter() + b.count > 6) throw err("OVER_THRESHOLD", `Only ${6 - counter()} places left in this pool`);
-    pool.bookings.push({ vendor: v.shopName, vendorId: v.id, slot: b.slot, count: b.count, pricePer: b.pricePer });
+    assertRouteFeasible([...pool.bookings, b]);
+    pool.bookings.push({ vendor: v.shopName, vendorId: v.id, slot: b.slot, count: b.count, pricePer: b.pricePer, durationMins: b.durationMins, travelMins: b.travelMins });
     push("booking_added", { pool: pool.id, counter: `${counter()}/6` });
     let triggered = false;
     if (counter() === 6 && pool.triggerCount === 0) {
@@ -234,6 +252,7 @@ export function createDemoApi() {
             const avail = availability?.[body.artistId]?.[pool.date];
             if (avail) { const missing = a.route.map((r) => r.slot).filter((slot) => !avail.includes(slot));
               if (missing.length) throw err("ARTIST_UNAVAILABLE", `Artist unavailable at ${missing.join(", ")} on ${pool.date} — reject to invite backup`); }
+            assertRouteFeasible(pool.bookings);
             push("artist_accepted", { pool: pool.id, artist: body.artistId });
             if (a.feeApprovalRequired && !a.feeApproval.approved) {
               a.status = "accepted_pending_fee_approval"; a.phase = "ACCEPTED"; pool.status = "assigned";
@@ -270,6 +289,10 @@ export function createDemoApi() {
         if (path === "/api/availability") {
           if (!ARTISTS.some((a) => a.id === body.artistId)) throw err("NO_ARTIST", "Artist not found");
           if (!Array.isArray(body.slots) || body.slots.some((x) => !SLOTS.includes(x))) throw err("BAD_SLOT", "Bad slot");
+          if (pool && pool.date === body.date && ["assigned", "confirmed"].includes(pool.status) &&
+              (pool.status === "confirmed" || ["awaiting_accept", "accepted_pending_fee_approval", "accepted"].includes(pool.assignment?.status)) &&
+              pool.assignment?.artist?.id === body.artistId && pool.assignment.route.some((r) => !body.slots.includes(r.slot)))
+            throw err("RESERVED_SLOT_LOCKED", `Reserved route slot cannot be removed: you are ${pool.assignment.status === "accepted" ? "CONFIRMED" : "invited/reserved"} for ${pool.area} on ${body.date}. Reject the route first if you cannot do it.`);
           availability[body.artistId] = availability[body.artistId] || {};
           availability[body.artistId][body.date] = [...new Set(body.slots)].sort();
           push("artist_availability_updated", { artist: body.artistId });

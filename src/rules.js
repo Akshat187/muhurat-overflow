@@ -45,11 +45,21 @@ export function maskPhone(phone) {
   const d = String(phone || "").replace(/\D/g, "");
   return d.length >= 4 ? "••••••" + d.slice(-4) : "—";
 }
-export function publicVendor(v) {
+export const normalizeProofLink = (link) => {
+  try { const u = new URL(String(link || "").trim());
+    return (u.hostname.toLowerCase().replace(/^www\./, "") + u.pathname.replace(/\/+$/, "").toLowerCase());
+  } catch { return String(link || "").trim().toLowerCase().replace(/\/+$/, ""); }
+};
+export function publicVendor(v, store = null) {
+  const proofKey = normalizeProofLink(v.proofLink);
+  const duplicateProof = !!(store && proofKey && [...store.vendors.values()].some((x) =>
+    x.id !== v.id && x.status !== "rejected" && normalizeProofLink(x.proofLink) === proofKey));
   return { id: v.id, shopName: v.shopName, area: v.area, city: v.city || "Hyderabad", type: v.type, workType: v.workType,
     dayRate: v.dayRate, proofLink: v.proofLink, status: v.status, demo: !!v.demo,
-    ownerUserId: v.ownerUserId || null,
-    verified: v.status === "approved", phoneMasked: maskPhone(v.phone) };
+    ownerUserId: v.ownerUserId || null, duplicateProof,
+    verified: v.status === "approved",
+    verifiedLabel: v.status === "approved" ? "Verified (manual pilot)" : null,
+    phoneMasked: maskPhone(v.phone) };
 }
 export function joinVendor(store, input) {
   const shopName = String(input.shopName || "").trim();
@@ -76,7 +86,7 @@ export function joinVendor(store, input) {
   const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, dayRate, proofLink, status: "pending", demo: false, ownerUserId: input.ownerUserId || null };
   store.vendors.set(id, vendor);
   pushTrace(store, "vendor_applied_pending", { vendor: id });
-  return publicVendor(vendor);
+  return publicVendor(vendor, store);
 }
 export function reviewVendor(store, vendorId, approve) {
   const v = store.vendors.get(vendorId);
@@ -84,7 +94,7 @@ export function reviewVendor(store, vendorId, approve) {
   if (v.status !== "pending") throw new RuleError("ALREADY_REVIEWED", `Vendor is already ${v.status}`);
   v.status = approve ? "approved" : "rejected";
   pushTrace(store, approve ? "vendor_approved_verified" : "vendor_rejected", { vendor: vendorId });
-  return publicVendor(v);
+  return publicVendor(v, store);
 }
 export function requireBookableVendor(store, vendorId) {
   const v = store.vendors.get(vendorId);
@@ -107,12 +117,43 @@ export function validateBooking(b, today = new Date().toISOString().slice(0, 10)
   if (!Number.isInteger(b.count) || b.count < 1 || b.count > cfg.slotCapacity)
     throw new RuleError("BAD_COUNT", `Count must be 1–${cfg.slotCapacity} per slot`);
   if (!(b.pricePer > 0) || b.pricePer > 100000) throw new RuleError("BAD_PRICE", "Price per booking must be positive");
+  if (b.durationMins !== undefined && (!Number.isFinite(Number(b.durationMins)) || Number(b.durationMins) < 15 || Number(b.durationMins) > 180))
+    throw new RuleError("BAD_DURATION", "Makeup duration must be 15–180 minutes per booking");
+  if (b.travelMins !== undefined && (!Number.isFinite(Number(b.travelMins)) || Number(b.travelMins) < 0 || Number(b.travelMins) > 180))
+    throw new RuleError("BAD_TRAVEL", "Travel estimate must be 0–180 minutes between salons");
   return cfg;
 }
 
+// TC-05: travel + buffer is enforced, not only shown in the calculator.
+// One artist pace for the route: the longest declared makeup duration and
+// travel estimate apply to every leg. Defaults: 60 min/makeup, 15 min travel,
+// 15 min buffer inside each 3-hour slot gap.
+export function routeConflict(bookings, bufferMins = 15) {
+  const bySlot = new Map();
+  for (const b of bookings) bySlot.set(b.slot, (bySlot.get(b.slot) || 0) + b.count);
+  const stops = [...bySlot].sort().map(([slot, count]) => ({ slot, count }));
+  if (stops.length < 2) return null;
+  const durationMins = Math.max(...bookings.map((x) => Number(x.durationMins || 60)));
+  const travelMins = Math.max(...bookings.map((x) => Number(x.travelMins ?? 15)));
+  for (let i = 0; i < stops.length - 1; i++) {
+    const gapMins = (Number(stops[i + 1].slot.slice(0, 2)) - Number(stops[i].slot.slice(0, 2))) * 60;
+    const workMins = stops[i].count * durationMins;
+    const slackMins = gapMins - workMins - travelMins - bufferMins;
+    if (slackMins < 0) return { fromSlot: stops[i].slot, toSlot: stops[i + 1].slot,
+      workMins, travelMins, bufferMins, gapMins, slackMins, durationMins };
+  }
+  return null;
+}
+export function assertRouteFeasible(bookings) {
+  const c = routeConflict(bookings);
+  if (c) throw new RuleError("ROUTE_TOO_TIGHT",
+    `Route too tight ${c.fromSlot}→${c.toSlot}: ${c.workMins} min makeup work + ${c.travelMins} min travel estimate + ${c.bufferMins} min buffer does not fit the ${c.gapMins} min gap (short by ${-c.slackMins} min). Reduce makeup duration/travel or choose another slot.`);
+  return true;
+}
 const bookingFingerprint = (b) => JSON.stringify({
   vendorId: b.vendorId || null, vendor: b.vendor || null, date: b.date, area: b.area,
   category: b.category, slot: b.slot, count: b.count, pricePer: b.pricePer,
+  durationMins: Number(b.durationMins || 60), travelMins: Number(b.travelMins ?? 15),
 });
 export function addBooking(store, b, idempotencyKey) {
   const fingerprint = bookingFingerprint(b);
@@ -125,6 +166,7 @@ export function addBooking(store, b, idempotencyKey) {
   }
   if (b.vendorId) b = { ...b, vendor: requireBookableVendor(store, b.vendorId).shopName };
   const cfg = validateBooking(b, b._today);
+  b = { ...b, durationMins: Number(b.durationMins || 60), travelMins: Number(b.travelMins ?? 15) };
   const k = key(b);
   let pool = store.pools.get(k);
   if (!pool) {
@@ -141,7 +183,8 @@ export function addBooking(store, b, idempotencyKey) {
   const total = pool.bookings.reduce((s, x) => s + x.count, 0);
   if (total + b.count > cfg.threshold)
     throw new RuleError("OVER_THRESHOLD", `Only ${cfg.threshold - total} places left in this pool`);
-  pool.bookings.push({ vendor: b.vendor.trim(), vendorId: b.vendorId || null, ownerUserId: b.ownerUserId || store.vendors.get(b.vendorId)?.ownerUserId || null, demo: !!store.vendors.get(b.vendorId)?.demo, slot: b.slot, count: b.count, pricePer: b.pricePer });
+  assertRouteFeasible([...pool.bookings, b]);
+  pool.bookings.push({ vendor: b.vendor.trim(), vendorId: b.vendorId || null, ownerUserId: b.ownerUserId || store.vendors.get(b.vendorId)?.ownerUserId || null, demo: !!store.vendors.get(b.vendorId)?.demo, slot: b.slot, count: b.count, pricePer: b.pricePer, durationMins: b.durationMins, travelMins: b.travelMins });
   const newTotal = total + b.count;
   pushTrace(store, "booking_added", { pool: k, counter: `${newTotal}/${cfg.threshold}` });
   let triggered = false;
@@ -172,21 +215,43 @@ export function splitFee(bookings, guaranteeFee) {
   return shares;
 }
 
+
+// Artist occupancy claim (T22): an artist who has ACCEPTED a route for a
+// date — confirmed, or accepted while salons approve a higher backup fee —
+// is committed for that date. Invited-only is not a claim yet; the first
+// accept claims the date, and no second pool may invite/accept/confirm them.
+export function artistCommittedElsewhere(store, pool, artistId) {
+  return [...store.pools.values()].find((other) =>
+    other.id !== pool.id && other.date === pool.date &&
+    other.assignment?.artist?.id === artistId &&
+    (other.status === "confirmed" ||
+     ["accepted", "accepted_pending_fee_approval"].includes(other.assignment?.status))) || null;
+}
 export function eligibleArtists(store, pool, rejectedBy = []) {
   const demoPool = pool.bookings.length > 0 && pool.bookings.every((x) => x.demo || String(x.vendorId || "").startsWith("demo-"));
   if (demoPool) return ARTISTS.filter((a) => !rejectedBy.includes(a.id) &&
-      ![...store.pools.values()].some((other) => other.id !== pool.id && other.date === pool.date &&
-        other.status === "confirmed" && other.assignment?.artist?.id === a.id));
+      !artistCommittedElsewhere(store, pool, a.id));
   const routeSlots = [...new Set(pool.bookings.map((x) => x.slot))];
+  const poolOwnerIds = new Set(pool.bookings.map((x) => x.ownerUserId).filter(Boolean));
+  const poolSalons = pool.bookings.map((x) => store.vendors.get(x.vendorId)).filter(Boolean);
+  const poolPhones = new Set(poolSalons.map((x) => x.phone).filter(Boolean));
+  // Generic placeholder links (instagram.com/example) are not identity;
+  // only a specific proof link counts for the self-dealing block.
+  const specificProof = (link) => { const k = normalizeProofLink(link);
+    const last = k.split("/").pop();
+    return k.includes("/") && last.length >= 3 && !["example", "yourshop", "your-shop", "shop", "salon", "artist"].includes(last) ? k : null; };
+  const poolProofs = new Set(poolSalons.map((x) => specificProof(x.proofLink)).filter(Boolean));
   return [...store.vendors.values()]
     .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId && !rejectedBy.includes(v.ownerUserId))
+    // Admin trust SOP: same person cannot be salon + artist in same pool
+    // (self-dealing / fake pool), matched by owner id, phone, or proof link.
+    .filter((v) => !poolOwnerIds.has(v.ownerUserId) && !poolPhones.has(v.phone) &&
+      !poolProofs.has(specificProof(v.proofLink)))
     .filter((v) => {
       const slots = store.availability?.[v.ownerUserId]?.[pool.date];
       return Array.isArray(slots) && routeSlots.every((slot) => slots.includes(slot));
     })
-    .filter((v) => ![...store.pools.values()].some((other) =>
-      other.id !== pool.id && other.date === pool.date && other.status === "confirmed" &&
-      other.assignment?.artist?.id === v.ownerUserId))
+    .filter((v) => !artistCommittedElsewhere(store, pool, v.ownerUserId))
     .sort((a, b) => a.dayRate - b.dayRate || a.shopName.localeCompare(b.shopName))
     .map((v) => ({ id: v.ownerUserId, userId: v.ownerUserId, vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate }));
 }
@@ -237,7 +302,7 @@ export function recoverPool(store, poolId, today = new Date().toISOString().slic
 }
 export function buildAssignment(pool, cfg, artist, previous = null) {
   const route = [...pool.bookings].sort((a, b) => a.slot.localeCompare(b.slot))
-    .map(x => ({ slot: x.slot, vendor: x.vendor, vendorId: x.vendorId || null, count: x.count }));
+    .map(x => ({ slot: x.slot, vendor: x.vendor, vendorId: x.vendorId || null, count: x.count, durationMins: x.durationMins || 60, travelMins: x.travelMins ?? 15 }));
   const guaranteeFee = artist.guaranteeFee || cfg.guaranteeFee;
   const shares = splitFee(pool.bookings, guaranteeFee);
   // Split is frozen at lock: a later cancel is blocked (POOL_CLOSED) and the
@@ -301,7 +366,10 @@ export function respondAssignment(store, poolId, artistId, accept) {
     return publicPool(pool, CATEGORIES[pool.category]); // duplicate accept: idempotent, no second assignment
   if (a.status !== "awaiting_accept") throw new RuleError("ALREADY_DECIDED", "Assignment already decided");
   if (accept) {
+    if (pool.bookings.some((x) => x.ownerUserId && x.ownerUserId === artistId))
+      throw new RuleError("SELF_DEALING_BLOCKED", "Same person cannot be salon and artist in the same pool (manual pilot trust rule)");
     assertArtistCanAccept(store, pool, artistId);
+    assertRouteFeasible(pool.bookings);
     pushTrace(store, "artist_accepted", { pool: poolId, artist: artistId });
     if (a.feeApprovalRequired && !a.feeApproval.approved) {
       a.status = "accepted_pending_fee_approval"; a.phase = "ACCEPTED"; pool.status = "assigned";
@@ -335,6 +403,10 @@ export function approveRevisedFee(store, poolId, vendorId = null) {
   const salonIds = [...new Set(pool.bookings.map((x) => x.vendorId || x.vendor))];
   if (vendorId && !salonIds.includes(vendorId))
     throw new RuleError("NOT_IN_POOL", "Only a salon in this pool can approve the revised fee");
+  // Occupancy re-check at confirmation time: fee approval must never
+  // confirm an artist already committed to another pool that date.
+  if (a.status === "accepted_pending_fee_approval" && artistCommittedElsewhere(store, pool, a.artist.id))
+    throw new RuleError("ARTIST_DOUBLE_BOOKED", "Artist already accepted another pool on this date — double-booking blocked, fee approval not recorded");
   for (const id of vendorId ? [vendorId] : salonIds)
     if (!a.feeApproval.approvedBy.includes(id)) a.feeApproval.approvedBy.push(id);
   if (salonIds.every((id) => a.feeApproval.approvedBy.includes(id))) {
@@ -357,9 +429,14 @@ export function setAvailability(store, artistId, date, slots) {
   const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date || "") ? new Date(date + "T00:00:00Z") : null;
   if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date)
     throw new RuleError("BAD_DATE", "Date must be a real YYYY-MM-DD date");
-  const conflict = [...store.pools.values()].find((pool) => pool.date === date && pool.status === "confirmed" &&
+  // TC-08: reserved (invited/accepted-pending) slots are protected too,
+  // not only CONFIRMED — removing one silently broke the pending accept.
+  const conflict = [...store.pools.values()].find((pool) => pool.date === date &&
+    ["assigned", "confirmed"].includes(pool.status) &&
+    (pool.status === "confirmed" || ["awaiting_accept", "accepted_pending_fee_approval", "accepted"].includes(pool.assignment?.status)) &&
     pool.assignment?.artist?.id === artistId && pool.assignment.route.some((r) => !slots.includes(r.slot)));
-  if (conflict) throw new RuleError("ARTIST_DOUBLE_BOOKED", "Confirmed route slots cannot be removed from availability");
+  if (conflict) throw new RuleError(conflict.status === "confirmed" ? "ARTIST_DOUBLE_BOOKED" : "RESERVED_SLOT_LOCKED",
+    `Reserved route slot cannot be removed: you are ${conflict.assignment.status === "accepted" ? "CONFIRMED" : "invited/reserved"} for ${conflict.area} on ${date}. Reject the route first if you cannot do it.`);
   if (!Array.isArray(slots) || slots.some((x) => !DEMO_SLOTS.includes(x)))
     throw new RuleError("BAD_SLOT", `Slots must be from ${DEMO_SLOTS.join(", ")}`);
   store.availability = store.availability || defaultAvailability();
@@ -376,10 +453,10 @@ export function assertArtistCanAccept(store, pool, artistId) {
     const missing = pool.assignment.route.map((r) => r.slot).filter((slot) => !avail.includes(slot));
     if (missing.length) throw new RuleError("ARTIST_UNAVAILABLE", `Artist unavailable at ${missing.join(", ")} on ${pool.date} — reject to invite backup`);
   }
-  for (const other of store.pools.values()) {
-    if (other.id !== pool.id && other.date === pool.date && other.status === "confirmed" && other.assignment?.artist?.id === artistId)
-      throw new RuleError("ARTIST_DOUBLE_BOOKED", "Artist already CONFIRMED for another pool on this date — double-booking blocked");
-  }
+  const committed = artistCommittedElsewhere(store, pool, artistId);
+  if (committed)
+    throw new RuleError("ARTIST_DOUBLE_BOOKED",
+      `Artist already ${committed.status === "confirmed" ? "CONFIRMED" : "accepted (waiting for salon fee approval)"} for another pool on this date — double-booking blocked`);
 }
 // TEST payment simulation: records a ledger entry only. No gateway, no real
 // money, no settlement. Idempotent per salon.
@@ -498,5 +575,5 @@ export function findVendors(vendors, { budget = 0, area = "" } = {}) {
     .filter((v) => v.dayRate > 0 && (!budget || v.dayRate <= budget))
     .filter((v) => !want || v.area.toLowerCase().includes(want) || want.includes(v.area.toLowerCase()))
     .sort((a, b) => a.dayRate - b.dayRate)
-    .map(publicVendor);
+    .map((v) => publicVendor(v));
 }
