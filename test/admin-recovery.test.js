@@ -149,17 +149,24 @@ test("lambda recovery always uses shared production snapshot and persists", asyn
   assert.equal(login.status, 200);
 });
 
-test("claim tab has recovery form wired to live production endpoint", () => {
+test("normal login has hidden first-admin setup wired to live endpoints", () => {
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   const js = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-  const claim = html.slice(html.indexOf('id="authPanel-claim"'), html.indexOf('id="authMsg"'));
-  assert.match(claim, /id="recoverAdminForm"/);
-  assert.match(claim, /Create production admin \(recovery\)/);
-  assert.match(claim, /no admin yet/i);
-  for (const field of ["name", "email", "phone", "password", "bootstrapSecret"])
-    assert.ok(claim.includes(`name="${field}"`), field);
-  assert.match(js, /recoverAdminForm/);
+  const login = html.slice(html.indexOf('id="loginForm"'), html.indexOf('id="registerForm"'));
+  assert.match(login, /<details id="adminBootstrapDetails"/);
+  assert.match(login, /<summary>Admin first-time setup<\/summary>/);
+  assert.match(login, /id="recoverAdminBtn"/);
+  assert.match(login, /Create first production admin/);
+  assert.match(login, /no production admin yet/i);
+  for (const field of ["email", "password", "bootstrapSecret", "adminName", "adminPhone", "adminArea"])
+    assert.ok(login.includes(`name="${field}"`), field);
+  assert.ok(!html.includes('id="authPanel-claim"'));
+  // Normal login first; claim only on 401 with bootstrap filled.
+  assert.match(js, /\/api\/auth\/login[\s\S]*err\.status !== 401[\s\S]*\/api\/admin\/claim-production/);
+  assert.match(js, /recoverAdminBtn/);
   assert.match(js, /\/api\/admin\/recover-production/);
   // Recovery must not send a demo session (production path, live backend).
   assert.ok(!/recover-production[\s\S]{0,120}demoSession/.test(js));
+  // Legacy route redirects to normal login.
+  assert.match(js, /auth-claim[\s\S]*setAuthTab\("login"\)/);
 });

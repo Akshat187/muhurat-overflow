@@ -1,11 +1,11 @@
 import test from "node:test"; import assert from "node:assert/strict"; import fs from "node:fs";
 import { createStore, seedDemoVendors, addBooking, respondAssignment, eligibleArtists } from "../src/rules.js";
 const html=fs.readFileSync("public/index.html","utf8"), js=fs.readFileSync("public/app.js","utf8"), css=fs.readFileSync("public/style.css","utf8");
-test("P1 homepage has no Admin nav or Demo Admin; hidden owner route remains",()=>{
+test("P1 homepage has no Admin nav or Demo Admin; admin uses normal login",()=>{
   assert.ok(!html.includes('data-view-link="admin"'));
   assert.ok(!html.includes('data-demo-role="admin"'));
   assert.ok(!js.includes('{ id: "admin"'));
-  assert.match(html,/id="authPanel-claim"/); assert.match(html,/Create production admin \(recovery\)/);
+  assert.ok(!html.includes('id="authPanel-claim"')); assert.match(html,/Admin first-time setup/); assert.match(html,/Create first production admin/);
 });
 test("OTP hidden until provider configured with coming-soon label",()=>{
   assert.match(html,/id="otpSection" hidden/);

@@ -20,16 +20,18 @@ test("auth is a dedicated full-screen page, not part of the long home page", () 
   assert.match(css, /\.auth-visual\{[^}]*background:var\(--burgundy\)/);
 });
 
-test("auth shows only login, register and demo tabs; admin recovery is a hidden route", () => {
+test("auth shows only login, register and demo tabs; admin uses normal login", () => {
   for (const tab of ["login", "register", "demo"]) {
     assert.match(html, new RegExp(`data-auth-tab="${tab}"`));
     assert.match(html, new RegExp(`data-auth-panel="${tab}"`));
   }
-  // No visible admin tab/link anywhere on the auth page; #auth-claim panel still exists for the owner
+  // No separate admin page/tab: admin uses normal login; bootstrap is
+  // hidden behind a small first-time-setup link; #auth-claim redirects.
   assert.doesNotMatch(html, /data-auth-tab="claim"/);
-  assert.doesNotMatch(html, /Admin claim/);
-  assert.match(html, /data-auth-panel="claim" aria-label="Owner account recovery" hidden/);
-  assert.match(js, /hidden owner-recovery route/);
+  assert.doesNotMatch(html, /authPanel-claim/);
+  assert.match(html, /<details id="adminBootstrapDetails"/);
+  assert.match(html, /<summary>Admin first-time setup<\/summary>/);
+  assert.match(js, /auth-claim[\s\S]*setAuthTab\("login"\)/);
   assert.match(html, /role="tablist" aria-label="Account options"/);
   assert.match(js, /function setAuthTab\(tab\)/);
   assert.match(js, /p\.hidden = p\.dataset\.authPanel !== active/);
@@ -38,7 +40,7 @@ test("auth shows only login, register and demo tabs; admin recovery is a hidden 
 });
 
 test("all existing auth forms and handlers survive the redesign", () => {
-  for (const id of ["loginForm", "registerForm", "claimAdminForm", "otpPhone", "otpCode", "otpRequestBtn", "otpLoginBtn", "registerRole", "accountPanel", "authMsg"]) {
+  for (const id of ["loginForm", "registerForm", "adminBootstrapDetails", "recoverAdminBtn", "otpPhone", "otpCode", "otpRequestBtn", "otpLoginBtn", "registerRole", "accountPanel", "authMsg"]) {
     assert.match(html, new RegExp(`id="${id}"`), id);
   }
   assert.match(js, /\$\("#loginForm"\)\.onsubmit/);

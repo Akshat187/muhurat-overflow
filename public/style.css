@@ -1107,3 +1107,7 @@ body[data-role="artist"] .subnav [data-view-link="salon"]{opacity:.55}
 #authTab-demo{border-left:1px dashed rgba(101,29,50,.45);border-radius:0 999px 999px 0;color:#5F4A3F;font-size:13px}
 #authTab-demo[aria-selected="true"]{background:#5F4A3F;color:#FFF8EB}
 #authTab-register{font-weight:700}
+.admin-bootstrap{margin-top:4px}
+.admin-bootstrap summary{cursor:pointer;font-size:13px;color:#8a6d3b;text-decoration:underline;text-underline-offset:3px}
+.admin-bootstrap[open] summary{margin-bottom:12px}
+.admin-bootstrap label{margin-top:10px}

@@ -6,7 +6,7 @@ test("one-click demo roles landing+login isolated no real admin",()=>{
  assert.match(js,/enterDemo/); assert.match(js,/removeItem\("muhurat-auth-token"\)/); assert.match(js,/demoSession = crypto\.randomUUID/);
  assert.match(i18n,/Isolated demo account/); assert.match(js,/currentUser\?\.role !== "admin"/);
 });
-test("no public admin registration",()=>{ assert.ok(!html.includes('value="admin"')); const reg=html.slice(html.indexOf('id="registerForm"'),html.indexOf('id="claimAdminForm"')); assert.ok(!reg.includes("bootstrapSecret")); assert.ok(html.includes('id="claimAdminForm"')); });
+test("no public admin registration",()=>{ assert.ok(!html.includes('value="admin"')); const reg=html.slice(html.indexOf('id="registerForm"'),html.indexOf('id="authMsg"')); assert.ok(!reg.includes("bootstrapSecret")); const login=html.slice(html.indexOf('id="loginForm"'),html.indexOf('id="registerForm"')); assert.ok(login.includes("bootstrapSecret")); assert.ok(login.includes("Admin first-time setup")); });
 test("sticky nav live pool add booking first active",()=>{
  const sub=html.slice(html.indexOf("subnav")); assert.ok(sub.indexOf('data-i18n="navPool"')<sub.indexOf('data-i18n="navAdd"')); assert.ok(sub.indexOf('data-i18n="navAdd"')<sub.indexOf('data-i18n="navFind"'));
  assert.match(css,/subnav\{position:sticky/); assert.match(js,/aria-current/);

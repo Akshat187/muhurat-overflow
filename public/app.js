@@ -154,11 +154,10 @@ function handleSessionExpired() {
   if (typeof setAuthTab === "function") setAuthTab("login");
 }
 const api = async (p, body, opts = {}) => {
-  if (demoApi) {
-    // Fail-safe: a real signed-in account must never act on demo data.
-    if (needsLiveBackend(p)) throw new Error("Live backend required for real accounts. Demo mode cannot perform this action.");
-    return demoCall(p, body);
-  }
+  if (demoApi && !needsLiveBackend(p)) return demoCall(p, body);
+  // Real accounts never act on demo data, but a slow first load must not
+  // trap login in demo mode forever: auth/admin always retry the live
+  // backend, and only fail if it is truly unreachable.
   try {
     const ctl = new AbortController();
     const longTimeout = /^\/api\/(auth|admin|payments|payouts)\//.test(p);
@@ -183,6 +182,7 @@ const api = async (p, body, opts = {}) => {
         : r.status >= 500 ? "backend" : "domain";
       if (sessionExpired) handleSessionExpired();
       throw err; }
+    if (demoApi) { demoApi = null; setOfflineDemo(false); }
     return d;
   } catch (e) {
     if (e.name === "AbortError" || e instanceof TypeError) {
@@ -1194,7 +1194,7 @@ updateRoutePreview();
 // ---- Pool-first views: pool is home; vendor + find are separate pages ----
 let view = "pool", budget = 15000, lastFind = null;
 function setAuthTab(tab) {
-  const tabs = ["login", "register", "demo", "claim"];
+  const tabs = ["login", "register", "demo"];
   const active = tabs.includes(tab) ? tab : "login";
   document.querySelectorAll("[data-auth-tab]").forEach((b) => {
     const on = b.dataset.authTab === active;
@@ -1205,8 +1205,14 @@ function setAuthTab(tab) {
   return active;
 }
 function showView(name, push = true) {
-  // Dedicated auth page deep links: #auth, #auth-register, #auth-demo. #auth-claim is a hidden owner-recovery route, never shown in nav/tabs.
-  if (typeof name === "string" && name.startsWith("auth-")) { setAuthTab(name.slice(5)); name = "auth"; }
+  // Dedicated auth page deep links: #auth, #auth-register, #auth-demo.
+  // Legacy #auth-claim redirects to normal login with bootstrap opened:
+  // admin uses the same login page as everyone else.
+  if (name === "auth-claim") {
+    setAuthTab("login"); name = "auth";
+    const d = $("#adminBootstrapDetails"); if (d) d.open = true;
+    history.replaceState(null, "", "#auth");
+  } else if (typeof name === "string" && name.startsWith("auth-")) { setAuthTab(name.slice(5)); name = "auth"; }
   view = ["pool", "vendor", "find", "how", "salon", "artist", "admin", "auth"].includes(name) ? name : "pool";
   document.body.dataset.view = view;
   document.querySelectorAll("[data-view]").forEach((el) => { el.hidden = el.dataset.view !== view; });
@@ -1403,11 +1409,41 @@ async function finishAuth(result, message) {
 }
 $("#loginForm").onsubmit = async (e) => {
   e.preventDefault(); const f = new FormData(e.target);
-  const btn = e.target.querySelector("button[type=submit], button");
-  try { await withBusy(btn, t().signingIn, async () =>
-    finishAuth(await api("/api/auth/login", { email: f.get("email"), password: f.get("password") }), "Login successful.")); }
+  const btn = e.target.querySelector("button[type=submit]");
+  const email = f.get("email"), password = f.get("password");
+  const bootstrapSecret = String(f.get("bootstrapSecret") || "").trim();
+  try { await withBusy(btn, t().signingIn, async () => {
+    try {
+      // Normal login first: salon, artist and existing admin all use this.
+      await finishAuth(await api("/api/auth/login", { email, password }), "Login successful.");
+    } catch (err) {
+      // First admin only: identity (email + password) plus the optional
+      // bootstrap secret claims/migrates the admin, then dashboard opens.
+      if (!bootstrapSecret || err.status !== 401) throw err;
+      await finishAuth(await api("/api/admin/claim-production",
+        { email, password, bootstrapSecret }, { demoSession: true }),
+        "Admin verified. Welcome to the admin dashboard.");
+    }
+    const secretInput = e.target.elements.bootstrapSecret;
+    if (secretInput) secretInput.value = "";
+  }); }
   catch (err) { authMsg("⚠ " + humanError(err)); } // form values preserved for retry
 };
+$("#recoverAdminBtn") && ($("#recoverAdminBtn").onclick = async (e) => {
+  const form = $("#loginForm"); const f = new FormData(form);
+  const body = { name: f.get("adminName"), email: f.get("email"), phone: f.get("adminPhone"),
+    area: f.get("adminArea"), password: f.get("password"),
+    bootstrapSecret: String(f.get("bootstrapSecret") || "").trim() };
+  if (!body.bootstrapSecret || !body.name || !body.phone) {
+    authMsg("⚠ For first admin: fill email, password, bootstrap secret, admin name and mobile.");
+    return;
+  }
+  try { await withBusy(e.target, t().creatingAccount, async () =>
+    finishAuth(await api("/api/admin/recover-production", body),
+      "Production admin created. Save this email and password — recovery is now closed."));
+    if (form.elements.bootstrapSecret) form.elements.bootstrapSecret.value = "";
+  } catch (err) { authMsg("⚠ " + humanError(err)); }
+});
 $("#registerForm").onsubmit = async (e) => {
   e.preventDefault(); const f = new FormData(e.target);
   const body = Object.fromEntries(["role", "name", "email", "phone", "area", "shopName", "proofLink", "password"].map((k) => [k, f.get(k)])); body.whatsappOptIn = f.get("whatsappOptIn") === "on";
@@ -1418,17 +1454,6 @@ $("#registerForm").onsubmit = async (e) => {
   catch (err) { authMsg("⚠ " + humanError(err)); } // form values preserved for retry
 };
 
-$("#claimAdminForm") && ($("#claimAdminForm").onsubmit = async (e) => {
-  e.preventDefault(); const f = new FormData(e.target);
-  try { await finishAuth(await api("/api/admin/claim-production", { email: f.get("email"), password: f.get("password"), bootstrapSecret: f.get("bootstrapSecret") }, { demoSession: true }), "Production admin claimed. This admin now works in every browser."); }
-  catch (err) { authMsg("\u26a0 " + err.message); }
-});
-$("#recoverAdminForm") && ($("#recoverAdminForm").onsubmit = async (e) => {
-  e.preventDefault(); const f = new FormData(e.target);
-  const body = Object.fromEntries(["name", "email", "phone", "area", "password", "bootstrapSecret"].map((k) => [k, f.get(k)]));
-  try { await finishAuth(await api("/api/admin/recover-production", body), "Production admin created. Save this email and password — recovery is now closed."); }
-  catch (err) { authMsg("\u26a0 " + err.message); }
-});
 function renderDemoBanner() {
   document.body.dataset.authState = currentUser ? "real" : demoRole ? "demo" : "logged-out";
   document.body.dataset.role = currentUser?.role || demoRole || "";

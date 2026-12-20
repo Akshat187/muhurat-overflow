@@ -372,6 +372,18 @@
           <form id="loginForm" class="auth-form">
             <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
             <label>Password<input name="password" type="password" autocomplete="current-password" required minlength="10" placeholder="Your password"></label>
+            <details id="adminBootstrapDetails" class="admin-bootstrap">
+              <summary>Admin first-time setup</summary>
+              <label>Bootstrap secret — only for first admin claim<input name="bootstrapSecret" type="password" autocomplete="off" placeholder="Owner secret — leave blank for normal login"></label>
+              <p class="hint">Salon and artist: leave this blank. Admin: normal login is tried first; if no production admin exists yet, your email, password and this secret verify you and open the admin dashboard.</p>
+              <div class="pair">
+                <label>Admin name (only if creating first admin)<input name="adminName" maxlength="80" autocomplete="name" placeholder="Your name"></label>
+                <label>Mobile (only if creating first admin)<input name="adminPhone" inputmode="numeric" autocomplete="tel" placeholder="9812345678"></label>
+              </div>
+              <label>Hyderabad area<input name="adminArea" maxlength="80" value="Banjara Hills"></label>
+              <button type="button" id="recoverAdminBtn">Create first production admin</button>
+              <p class="hint">Use Create only if there is no production admin yet. It uses the email, password and bootstrap secret above. Once an admin exists, this closes automatically.</p>
+            </details>
             <button type="submit" class="primary auth-submit">Login</button>
             <p class="hint otp-coming" id="otpComingSoon" role="status"><span class="status-badge pending">OTP disabled</span> OTP disabled — owner email/SMS keys pending; no OTP is sent yet. Please use password login.</p>
             <section id="otpSection" hidden aria-label="OTP login">
@@ -426,32 +438,6 @@
           <p class="hint">Demo is isolated sample data only — it never touches real salon or artist accounts.</p>
           <p class="hint" data-i18n="demoRegisterNote"></p>
           <button type="button" class="primary" data-register-real="1" data-i18n="registerRealAccount"></button>
-        </div>
-
-        <div class="auth-tabpanel" id="authPanel-claim" data-auth-panel="claim" aria-label="Owner account recovery" hidden>
-          <p class="auth-claim-note"><b>Admin created before the production fix?</b><br>Use the same browser that created that admin. This moves it into shared production. The bootstrap secret is set by the owner in Lambda env and is never stored. Do not clear this browser's site data before claiming.</p>
-          <form id="claimAdminForm" class="auth-form">
-            <label>Admin email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
-            <label>Admin password<input name="password" type="password" autocomplete="current-password" required minlength="10" placeholder="Your admin password"></label>
-            <label>Bootstrap secret<input name="bootstrapSecret" type="password" autocomplete="off" required placeholder="Owner secret"></label>
-            <button type="submit" class="primary auth-submit">Claim production admin</button>
-          </form>
-          <p class="auth-divider" aria-hidden="true"><span>or recover admin</span></p>
-          <p class="auth-claim-note"><b>Lost the old admin email/password?</b><br>If production has <b>no admin yet</b>, the owner bootstrap secret lets you create a new production admin here with a new email, mobile and password. Once any production admin exists, recovery closes automatically. The secret is never stored.</p>
-          <form id="recoverAdminForm" class="auth-form">
-            <div class="pair">
-              <label>Name<input name="name" required maxlength="80" autocomplete="name" placeholder="Your name"></label>
-              <label>Hyderabad area<input name="area" required maxlength="80" value="Banjara Hills"></label>
-            </div>
-            <div class="pair">
-              <label>New admin email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
-              <label>Mobile<input name="phone" inputmode="numeric" autocomplete="tel" required placeholder="9812345678"></label>
-            </div>
-            <label>New password (10+ characters)<input name="password" type="password" autocomplete="new-password" required minlength="10" placeholder="Create a new password"></label>
-            <label>Bootstrap secret<input name="bootstrapSecret" type="password" autocomplete="off" required placeholder="Owner secret from Lambda env"></label>
-            <button type="submit" class="primary auth-submit">Create production admin (recovery)</button>
-            <p class="hint">Works only while no production admin exists. Wrong secret or an existing admin closes this safely.</p>
-          </form>
         </div>
 
         <p id="authMsg" role="status" aria-live="polite"></p>

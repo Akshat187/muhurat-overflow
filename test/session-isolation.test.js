@@ -107,5 +107,5 @@ test("frontend never sends demo session for real accounts", () => {
   assert.match(js, /sendDemoSession = opts\.demoSession \|\| \(!authToken && !currentUser && !isProductionPath\(p\)\)/);
   assert.match(js, /claim-production/);
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
-  assert.match(html, /Claim production admin/);
+  assert.match(html, /Admin first-time setup/);
 });
