@@ -4,7 +4,7 @@
 
 🌐 **Live:** https://muhurat.amplify.app/
 📺 **Demo video:** https://youtu.be/8Mu2rmVKx-0
-🧪 Tests **260/260** passing
+🧪 Tests **286/286** passing
 📍 **Status:** Supervised pilot-ready — Hyderabad pilot, not general production yet
 
 ![Muhurat Overflow](public/assets/bride-hero.webp)
@@ -138,9 +138,8 @@ Browser ──► Amplify (frontend)
 ## Data storage — honest state
 
 - Production data lives in DynamoDB table `MuhuratOverflow`.
-- The app runs in **`STORAGE_MODE=dual`**: every save writes the versioned snapshot **and** proper entity rows (USER, VENDOR, POOL, BOOKING, PAYMENT, VERIFICATION, …).
-- The **snapshot still source of truth** today; entity rows are verified by reconciliation checks.
-- GSI indexes and TTL are designed and stored as attributes, but **not yet enabled on the live table** — entity cutover is a planned, separately approved step.
+- The app runs in **`STORAGE_MODE=entity`** with proper entity rows (USER, VENDOR, POOL, BOOKING, PAYMENT, VERIFICATION, …) and a gen-v2 manifest (canonical checksum, atomic generation switch).
+- GSI1-GSI5 and TTL (`expiresAt`) are **live** on the table (21 Dec 2026).
 - Snapshot size guard warns at 300 KiB and refuses writes near the 400 KiB DynamoDB item limit.
 
 Design details: [docs/entity-storage-v3.md](docs/entity-storage-v3.md)
@@ -149,7 +148,7 @@ Design details: [docs/entity-storage-v3.md](docs/entity-storage-v3.md)
 
 | Feature | State |
 |---------|-------|
-| Manual UPI + admin verification | ✅ Built — activates when owner sets `MANUAL_UPI_ID` |
+| Manual UPI + admin verification | ✅ Live — owner UPI configured, admin verifies against bank statement |
 | Email OTP (Brevo / SMTP) | ✅ Built — activates when owner sets sender key |
 | SMS OTP (MSG91 / Twilio adapters) | ✅ Built — activates when owner sets provider keys |
 | Razorpay orders / webhook / refunds | ✅ Built and mock-tested — merchant KYC + keys pending |
@@ -175,20 +174,27 @@ Operating procedure: [docs/admin-trust-sop.md](docs/admin-trust-sop.md)
 
 ```bash
 npm start        # local server
-npm test         # full test suite — 260/260
+npm test         # full test suite — 286/286
 ```
 
 No dependencies to install (Node.js 22, zero-dependency app).
 
 ## Deployment
 
-- Frontend: manual Amplify deploy of the packaged zip; Lambda: zip upload in Sydney.
+- Frontend: GitHub-connected Amplify (main); Lambda: zip upload in Sydney (`muhurat-overflow-api`).
 - Every Lambda zip must include `package.json` (`"type": "module"`) and all `src/*.js`.
 - Environment variables (owner-set, never in code): `TABLE_NAME`, `ALLOWED_ORIGIN`,
-  `STORAGE_MODE=dual`, `ADMIN_BOOTSTRAP_SECRET`, plus optional provider keys above.
-- Recent deployments: `9g03ws5rdo` (route timing + automatic travel),
-  `bekxeyhkbd` (artist occupancy), `muoi83cmf4` (travel/buffer enforcement),
-  `jf939hmqxa` (admin trust), `pe2kcaxrl4` (earlier production build).
+  `STORAGE_MODE=entity`, `ADMIN_BOOTSTRAP_SECRET`, plus optional provider keys above.
+- Live storage: DynamoDB `MuhuratOverflow` (Sydney, on-demand), entity mode,
+  GSI1-GSI5 + TTL live, gen-v2 manifest checksum (canonical sorted-key;
+  fixed 21 Dec 2026, GitHub main `caf3cf88`).
+- Categories: Party Makeup live (POOL); Mehndi `live:false, placeholder:true`
+  Coming next / Join waitlist; Photographer/DJ/Tent/Caterer/Pandit Ji/Band
+  WAITLIST only. No fake prices/ratings/Book Now for unlaunched categories.
+- Pending gates: Task 6 real AWS DynamoDB concurrency test (CloudShell
+  verification blocked, retry 23 Dec), Task 8 real Mehndi artist
+  duration/pricing/capacity + policies. Mehndi stays OFF until both pass
+  and Akshat approves.
 
 ## Pilot status and limits
 
@@ -197,20 +203,20 @@ register → verify → pool → artist route → manual UPI → payout.
 
 Still pending before general production:
 
-- Owner keys: manual UPI ID, email OTP sender, SMS provider, Razorpay merchant/KYC
+- Owner keys: email OTP sender (Brevo), SMS provider, Razorpay merchant/KYC
+  (manual UPI is configured; admin verifies UTR against bank statement)
 - WhatsApp Business (BSP) auto-send approval
-- DynamoDB GSI/TTL enablement and entity-storage cutover
-- CloudWatch alarm email (SNS) subscription
+- Real AWS concurrency gate + real Mehndi artist data (see above)
 - Live-traffic travel times (current estimates are road-route only)
 - Real salon/artist portfolios and reviews from completed pilot jobs
 
 ## Roadmap
 
 1. Hyderabad pilot: 5–10 salons in one cluster, manual supervision, measure fill rate and artist acceptance
-2. Activate email OTP + manual UPI, then Razorpay after KYC
+2. Activate email OTP, then Razorpay after KYC
 3. WhatsApp auto-notifications, nearby-area pool grouping (5 km / 30 min)
-4. Entity-storage cutover with GSI queries
-5. More categories after party makeup: mehndi, hair, draping
+4. Mehndi pooling pilot only after Task 6 + Task 8 gates pass
+5. Other categories stay Coming Next / Waitlist until demand + operations justify
 
 ## Docs
 
@@ -218,6 +224,7 @@ Still pending before general production:
 - [Admin trust SOP](docs/admin-trust-sop.md) · [Entity storage V3](docs/entity-storage-v3.md)
 - [Free pilot alternatives](docs/free-pilot-alternatives.md) · [Provider owner checklist](docs/provider-owner-checklist.md)
 - [Backup / monitoring / restore](docs/backup-monitoring-restore.md)
+- [Pilot policies](docs/pilot-policies.md) · [Phase 1 foundation](docs/phase1-foundation.md)
 
 ---
 

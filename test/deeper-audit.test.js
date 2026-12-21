@@ -10,10 +10,10 @@ const seeded = () => { const s = createStore(); seedDemoVendors(s); return s; };
 const appJs = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
 const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
 
-test("README: interval enforcement deployed 9g03ws5rdo, dual honest", () => {
+test("README: interval enforcement deployed 9g03ws5rdo, entity honest", () => {
   assert.match(readme, /ChatGPT P0 scheduling \(deployed 9g03ws5rdo\)/);
   assert.doesNotMatch(readme, /ChatGPT P0 scheduling \(local, not deployed\)/);
-  assert.match(readme, /snapshot still source of truth/);
+  assert.match(readme, /STORAGE_MODE=entity/); assert.match(readme, /GSI1-GSI5 and TTL/);
 });
 
 test("unknown area: no Hyderabad-centre guess, route blocked manual verification", () => {
