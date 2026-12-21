@@ -164,9 +164,17 @@ export function dynamoPersistence(tableName, sessionId, scope = "demo", injected
         const { genId, origPK, origSK, genSavedAt, ...rest } = item;
         return { ...rest, PK: origPK, SK: origSK };
       });
-      if (manifest.format === "gen-v1" && manifest.checksum &&
-          entityChecksum(items) !== manifest.checksum)
-        throw new Error("Entity manifest checksum mismatch: refusing half-saved state");
+      if (manifest.checksum && entityChecksum(items) !== manifest.checksum) {
+        // gen-v1 checksums were computed before canonical key ordering and
+        // cannot match after a real DynamoDB round-trip. Accept a gen-v1
+        // manifest only when the generation is provably complete (every
+        // listed key readable, same genId); next save writes gen-v2.
+        const completeGenV1 = manifest.format === "gen-v1" && manifest.genId &&
+          rawItems.length === keys.length &&
+          rawItems.every((i) => i.genId === manifest.genId);
+        if (!completeGenV1)
+          throw new Error("Entity manifest checksum mismatch: refusing half-saved state");
+      }
       return { items, version: Number(manifest.version) || 0, checksum: manifest.checksum || null };
     },
     // Manifest-atomic save (saving-safety fix, 21 Dec 2026):
@@ -232,7 +240,7 @@ export function dynamoPersistence(tableName, sessionId, scope = "demo", injected
         await db.send(new sdk.PutItemCommand({
           TableName: tableName,
           Item: marshallItem({ PK: `ENTITY#${scope}`, SK: "MANIFEST",
-            entityType: "ENTITY_MANIFEST", format: "gen-v1", genId,
+            entityType: "ENTITY_MANIFEST", format: "gen-v2", genId,
             version: creating ? 1 : expected + 1,
             checksum: entityChecksum(items), itemCount: items.length,
             keys: newKeys, updatedAt: new Date().toISOString() }),

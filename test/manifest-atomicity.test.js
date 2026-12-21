@@ -128,6 +128,31 @@ test("tampered generation row fails checksum instead of serving half state", asy
   await assert.rejects(() => p.loadEntities(), /checksum mismatch/);
 });
 
+test("checksum canonical: attribute order does not matter (DynamoDB round-trip)", async () => {
+  const a = [{ PK: "USER#a", SK: "PROFILE", value: 1, nested: { b: 2, a: 1 } }];
+  const b = [{ nested: { a: 1, b: 2 }, value: 1, SK: "PROFILE", PK: "USER#a" }];
+  assert.equal(entityChecksum(a), entityChecksum(b));
+  // Simulate DynamoDB returning attributes in different order on load.
+  const db = fakeDb(); const p = persistence(db);
+  await p.saveEntities([item("a", 1)], null);
+  const genKey = [...db.rows.keys()].find((k) => k.includes("GEN#"));
+  db.rows.set(genKey, Object.fromEntries(Object.entries(db.rows.get(genKey)).reverse()));
+  const loaded = await p.loadEntities();
+  assert.equal(loaded.items[0].value, 1);
+});
+
+test("gen-v1 manifest with pre-canonical checksum recovers if generation complete", async () => {
+  const db = fakeDb(); const p = persistence(db);
+  await p.saveEntities([item("a", 1)], null);
+  const manifest = db.rows.get("ENTITY#production\nMANIFEST");
+  manifest.format = { S: "gen-v1" };
+  manifest.checksum = { S: "0".repeat(64) }; // pre-canonical checksum
+  const loaded = await p.loadEntities();
+  assert.equal(loaded.items[0].value, 1);
+  await p.saveEntities([item("a", 2)], loaded.version); // writes gen-v2
+  assert.equal(db.rows.get("ENTITY#production\nMANIFEST").format.S, "gen-v2");
+});
+
 test("duplicate logical keys rejected before any write", async () => {
   const db = fakeDb(); const p = persistence(db);
   await assert.rejects(() => p.saveEntities([item("a", 1), item("a", 2)], null),

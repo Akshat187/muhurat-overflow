@@ -603,10 +603,17 @@ export function reconcileEntityMigration(input, items, { now = new Date() } = {}
       payouts: count("PAYOUT"), verificationCases, locks: lockPks.length } };
 }
 
+const canonicalValue = (v) => Array.isArray(v) ? v.map(canonicalValue)
+  : (v && typeof v === "object")
+    ? Object.fromEntries(Object.keys(v).sort()
+        .filter((k) => v[k] !== undefined).map((k) => [k, canonicalValue(v[k])]))
+    : v;
 export function entityChecksum(items) {
+  // Canonical key order: DynamoDB does not preserve attribute order, so a
+  // plain JSON.stringify checksum differs after a real round-trip.
   const canonical = [...items]
     .sort((a, b) => `${a.PK}\n${a.SK}`.localeCompare(`${b.PK}\n${b.SK}`))
-    .map((i) => JSON.stringify(i)).join("\n");
+    .map((i) => JSON.stringify(canonicalValue(i))).join("\n");
   return sha256(canonical);
 }
 
