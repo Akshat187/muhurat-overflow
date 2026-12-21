@@ -4,6 +4,7 @@
 // snapshot, runs the shared deterministic rules, then conditionally saves the
 // next version. Bedrock is optional and language-only: invalid/unavailable
 // model output falls back to the local Hinglish parser in src/api.js.
+import { randomUUID } from "node:crypto";
 import { createApi } from "./api.js";
 import { audit, createSession, publicUser, secretMatches, verifyPassword } from "./auth.js";
 import { SnapshotTooLargeError, assertSnapshotWithinLimit } from "./persistence.js";
@@ -80,9 +81,11 @@ export function chooseSnapshotScope(method, path, headers = {}, body = {}, sched
   if (["/api/accept", "/api/reject", "/api/availability"].includes(path) && body?.artistId && !demoArtist) return "production";
   return "demo";
 }
-function dynamoPersistence(tableName, sessionId, scope = "demo") {
+// Exported for tests: `injected` = { sdk, db } fake DynamoDB client.
+export function dynamoPersistence(tableName, sessionId, scope = "demo", injected = null) {
   let clientPromise;
   const client = async () => {
+    if (injected) return injected;
     if (!clientPromise) {
       clientPromise = import("@aws-sdk/client-dynamodb").then((sdk) => ({
         sdk,
@@ -141,23 +144,46 @@ function dynamoPersistence(tableName, sessionId, scope = "demo") {
         const [PK, SK] = String(k).split("\n");
         return { PK: { S: PK }, SK: { S: SK } };
       });
-      const items = [];
+      const rawItems = [];
       for (let i = 0; i < keys.length; i += 100) {
         let batch = keys.slice(i, i + 100);
         for (let retry = 0; retry < 5 && batch.length; retry++) {
           const out = await db.send(new sdk.BatchGetItemCommand({
             RequestItems: { [tableName]: { Keys: batch, ConsistentRead: true } } }));
-          for (const raw of out.Responses?.[tableName] || []) items.push(unmarshallItem(raw));
+          for (const raw of out.Responses?.[tableName] || []) rawItems.push(unmarshallItem(raw));
           batch = out.UnprocessedKeys?.[tableName]?.Keys || [];
         }
         if (batch.length) throw new Error("Entity BatchGet incomplete after retries");
       }
-      if (items.length !== keys.length)
-        throw new Error(`Entity manifest lists ${keys.length} items but ${items.length} were readable`);
+      if (rawItems.length !== keys.length)
+        throw new Error(`Entity manifest lists ${keys.length} items but ${rawItems.length} were readable`);
+      // Generation rows carry their logical key; restore it so callers and
+      // the checksum only ever see logical items. Legacy rows pass through.
+      const items = rawItems.map((item) => {
+        if (!item.genId) return item;
+        const { genId, origPK, origSK, genSavedAt, ...rest } = item;
+        return { ...rest, PK: origPK, SK: origSK };
+      });
+      if (manifest.format === "gen-v1" && manifest.checksum &&
+          entityChecksum(items) !== manifest.checksum)
+        throw new Error("Entity manifest checksum mismatch: refusing half-saved state");
       return { items, version: Number(manifest.version) || 0, checksum: manifest.checksum || null };
     },
+    // Manifest-atomic save (saving-safety fix, 21 Dec 2026):
+    // DynamoDB BatchWrite is not atomic across batches, so writing rows
+    // in place before the conditional manifest switch let a crashed or
+    // losing save mutate/delete rows the old manifest still pointed at.
+    // Now every save writes a fresh, uniquely-keyed generation
+    // (SK = GEN#<uuid>#<logical SK>), then switches the manifest with a
+    // version condition as the single atomic step. Readers therefore see
+    // one complete old or new generation, never a mix. Old/loser/orphan
+    // generation rows are deleted best-effort after the switch/failure;
+    // anything left behind is unreferenced by the manifest and ignored.
     async saveEntities(items, expectedVersion) {
       assertManifestSafe(items);
+      const logicalKeys = items.map((i) => `${i.PK}\n${i.SK}`);
+      if (new Set(logicalKeys).size !== logicalKeys.length)
+        throw new Error("Entity save contains duplicate item keys");
       const { sdk, db } = await client();
       const manifestKey = { PK: { S: `ENTITY#${scope}` }, SK: { S: "MANIFEST" } };
       const current = await db.send(new sdk.GetItemCommand({
@@ -170,36 +196,102 @@ function dynamoPersistence(tableName, sessionId, scope = "demo") {
       }
       const oldKeys = current.Item
         ? (unmarshallItem(current.Item).keys || []).map(String) : [];
-      const newKeys = items.map((i) => `${i.PK}\n${i.SK}`);
-      const newKeySet = new Set(newKeys);
-      const requests = [
-        ...items.map((item) => ({ PutRequest: { Item: marshallItem(item) } })),
-        ...oldKeys.filter((k) => !newKeySet.has(k)).map((k) => {
+      const genId = randomUUID();
+      const genSavedAt = new Date().toISOString();
+      const genItems = items.map((item) => ({ ...item, genId, genSavedAt,
+        origPK: item.PK, origSK: item.SK, SK: `GEN#${genId}#${item.SK}` }));
+      const newKeys = genItems.map((i) => `${i.PK}\n${i.SK}`);
+      const batchWrite = async (requests) => {
+        for (let i = 0; i < requests.length; i += 25) {
+          let batch = requests.slice(i, i + 25);
+          for (let retry = 0; retry < 5 && batch.length; retry++) {
+            const out = await db.send(new sdk.BatchWriteItemCommand({
+              RequestItems: { [tableName]: batch } }));
+            batch = out.UnprocessedItems?.[tableName] || [];
+          }
+          if (batch.length) throw new Error("Entity BatchWrite incomplete after retries");
+        }
+      };
+      const deleteKeys = async (keys) => {
+        // Best-effort cleanup only: correctness never depends on it.
+        try {
+          await batchWrite(keys.map((k) => {
+            const [PK, SK] = k.split("\n");
+            return { DeleteRequest: { Key: { PK: { S: PK }, SK: { S: SK } } } };
+          }));
+        } catch { /* unreferenced rows are ignored on load */ }
+      };
+      try {
+        await batchWrite(genItems.map((item) => ({ PutRequest: { Item: marshallItem(item) } })));
+      } catch (error) {
+        await deleteKeys(newKeys);
+        throw error;
+      }
+      const creating = expected === null;
+      try {
+        await db.send(new sdk.PutItemCommand({
+          TableName: tableName,
+          Item: marshallItem({ PK: `ENTITY#${scope}`, SK: "MANIFEST",
+            entityType: "ENTITY_MANIFEST", format: "gen-v1", genId,
+            version: creating ? 1 : expected + 1,
+            checksum: entityChecksum(items), itemCount: items.length,
+            keys: newKeys, updatedAt: new Date().toISOString() }),
+          ConditionExpression: creating ? "attribute_not_exists(PK)" : "version = :expected",
+          ExpressionAttributeValues: creating ? undefined
+            : { ":expected": { N: String(expected) } },
+        }));
+      } catch (error) {
+        // Lost the race or switch failed: our generation was never
+        // referenced, so the winner/old state is untouched. Clean up.
+        await deleteKeys(newKeys);
+        throw error;
+      }
+      // Switch committed. Deletions are honoured by absence from the new
+      // manifest; removing the old generation is cleanup only.
+      await deleteKeys(oldKeys.filter((k) => !newKeys.includes(k)));
+      return { version: creating ? 1 : expected + 1, itemCount: items.length };
+    },
+    // Orphan sweep: delete generation rows no manifest references and
+    // older than maxAgeMs (in-flight saves are never touched). Scan is
+    // acceptable at pilot table size; run from the hourly scheduled job.
+    async sweepOrphanGenerations(maxAgeMs = 3600000, now = Date.now()) {
+      const { sdk, db } = await client();
+      const manifestKey = { PK: { S: `ENTITY#${scope}` }, SK: { S: "MANIFEST" } };
+      const manifestOut = await db.send(new sdk.GetItemCommand({
+        TableName: tableName, Key: manifestKey, ConsistentRead: true }));
+      if (!manifestOut.Item) return { scanned: 0, deleted: 0, skipped: "no-manifest" };
+      const live = new Set((unmarshallItem(manifestOut.Item).keys || []).map(String));
+      const orphans = []; let scanned = 0, startKey;
+      do {
+        const out = await db.send(new sdk.ScanCommand({ TableName: tableName,
+          ConsistentRead: true,
+          FilterExpression: "begins_with(SK, :gen)",
+          ExpressionAttributeValues: { ":gen": { S: "GEN#" } },
+          ProjectionExpression: "PK, SK, genSavedAt",
+          ExclusiveStartKey: startKey }));
+        for (const raw of out.Items || []) {
+          scanned++;
+          const row = unmarshallItem(raw);
+          const key = `${row.PK}\n${row.SK}`;
+          const savedAt = row.genSavedAt ? Date.parse(row.genSavedAt) : NaN;
+          if (!live.has(key) && Number.isFinite(savedAt) && now - savedAt > maxAgeMs)
+            orphans.push(key);
+        }
+        startKey = out.LastEvaluatedKey;
+      } while (startKey);
+      for (let i = 0; i < orphans.length; i += 25) {
+        let batch = orphans.slice(i, i + 25).map((k) => {
           const [PK, SK] = k.split("\n");
           return { DeleteRequest: { Key: { PK: { S: PK }, SK: { S: SK } } } };
-        }),
-      ];
-      for (let i = 0; i < requests.length; i += 25) {
-        let batch = requests.slice(i, i + 25);
+        });
         for (let retry = 0; retry < 5 && batch.length; retry++) {
           const out = await db.send(new sdk.BatchWriteItemCommand({
             RequestItems: { [tableName]: batch } }));
           batch = out.UnprocessedItems?.[tableName] || [];
         }
-        if (batch.length) throw new Error("Entity BatchWrite incomplete after retries");
+        if (batch.length) throw new Error("Orphan sweep BatchWrite incomplete after retries");
       }
-      const creating = expected === null;
-      await db.send(new sdk.PutItemCommand({
-        TableName: tableName,
-        Item: marshallItem({ PK: `ENTITY#${scope}`, SK: "MANIFEST",
-          entityType: "ENTITY_MANIFEST", version: creating ? 1 : expected + 1,
-          checksum: entityChecksum(items), itemCount: items.length,
-          keys: newKeys, updatedAt: new Date().toISOString() }),
-        ConditionExpression: creating ? "attribute_not_exists(PK)" : "version = :expected",
-        ExpressionAttributeValues: creating ? undefined
-          : { ":expected": { N: String(expected) } },
-      }));
-      return { version: creating ? 1 : expected + 1, itemCount: items.length };
+      return { scanned, deleted: orphans.length };
     },
     // Independent backup artifact: separate S3 object when BACKUP_BUCKET is
     // configured, otherwise a separate DynamoDB item (BACKUP#<scope>) that
@@ -473,6 +565,10 @@ export function createHandler(options = {}) {
             }
             throw error;
           }
+        }
+        if (scheduled && mode === "entity" && typeof persistence.sweepOrphanGenerations === "function") {
+          try { result.body.orphanSweep = await persistence.sweepOrphanGenerations(); }
+          catch (e) { console.error("Orphan sweep failed", e?.name || "Error"); }
         }
         return json(result.status, result.body, result.headers || {});
       }
