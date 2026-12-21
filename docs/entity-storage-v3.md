@@ -1,9 +1,9 @@
-# Muhurat Overflow — DynamoDB entity storage V3 (dual mode deployed + verified 20 Dec 2026)
+# Muhurat Overflow — DynamoDB entity storage V3 (entity mode live, verified 21 Dec 2026)
 
 Date: 20 Dec 2026. Design: table V3 preview (one physical table
 `MuhuratOverflow`, separate proper rows per entity, verification pipeline
 rows, GSI1–GSI5, TTL attribute). This doc records what code now exists,
-what was verified, and what still needs Akshat approval. **Update 20 Dec 2026: Lambda deployed with STORAGE_MODE=dual and verified live — IAM BatchGet/BatchWrite scoped to MuhuratOverflow, ENTITY#production manifest itemCount 156, entity rows (USER/VENDOR/POOL/VERIFICATION etc.) present, STATE#production snapshot version 49 still present and source of truth, live pool 4/6, no AccessDenied. GSI/TTL are not yet on the live table.**
+what was verified, and what still needs Akshat approval. **Update 21 Dec 2026: Lambda live with STORAGE_MODE=entity (entity rows source of truth, snapshot rollback only), GSI1-GSI5 + TTL on expiresAt live on MuhuratOverflow (Sydney), generation manifest save (gen-v2 canonical checksum) + orphan sweep live, tests 283/283, live pool 4/6.**
 
 ## What is implemented
 
@@ -75,12 +75,8 @@ what was verified, and what still needs Akshat approval. **Update 20 Dec 2026: L
 
 ## Honest limits — read before flipping anything
 
-1. **Dual mode live, snapshot still source of truth.** Frontend
-   deployment `9g03ws5rdo`; Lambda runs STORAGE_MODE=dual (224/224 at live deploy; local suite now 260/260, not deployed yet).
-   Entity-only cutover has not happened.
-2. **GSI/TTL not on the live table.** Adding GSI1–GSI5 + TTL is an AWS
-   table change needing Akshat approval + cost check (on-demand pilot
-   traffic should be cents, but verify in Cost Management first).
+1. **Entity mode live.** Lambda runs STORAGE_MODE=entity; snapshot item is rollback only.
+2. **GSI1-GSI5 + TTL live** on MuhuratOverflow (Sydney, on-demand).
 3. **Entity load reconstructs the whole store** (manifest + BatchGet),
    it does not yet use per-query GSI reads in the API. That removes the
    400 KB single-item ceiling and gives proper rows, but request cost
@@ -94,12 +90,7 @@ what was verified, and what still needs Akshat approval. **Update 20 Dec 2026: L
    get a `legacy_migration` case; call/proof/penny-drop passes are never
    fabricated. First payout after migration still needs a real
    penny-drop if none is recorded.
-6. **Manifest race window:** entity save checks manifest version, writes
-   items, then conditionally writes the manifest. Two concurrent writers
-   can interleave item writes; the loser gets a version conflict and
-   retries the request (provider routes return reconcile-409 as today).
-   Per-entity transactions (TransactWriteItems) are the next hardening
-   step before high pilot traffic.
+6. **Manifest atomicity fixed:** generation save writes fresh GEN# rows, manifest switches last conditionally (gen-v2 canonical checksum); orphan sweep hourly. Reservation/waitlist rows live outside manifest (prefix guard).
 7. Manual verification stays manual (not automated KYC), manual UPI
    stays manual (not a gateway), OSRM travel stays an estimate.
 
