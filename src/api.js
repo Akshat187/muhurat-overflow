@@ -11,7 +11,7 @@ import { parseWithFallback } from "./aws-plan.js";
 import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
 import { publicCategories } from "./categories.js";
-import { validateWaitlist, publicWaitlistLead } from "./waitlist.js";
+import { validateWaitlist, publicWaitlistLead, adminWaitlistLead, WAITLIST_STATUSES } from "./waitlist.js";
 import { checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
@@ -25,7 +25,7 @@ const POST_ROUTES = new Set([
   "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry", "/api/travel/match", "/api/admin/recover-production",
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/profile/day-rate", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability",
-  "/api/jobs/run", "/api/waitlist",
+  "/api/jobs/run", "/api/waitlist", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export",
 ]);
 
 export function createApi(options = {}) {
@@ -156,7 +156,7 @@ export function createApi(options = {}) {
       if (path === "/api/admin/waitlist") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
         requireRole(actor, ["admin"]);
-        return ok(200, { waitlist: store.waitlist || [] });
+        return ok(200, { waitlist: (store.waitlist || []).map(adminWaitlistLead) });
       }
       if (path === "/api/auth/me") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
@@ -312,6 +312,25 @@ export function createApi(options = {}) {
         store.waitlist.push(lead);
         audit(store, actor, "waitlist_joined", lead.categoryId, { leadId: lead.id });
         return ok(201, publicWaitlistLead(lead));
+      }
+      if (path === "/api/admin/waitlist/status" || path === "/api/admin/waitlist/delete" || path === "/api/admin/waitlist/export") {
+        requireRole(actor, ["admin"]);
+        store.waitlist ||= [];
+        if (path.endsWith("/export")) {
+          audit(store, actor, "waitlist_exported", null, { count: store.waitlist.length });
+          return ok(200, { exported: store.waitlist.length, audited: true });
+        }
+        const lead = store.waitlist.find(x => x.id === body.id && x.categoryId === body.categoryId);
+        if (!lead) { const e = new RuleError("WAITLIST_LEAD_NOT_FOUND", "Waitlist lead not found"); e.status = 404; throw e; }
+        if (path.endsWith("/delete")) {
+          store.waitlist = store.waitlist.filter(x => x !== lead);
+          audit(store, actor, "waitlist_lead_deleted", lead.categoryId, { leadId: lead.id });
+          return ok(200, { deleted: true, id: lead.id });
+        }
+        if (!WAITLIST_STATUSES.has(body.status)) { const e = new RuleError("BAD_STATUS", "Status must be NEW, CONTACTED or CLOSED"); e.status = 422; throw e; }
+        lead.status = body.status; lead.statusUpdatedAt = new Date().toISOString(); lead.statusUpdatedBy = actor.id;
+        audit(store, actor, "waitlist_status_updated", lead.categoryId, { leadId: lead.id, status: lead.status });
+        return ok(200, { lead: adminWaitlistLead(lead) });
       }
       if (path === "/api/vendors/find")
         return ok(200, { vendors: findVendors([...store.vendors.values()], { budget: Number(body.budget) || 0, area: body.area || "", lat: body.lat ?? null, lng: body.lng ?? null, viewerAuthenticated: !!actor }) });

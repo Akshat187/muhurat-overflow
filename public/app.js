@@ -665,6 +665,81 @@ function renderOtpVisibility(state) {
   ["#otpRequestBtn", "#otpLoginBtn"].forEach((sel) => { const b = $(sel); if (b) { b.disabled = !configured; b.setAttribute("aria-disabled", String(!configured)); } });
 }
 
+// Admin waitlist leads: fetched only for a logged-in admin from
+// GET /api/admin/waitlist (server strips phoneHash; phone last 4 only).
+// Cached briefly so dashboard re-renders do not spam the API; the
+// Refresh button forces a reload.
+let adminWaitlistCache = null, adminWaitlistAt = 0, adminWaitlistLoading = false;
+const WAITLIST_CATEGORY_LABELS = { mehndi: "Mehndi", photographer: "Photographer", dj: "DJ",
+  tent: "Tent", caterer: "Caterer", pandit: "Pandit Ji", band: "Band" };
+const fmtIST = (iso) => { const d = new Date(iso || ""); return Number.isNaN(d.getTime()) ? "" :
+  new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(d) + " IST"; };
+function adminWaitlistHtml(leads) {
+  if (!leads.length)
+    return `<p class="hint">No waitlist leads yet. When someone joins the Mehndi or other Coming next waitlist, they will appear here.</p>`;
+  const counts = {};
+  for (const lead of leads) counts[lead.categoryId] = (counts[lead.categoryId] || 0) + 1;
+  const summary = Object.entries(counts)
+    .map(([id, n]) => `<span class="status-badge pending">${esc(WAITLIST_CATEGORY_LABELS[id] || id)}: ${n}</span>`).join(" ");
+  const rows = leads.map((lead) => `<li><b>${esc(lead.name || "No name given")}</b> · ${esc(WAITLIST_CATEGORY_LABELS[lead.categoryId] || lead.categoryId)} · <span class="status-badge pending">${esc(lead.status || "NEW")}</span><br>` +
+    `${esc(lead.email)}${lead.phoneLast4 ? ` · Phone ••••${esc(lead.phoneLast4)}` : " · No phone given"}` +
+    `${lead.area ? ` · Area: ${esc(lead.area)}` : ""}${lead.preferredDate ? ` · Preferred date: ${esc(lead.preferredDate)}` : ""}` +
+    `<br><small>Joined ${esc(fmtIST(lead.createdAt))}</small>` +
+    `<div class="hero-cta">${lead.status !== "CONTACTED" ? `<button type="button" data-waitlist-action="CONTACTED" data-waitlist-id="${esc(lead.id)}" data-waitlist-cat="${esc(lead.categoryId)}">Mark contacted</button>` : ""}` +
+    `${lead.status !== "CLOSED" ? `<button type="button" data-waitlist-action="CLOSED" data-waitlist-id="${esc(lead.id)}" data-waitlist-cat="${esc(lead.categoryId)}">Close</button>` : `<button type="button" data-waitlist-action="NEW" data-waitlist-id="${esc(lead.id)}" data-waitlist-cat="${esc(lead.categoryId)}">Reopen</button>`}` +
+    `<button type="button" class="danger" data-waitlist-action="DELETE" data-waitlist-id="${esc(lead.id)}" data-waitlist-cat="${esc(lead.categoryId)}">Delete</button></div></li>`).join("");
+  return `<p class="hint">${leads.length} lead${leads.length === 1 ? "" : "s"} · ${summary}</p><ul class="dash-list">${rows}</ul>`;
+}
+async function loadAdminWaitlist(force = false) {
+  const el = $("#adminWaitlist"); if (!el) return;
+  if (currentUser?.role !== "admin") {
+    adminWaitlistCache = null;
+    el.innerHTML = `<p class="hint">Login as admin to see waitlist leads.</p>`;
+    return;
+  }
+  if (!force && adminWaitlistCache) { el.innerHTML = adminWaitlistHtml(adminWaitlistCache); bindAdminWaitlistActions(el); return; }
+  if (adminWaitlistLoading) return;
+  if (!force && Date.now() - adminWaitlistAt < 30000 && adminWaitlistCache) return;
+  adminWaitlistLoading = true;
+  el.innerHTML = `<p class="hint">Loading waitlist leads…</p>`;
+  try {
+    const r = await api("/api/admin/waitlist");
+    adminWaitlistCache = Array.isArray(r.waitlist) ? r.waitlist : [];
+    adminWaitlistAt = Date.now();
+    el.innerHTML = adminWaitlistHtml(adminWaitlistCache); bindAdminWaitlistActions(el);
+  } catch (e) {
+    el.innerHTML = `<p class="hint">⚠ Could not load waitlist leads: ${esc(humanError(e))} Use Refresh waitlist to try again.</p>`;
+  } finally { adminWaitlistLoading = false; }
+}
+
+function bindAdminWaitlistActions(el) {
+  el.querySelectorAll("[data-waitlist-action]").forEach((b) => b.onclick = async () => {
+    const action = b.dataset.waitlistAction, id = b.dataset.waitlistId, categoryId = b.dataset.waitlistCat;
+    if (action === "DELETE" && !confirm("Delete this waitlist lead? This is audited and cannot be undone.")) return;
+    b.disabled = true;
+    try {
+      if (action === "DELETE") await api("/api/admin/waitlist/delete", { id, categoryId });
+      else await api("/api/admin/waitlist/status", { id, categoryId, status: action });
+      setMsg(action === "DELETE" ? "Waitlist lead deleted (audited)." : `Waitlist lead marked ${action.toLowerCase()} (audited).`);
+      await loadAdminWaitlist(true);
+    } catch (e) { b.disabled = false; setMsg("⚠ " + humanError(e)); }
+  });
+}
+async function exportAdminWaitlist() {
+  if (currentUser?.role !== "admin") { setMsg("⚠ Login as admin to export waitlist leads."); return; }
+  const leads = adminWaitlistCache || [];
+  try { await api("/api/admin/waitlist/export", { count: leads.length }); }
+  catch (e) { setMsg("⚠ Export not audited, download stopped: " + humanError(e)); return; }
+  const cell = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+  const csv = [["name","category","status","email","phoneLast4","area","preferredDate","joinedIST"],
+    ...leads.map((l) => [l.name || "", WAITLIST_CATEGORY_LABELS[l.categoryId] || l.categoryId, l.status || "NEW", l.email,
+      l.phoneLast4 ? "••••" + l.phoneLast4 : "", l.area || "", l.preferredDate || "", fmtIST(l.createdAt)])]
+    .map((r) => r.map(cell).join(",")).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = "muhurat-waitlist.csv"; a.click(); URL.revokeObjectURL(a.href);
+  setMsg(`Waitlist CSV exported (${leads.length} leads, audited). Phone last 4 only.`);
+}
 function renderDashboards(state) {
   const pools = state.pools || [], vendors = state.vendors || [], trace = state.trace || [];
   const card = (v, label) => `<div class="dash-card"><b>${esc(v)}</b><span>${esc(label)}</span></div>`;
@@ -741,7 +816,7 @@ function renderDashboards(state) {
   const salonAgenda = $("#salonAgenda"); if (salonAgenda) salonAgenda.innerHTML = classicalAgendaHtml(state, p, salonId, fee);
   const artistClassical = $("#artistClassical"); if (artistClassical) artistClassical.innerHTML = classicalArtistHtml(state, p, fee);
   const salonLedger = $("#salonLedger"); if (salonLedger) salonLedger.innerHTML = classicalLedgerHtml(state, p, fee, "salon", salonId);
-  const adminLedger = $("#adminLedger"); if (adminLedger) adminLedger.innerHTML = currentUser?.role === "admin" ? classicalLedgerHtml(state, p, fee, "admin", null) : `<p class="hint">Login as admin for the payment reconciliation ledger.</p>`;
+  const adminLedger = $("#adminLedger"); if (adminLedger) adminLedger.innerHTML = currentUser?.role === "admin" ? classicalLedgerHtml(state, p, fee, "admin", null) : `<h3>${esc(t().classicalLedger)}</h3><p class="hint">Login as admin for the payment reconciliation ledger.</p>`;
   bindClassical();
   setHtmlIfChanged($("#salonRouteTimeline"), routeTimelineHtml(p));
   const salonPayTrack = $("#salonPaymentTracking"); if (salonPayTrack) salonPayTrack.innerHTML = paymentTrackingHtml(state, p, salonId, fee, myShare);
@@ -899,7 +974,7 @@ function renderDashboards(state) {
   $("#adminPools").innerHTML = pools.length
     ? `<ul class="dash-list">${pools.map((x) => `<li><b>${esc(x.area)}</b> · ${esc(fmtDate(x.date))} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.status] || x.status)}<br>${esc(t().primaryArtist)}: ${x.assignment?.artist ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().backupArtist)}: ${(x.assignment?.rejectedBy || []).length ? esc(x.assignment.artist?.name || t().notAssigned) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().adminGuarantee)}: ${deriveFee(state, x) != null ? inr(deriveFee(state, x)) : "—"}</li>`).join("")}</ul>`
     : `<p class="hint">${esc(t().poolEmpty)}</p>`;
-  const trustChecklist = `<div class="queue-item"><p><b>Manual verification checklist (pilot — not automated KYC)</b></p><ol class="checklist-steps"><li>Call / WhatsApp video-call the registered number; confirm shop or artist name, area and owner.</li><li>Open the Maps/Instagram proof link; it must match the claimed business/work. ⚠ Duplicate proof link = check carefully before approving.</li><li>Same phone/email cannot register twice (blocked in code). One person cannot be salon + artist in the same pool (blocked in code).</li><li>Artist: confirm payout UPI belongs to the artist (₹1 penny-drop or statement name) before first payout.</li><li>Before pool lock: call each salon — real customers? Agree the split?</li><li>Approve only then: badge reads “Verified (manual pilot)”.</li></ol></div>`;
+  const trustChecklist = `<details class="queue-item" open><summary><b>Manual verification checklist (pilot — not automated KYC) — all 6 steps</b></summary><ol class="checklist-steps"><li>Call / WhatsApp video-call the registered number; confirm shop or artist name, area and owner.</li><li>Open the Maps/Instagram proof link; it must match the claimed business/work. ⚠ Duplicate proof link = check carefully before approving.</li><li>Same phone/email cannot register twice (blocked in code). One person cannot be salon + artist in the same pool (blocked in code).</li><li>Artist: confirm payout UPI belongs to the artist (₹1 penny-drop or statement name) before first payout.</li><li>Before pool lock: call each salon — real customers? Agree the split?</li><li>Approve only then: badge reads “Verified (manual pilot)”.</li></ol></details>`;
   $("#adminVerify").innerHTML = currentUser?.role !== "admin"
     ? `<p class="hint">Login as admin to approve salon and artist profiles. Verification is manual for the pilot — not automated KYC.</p>`
     : trustChecklist + (pending.length
@@ -907,6 +982,11 @@ function renderDashboards(state) {
       : `<p class="hint">No pending Hyderabad pilot applications.</p>`);
   document.querySelectorAll("[data-admin-approve]").forEach((b) => b.onclick = () => review(b.dataset.adminApprove, true, b));
   document.querySelectorAll("[data-admin-reject]").forEach((b) => b.onclick = () => review(b.dataset.adminReject, false, b));
+  loadAdminWaitlist();
+  const waitlistRefreshBtn = $("#adminWaitlistRefresh");
+  if (waitlistRefreshBtn) waitlistRefreshBtn.onclick = () => loadAdminWaitlist(true);
+  const waitlistExportBtn = $("#adminWaitlistExport");
+  if (waitlistExportBtn) waitlistExportBtn.onclick = () => exportAdminWaitlist();
   const payEl=$("#adminPayments");
   if(payEl) payEl.innerHTML = currentUser?.role!=="admin" ? `<p class="hint">Login as admin for payments.</p>` :
     `<p class="hint"><span class="status-badge ${state.backend?.providers?.razorpay?.configured?"ok":"pending"}">${state.backend?.providers?.razorpay?.configured?"Razorpay configured":"Real payment disabled"}</span> ${esc(state.backend?.providers?.razorpay?.label || "Owner Razorpay keys pending — no money taken")} · <span class="status-badge ${state.backend?.providers?.otp?.configured?"ok":"pending"}">${state.backend?.providers?.otp?.configured?"OTP configured":"OTP disabled"}</span> ${esc(state.backend?.providers?.otp?.label || "Owner SMS keys pending")}</p>`+

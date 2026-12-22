@@ -9,7 +9,7 @@ import { createApi } from "./api.js";
 import { audit, createSession, publicUser, secretMatches, verifyPassword } from "./auth.js";
 import { SnapshotTooLargeError, assertSnapshotWithinLimit } from "./persistence.js";
 import { assertManifestSafe } from "./reservation.js";
-import { validateWaitlist, waitlistItems, publicWaitlistLead, adminWaitlistLead, WAITLIST_CATEGORY_IDS } from "./waitlist.js";
+import { validateWaitlist, waitlistItems, publicWaitlistLead, adminWaitlistLead, WAITLIST_CATEGORY_IDS, WAITLIST_STATUSES, waitlistLockKey } from "./waitlist.js";
 import { RuleError } from "./rules.js";
 import { entityChecksum, entityItemsToStore, marshallItem, storageMode,
   storeToEntityItems, unmarshallItem } from "./entity-store.js";
@@ -45,7 +45,7 @@ const corsPreflight = () => ({
 
 export const MUTATING = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/otp/request", "/api/auth/otp/verify", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid", "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry",
-  "/api/admin/claim-production", "/api/admin/recover-production", "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
+  "/api/admin/claim-production", "/api/admin/recover-production", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export", "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
   "/api/vendors", "/api/waitlist", "/api/profile/day-rate", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);
 export const isMutating = (method, path) =>
@@ -461,7 +461,7 @@ export function createHandler(options = {}) {
           throw e;
         }
       }
-      if (!scheduled && method === "GET" && path === "/api/admin/waitlist" && useDynamo && !options.persistence && !options.persistenceFor) {
+      if (!scheduled && ((method === "GET" && path === "/api/admin/waitlist") || (method === "POST" && ["/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export"].includes(path))) && useDynamo && !options.persistence && !options.persistenceFor) {
         // Admin waitlist lives outside manifest (WAITLIST# rows): verify admin
         // via production store, then Query each category partition.
         const prodPersistence = persistenceFor("production", null);
@@ -476,6 +476,44 @@ export function createHandler(options = {}) {
         if (me.body.user?.role !== "admin") return json(403, { error: "FORBIDDEN", message: "Admin only" });
         const sdk = await import("@aws-sdk/client-dynamodb");
         const db = new sdk.DynamoDBClient({});
+        if (method === "POST") {
+          // Audited admin actions on WAITLIST# rows (outside manifest).
+          const auditRow = (action, details) => db.send(new sdk.PutItemCommand({ TableName: process.env.TABLE_NAME,
+            Item: marshallItem({ PK: "AUDIT#waitlist", SK: `${new Date().toISOString()}#${randomUUID()}`,
+              entityType: "AUDIT", action, actorId: me.body.user.id, ...details }) }));
+          if (path.endsWith("/export")) {
+            await auditRow("waitlist_exported", { count: Number(body.count) || 0 });
+            return json(200, { exported: Number(body.count) || 0, audited: true });
+          }
+          if (!WAITLIST_CATEGORY_IDS.includes(body.categoryId) || !/^[0-9a-f-]{36}$/i.test(String(body.id || "")))
+            return json(422, { error: "BAD_LEAD", message: "Valid categoryId and lead id required" });
+          const key = { PK: { S: `WAITLIST#${body.categoryId}` }, SK: { S: `LEAD#${body.id}` } };
+          if (path.endsWith("/delete")) {
+            const found = await db.send(new sdk.GetItemCommand({ TableName: process.env.TABLE_NAME, Key: key, ConsistentRead: true }));
+            if (!found.Item) return json(404, { error: "WAITLIST_LEAD_NOT_FOUND", message: "Waitlist lead not found" });
+            const lead = unmarshallItem(found.Item), lock = waitlistLockKey(lead);
+            await db.send(new sdk.TransactWriteItemsCommand({ TransactItems: [
+              { Delete: { TableName: process.env.TABLE_NAME, Key: key } },
+              { Delete: { TableName: process.env.TABLE_NAME, Key: { PK: { S: lock.PK }, SK: { S: lock.SK } } } }] }));
+            await auditRow("waitlist_lead_deleted", { categoryId: body.categoryId, leadId: body.id });
+            return json(200, { deleted: true, id: body.id });
+          }
+          if (!WAITLIST_STATUSES.has(body.status))
+            return json(422, { error: "BAD_STATUS", message: "Status must be NEW, CONTACTED or CLOSED" });
+          try {
+            await db.send(new sdk.UpdateItemCommand({ TableName: process.env.TABLE_NAME, Key: key,
+              UpdateExpression: "SET #s = :s, statusUpdatedAt = :at, statusUpdatedBy = :by",
+              ExpressionAttributeNames: { "#s": "status" },
+              ExpressionAttributeValues: { ":s": { S: body.status }, ":at": { S: new Date().toISOString() }, ":by": { S: me.body.user.id } },
+              ConditionExpression: "attribute_exists(PK)" }));
+          } catch (e) {
+            if (e?.name === "ConditionalCheckFailedException")
+              return json(404, { error: "WAITLIST_LEAD_NOT_FOUND", message: "Waitlist lead not found" });
+            throw e;
+          }
+          await auditRow("waitlist_status_updated", { categoryId: body.categoryId, leadId: body.id, status: body.status });
+          return json(200, { updated: true, id: body.id, status: body.status });
+        }
         const leads = [];
         for (const categoryId of WAITLIST_CATEGORY_IDS) {
           let startKey;

@@ -568,7 +568,7 @@
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas" id="salonDash"><h2 data-i18n="salonDashTitle"></h2><p class="hint" data-i18n="salonDashSub"></p>
     <p class="hint" id="salonWho"></p><div id="salonAccount" class="account-panel"></div>
-    <div id="salonNotices"></div><div id="salonPoolSelector"></div><div id="salonAgenda" class="classical-agenda" aria-label="Salon agenda"></div><div class="dash-grid summary-cards" id="salonSummary" aria-label="Salon summary"></div><h3 data-i18n="classicalTravelRoute"></h3><div id="salonRouteTimeline"></div><h3 data-i18n="classicalLedger"></h3><div id="salonLedger" class="classical-ledger"></div><h3>Payment tracking</h3><div id="salonPaymentTracking"></div><div class="live-panel" id="salonLive"></div><div class="chart-card"><h3 data-i18n="bookingGrowth"></h3><div id="salonChart" class="bar-chart" aria-label="Pool bookings chart"></div></div>
+    <div id="salonNotices"></div><div id="salonPoolSelector"></div><div id="salonAgenda" class="classical-agenda" aria-label="Salon agenda"></div><div class="dash-grid summary-cards" id="salonSummary" aria-label="Salon summary"></div><h3 data-i18n="classicalTravelRoute"></h3><div id="salonRouteTimeline"></div><div id="salonLedger" class="classical-ledger"></div><h3>Payment tracking</h3><div id="salonPaymentTracking"></div><div class="live-panel" id="salonLive"></div><div class="chart-card"><h3 data-i18n="bookingGrowth"></h3><div id="salonChart" class="bar-chart" aria-label="Pool bookings chart"></div></div>
     <p class="hint" data-i18n="demoCalcNote"></p>
     <div id="salonFeeApproval"></div>
     <h3 data-i18n="commitTitle"></h3><div id="salonCommit"></div>
@@ -608,7 +608,12 @@
     <div class="dash-grid" id="adminSummary"></div><div class="live-panel" id="adminLive"></div><div class="chart-card"><h3 data-i18n="platformGrowth"></h3><div id="adminChart" class="bar-chart" aria-label="Pool activity chart"></div></div>
     <div id="adminFeeApproval"></div>
     <h3 data-i18n="adminPools"></h3><div id="adminPools"></div>
-    <h3 data-i18n="adminVerify"></h3><div id="adminVerify"></div><h3 data-i18n="classicalLedger"></h3><div id="adminLedger" class="classical-ledger"></div><h3>Payments, payouts and refunds</h3><div id="adminPayments"></div>
+    <h3 data-i18n="adminVerify"></h3><div id="adminVerify"></div>
+    <h3>Waitlist leads (Coming next categories)</h3>
+    <p class="hint">People who asked for launch updates. Phone is shown as last 4 digits only. No booking or payment is taken for these categories.</p>
+    <div class="hero-cta"><button type="button" id="adminWaitlistRefresh">Refresh waitlist</button><button type="button" id="adminWaitlistExport">Export CSV (audited)</button></div>
+    <div id="adminWaitlist" aria-live="polite"></div>
+    <div id="adminLedger" class="classical-ledger"></div><h3>Payments, payouts and refunds</h3><div id="adminPayments"></div>
     <h3>WhatsApp notification queue (opt-in, manual send + retry)</h3><p class="hint" data-i18n="notifExpect"></p><p class="hint">Retry status only tracks manual sends. Nothing auto-sends; failed items stop after 3 attempts.</p><div id="adminNotifications"></div>
     <h3>Travel matching — estimate only</h3><p class="hint">Planning estimate, not live traffic. Check work time + travel estimate + 15 min buffer against the slot gap, then confirm salon locations.</p><div id="adminTravel"></div>
     <h3>Monitoring health</h3><div id="adminMonitoring"></div>
