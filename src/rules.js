@@ -136,7 +136,7 @@ export function publicVendor(v, store = null) {
     dayRate: v.dayRate, proofLink: v.proofLink, status: v.status, demo: !!v.demo,
     ownerUserId: v.ownerUserId || null, duplicateProof,
     verified: v.status === "approved",
-    verifiedLabel: v.status === "approved" ? "Verified (manual pilot)" : null, categories: vendorCategories(v), lat: v.lat ?? null, lng: v.lng ?? null,
+    verifiedLabel: v.status === "approved" ? "Verified (manual pilot)" : null, artistProfile: v.artistProfile || null, categories: vendorCategories(v), lat: v.lat ?? null, lng: v.lng ?? null,
     phoneMasked: v.phone ? maskPhone(v.phone) : (v.phoneMasked || "—") };
 }
 export function joinVendor(store, input) {
@@ -165,7 +165,19 @@ export function joinVendor(store, input) {
     if ((v.phone === phone || (v.phoneHash && v.phoneHash === createHash("sha256").update(phone).digest("hex"))) && v.status !== "rejected")
       throw new RuleError("DUPLICATE_VENDOR", "This phone number has already applied");
   const id = "vendor-" + (++store.vendorSeq);
-  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null };
+  const ap = input.artistProfile && typeof input.artistProfile === "object" ? input.artistProfile : {};
+  const num = (x,max) => { const n=Number(x); return Number.isFinite(n)&&n>0&&n<=max ? n : null; };
+  const artistProfile = type === "artist" ? {
+    category: ["party-makeup","mehndi"].includes(ap.category) ? ap.category : workType,
+    guestMinutes: num(ap.guestMinutes,600), bridalMinutes: num(ap.bridalMinutes,1440),
+    guestsPerHour: num(ap.guestsPerHour,50), maxGuestsPerDay: num(ap.maxGuestsPerDay,500),
+    teamSize: num(ap.teamSize,50), perGuestPrice: num(ap.perGuestPrice,1000000),
+    bridalPrice: num(ap.bridalPrice,1000000), areas: String(ap.areas||area).slice(0,200),
+    experienceYears: num(ap.experienceYears,60), languages: String(ap.languages||"").slice(0,120),
+    specialisations: String(ap.specialisations||"").slice(0,200),
+    declared: true, verifiedBadges: []
+  } : null;
+  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null, artistProfile };
   store.vendors.set(id, vendor);
   pushTrace(store, "vendor_applied_pending", { vendor: id });
   return publicVendor(vendor, store);

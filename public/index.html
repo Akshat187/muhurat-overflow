@@ -430,7 +430,14 @@
               <label>Day rate (₹) — artists set their own rate<input name="dayRate" type="number" min="1" value="6000" required><small class="hint" data-i18n="artistRateOwn"></small></label>
               <label>Maps / Instagram proof<input name="proofLink" type="url" placeholder="https://www.instagram.com/yourshop"></label>
             </div>
-            <label class="check"><input type="checkbox" name="whatsappOptIn"> WhatsApp updates opt-in (manual send only, no spam). Expect a message only about your pool, only if you tick this.</label>
+            <div class="pair"><label>Artist category<select name="artistCategory"><option value="party-makeup">Party Makeup</option><option value="mehndi">Mehndi (Coming next)</option></select></label><label>Experience years (artist-declared)<input name="experienceYears" type="number" min="0"></label></div>
+<div class="pair"><label>Guest minutes<input name="guestMinutes" type="number" min="1"></label><label>Bridal minutes<input name="bridalMinutes" type="number" min="1"></label></div>
+<div class="pair"><label>Guests per hour<input name="guestsPerHour" type="number" min="1"></label><label>Max guests per day<input name="maxGuestsPerDay" type="number" min="1"></label></div>
+<div class="pair"><label>Team size<input name="teamSize" type="number" min="1" value="1"></label><label>Per guest price (₹)<input name="perGuestPrice" type="number" min="1"></label></div>
+<div class="pair"><label>Bridal price (₹)<input name="bridalPrice" type="number" min="1"></label><label>Areas covered<input name="areasCovered" placeholder="All Hyderabad"></label></div>
+<div class="pair"><label>Languages<input name="languages" placeholder="Telugu, Hindi, English"></label><label>Specialisations<input name="specialisations" placeholder="Bridal, Arabic, HD"></label></div>
+<p class="hint">Artist Trust &amp; Earning Profile: set your own time and price. Smart helper: pooled earning = 6 x guest price + bridal price. Time helper: work + setup + break + travel. Verified badges only after admin proof review. No fake stars.</p>
+<label class="check"><input type="checkbox" name="whatsappOptIn"> WhatsApp updates opt-in (manual send only, no spam). Expect a message only about your pool, only if you tick this.</label>
             <label>Password (10+ characters)<input name="password" type="password" autocomplete="new-password" required minlength="10" placeholder="Create a password"></label>
             <button type="submit" class="primary auth-submit">Create account</button>
             <p class="hint">Salon and artist accounts start Pending until profile verification.</p>
