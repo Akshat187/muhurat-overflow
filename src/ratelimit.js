@@ -14,6 +14,7 @@ export const RATE_LIMITS = {
   parse: [30, 60 * 60 * 1000],
   otpRequest: [10, 60 * 60 * 1000],
   waitlist: [5, 60 * 60 * 1000],
+  contactReveal: [20, 60 * 60 * 1000],
 };
 
 export function ensureRateLimitStore(store) {

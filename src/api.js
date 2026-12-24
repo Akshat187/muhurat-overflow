@@ -12,6 +12,7 @@ import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
 import { publicCategories } from "./categories.js";
 import { validateWaitlist, publicWaitlistLead, adminWaitlistLead, WAITLIST_STATUSES } from "./waitlist.js";
+import { REVEAL_PURPOSES, decryptContactKms } from "./contact-vault.js";
 import { checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
@@ -179,7 +180,8 @@ export function createApi(options = {}) {
         return ok(200, { audit: store.audit.slice(-200).reverse() });
       }
       const vendorReview = path.match(/^\/api\/vendors\/([^/]+)\/(approve|reject)$/);
-      if (!POST_ROUTES.has(path) && !vendorReview)
+      const contactReveal = path.match(/^\/api\/admin\/vendors\/([^/]+)\/contact\/reveal$/);
+      if (!POST_ROUTES.has(path) && !vendorReview && !contactReveal)
         return ok(404, { error: "NOT_FOUND", message: "Route not found" });
       if (verb !== "POST") return methodNotAllowed(["POST"]);
 
@@ -430,6 +432,17 @@ export function createApi(options = {}) {
     const verb = String(method).toUpperCase();
     const normalizedHeaders = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k).toLowerCase(), v]));
     try {
+      const revealMatch=path.match(/^\/api\/admin\/vendors\/([^/]+)\/contact\/reveal$/);
+      if (verb==="POST" && revealMatch) {
+        const actor=authenticate(store,normalizedHeaders); const vendorId=decodeURIComponent(revealMatch[1]);
+        try{requireRole(actor,["admin"])}catch(e){audit(store,actor,"contact_reveal_denied",vendorId,{reason:"forbidden"});throw e}
+        if(!REVEAL_PURPOSES.includes(body.purpose)){audit(store,actor,"contact_reveal_denied",vendorId,{reason:"bad_purpose"});throw new RuleError("BAD_PURPOSE","Valid purpose required")}
+        checkRateLimit(store,"contactReveal",actor.id,new Date(),options.rateLimits);
+        const vendor=store.vendors.get(vendorId);
+        if(!vendor?.contactVault){audit(store,actor,"contact_reveal_denied",vendorId,{reason:"not_found"});const e=new RuleError("NO_CONTACT","Contact not available");e.status=404;throw e}
+        try{const phone=await decryptContactKms(vendor.contactVault,{kms:options.kms});audit(store,actor,"contact_revealed",vendorId,{purpose:body.purpose});return ok(200,{phone,purpose:body.purpose})}
+        catch{audit(store,actor,"contact_reveal_denied",vendorId,{reason:"decrypt_failed"});throw new RuleError("CONTACT_UNAVAILABLE","Contact unavailable")}
+      }
       if (verb === "POST" && path === "/api/auth/otp/request") {
         const actor = authenticate(store, normalizedHeaders);
         try { checkRateLimit(store, "otpRequest", requestIdentity(normalizedHeaders, String(body.email || body.phone || "").toLowerCase()), options.now ? new Date(options.now) : new Date(), options.rateLimits); }
