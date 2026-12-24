@@ -195,9 +195,12 @@ No dependencies to install (Node.js 22, zero-dependency app).
   CloudShell, 20 parallel = 1 success / 19 conflict, team all-or-nothing,
   idempotent duplicate, test table deleted). Evidence:
   [docs/task6-concurrency-verification.md](docs/task6-concurrency-verification.md)
-- Pending gate: Task 8 real Mehndi artist duration/pricing/capacity +
-  policies. Mehndi stays OFF (`live:false`) until Task 8 passes and
-  Akshat approves.
+- Pending gate: Task 8 policies approved 24 Dec 2026; real Mehndi artist
+  duration/pricing/capacity awaited. Mehndi stays OFF (`live:false`) until
+  Task 8 data passes and Akshat approves.
+- SentinelTrace SDK live, consent-first; real-visit verified 24 Dec 2026
+  (Muhurat sessions in dashboard, no PII). Duplicate-session and degraded
+  live-stream notes are SentinelTrace-side, not Muhurat booking blockers.
 
 ## Pilot status and limits
 
@@ -209,7 +212,7 @@ Still pending before general production:
 - Owner keys: email OTP sender (Brevo), SMS provider, Razorpay merchant/KYC
   (manual UPI is configured; admin verifies UTR against bank statement)
 - WhatsApp Business (BSP) auto-send approval
-- Real Mehndi artist data + policies (Task 8; Task 6 concurrency PASS)
+- Real Mehndi artist data (Task 8 policies approved; Task 6 PASS)
 - Live-traffic travel times (current estimates are road-route only)
 - Real salon/artist portfolios and reviews from completed pilot jobs
 
