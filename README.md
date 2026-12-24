@@ -4,7 +4,7 @@
 
 🌐 **Live:** https://muhurat.amplify.app/
 📺 **Demo video:** https://youtu.be/8Mu2rmVKx-0
-🧪 Tests **286/286** passing
+🧪 Tests **291/291** passing
 📍 **Status:** Supervised pilot-ready — Hyderabad pilot, not general production yet
 
 ![Muhurat Overflow](public/assets/bride-hero.webp)
@@ -174,7 +174,7 @@ Operating procedure: [docs/admin-trust-sop.md](docs/admin-trust-sop.md)
 
 ```bash
 npm start        # local server
-npm test         # full test suite — 286/286
+npm test         # full test suite — 291/291
 ```
 
 No dependencies to install (Node.js 22, zero-dependency app).
@@ -191,10 +191,13 @@ No dependencies to install (Node.js 22, zero-dependency app).
 - Categories: Party Makeup live (POOL); Mehndi `live:false, placeholder:true`
   Coming next / Join waitlist; Photographer/DJ/Tent/Caterer/Pandit Ji/Band
   WAITLIST only. No fake prices/ratings/Book Now for unlaunched categories.
-- Pending gates: Task 6 real AWS DynamoDB concurrency test (CloudShell
-  verification blocked, retry 23 Dec), Task 8 real Mehndi artist
-  duration/pricing/capacity + policies. Mehndi stays OFF until both pass
-  and Akshat approves.
+- Task 6 real AWS DynamoDB concurrency gate: **PASS** (temporary Lambda +
+  CloudShell, 20 parallel = 1 success / 19 conflict, team all-or-nothing,
+  idempotent duplicate, test table deleted). Evidence:
+  [docs/task6-concurrency-verification.md](docs/task6-concurrency-verification.md)
+- Pending gate: Task 8 real Mehndi artist duration/pricing/capacity +
+  policies. Mehndi stays OFF (`live:false`) until Task 8 passes and
+  Akshat approves.
 
 ## Pilot status and limits
 
@@ -206,7 +209,7 @@ Still pending before general production:
 - Owner keys: email OTP sender (Brevo), SMS provider, Razorpay merchant/KYC
   (manual UPI is configured; admin verifies UTR against bank statement)
 - WhatsApp Business (BSP) auto-send approval
-- Real AWS concurrency gate + real Mehndi artist data (see above)
+- Real Mehndi artist data + policies (Task 8; Task 6 concurrency PASS)
 - Live-traffic travel times (current estimates are road-route only)
 - Real salon/artist portfolios and reviews from completed pilot jobs
 
@@ -215,7 +218,7 @@ Still pending before general production:
 1. Hyderabad pilot: 5–10 salons in one cluster, manual supervision, measure fill rate and artist acceptance
 2. Activate email OTP, then Razorpay after KYC
 3. WhatsApp auto-notifications, nearby-area pool grouping (5 km / 30 min)
-4. Mehndi pooling pilot only after Task 6 + Task 8 gates pass
+4. Mehndi pooling pilot only after Task 8 gate passes (Task 6 PASS) + approval
 5. Other categories stay Coming Next / Waitlist until demand + operations justify
 
 ## Docs
