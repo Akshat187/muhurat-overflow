@@ -629,3 +629,9 @@ export function createHandler(options = {}) {
 }
 
 export const handler = createHandler();
+
+export async function kmsClient(){
+  const {KMSClient,GenerateDataKeyCommand,DecryptCommand}=await import("@aws-sdk/client-kms");
+  const c=new KMSClient({region:process.env.AWS_REGION||"ap-southeast-2"});
+  return {generateDataKey:(i)=>c.send(new GenerateDataKeyCommand(i)),decrypt:(i)=>c.send(new DecryptCommand(i))};
+}

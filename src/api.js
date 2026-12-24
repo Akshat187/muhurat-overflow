@@ -12,7 +12,7 @@ import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
 import { publicCategories } from "./categories.js";
 import { validateWaitlist, publicWaitlistLead, adminWaitlistLead, WAITLIST_STATUSES } from "./waitlist.js";
-import { REVEAL_PURPOSES, decryptContactKms } from "./contact-vault.js";
+import { REVEAL_PURPOSES, decryptContactKms, encryptContactKms } from "./contact-vault.js";
 import { checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
@@ -442,6 +442,9 @@ export function createApi(options = {}) {
         if(!vendor?.contactVault){audit(store,actor,"contact_reveal_denied",vendorId,{reason:"not_found"});const e=new RuleError("NO_CONTACT","Contact not available");e.status=404;throw e}
         try{const phone=await decryptContactKms(vendor.contactVault,{kms:options.kms});audit(store,actor,"contact_revealed",vendorId,{purpose:body.purpose});return ok(200,{phone,purpose:body.purpose})}
         catch{audit(store,actor,"contact_reveal_denied",vendorId,{reason:"decrypt_failed"});throw new RuleError("CONTACT_UNAVAILABLE","Contact unavailable")}
+      }
+      if (verb==="POST" && path==="/api/auth/register" && options.kms && body.phone) {
+        body={...body,contactVault:await encryptContactKms(String(body.phone).replace(/\D/g,""),{kms:options.kms,keyId:options.kmsKeyId||"alias/muhurat-contact-vault",hmacSecret:options.hmacSecret})};
       }
       if (verb === "POST" && path === "/api/auth/otp/request") {
         const actor = authenticate(store, normalizedHeaders);

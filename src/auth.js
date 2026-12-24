@@ -143,7 +143,7 @@ export function registerUser(store, input, actor = null, env = process.env) {
                 throw new RuleError("BAD_RATE", "Artists must set their own day rate; the ₹4,500 demo rate is example only");
               return rate; })()
           : input.dayRate==null||input.dayRate===""?null:Number(input.dayRate),
-        proofLink: clean(input.proofLink, 300), lat: input.lat ?? null, lng: input.lng ?? null, artistProfile: input.artistProfile || null,
+        proofLink: clean(input.proofLink, 300), lat: input.lat ?? null, lng: input.lng ?? null, artistProfile: input.artistProfile || null, contactVault: input.contactVault||null,
         ownerUserId: id,
       });
       user.vendorId = vendor.id;
