@@ -18,6 +18,7 @@ Task 8 real artist data + Akshat explicit enable approval.
   is not proof. Payout needs a real UTR; duplicate UTRs are blocked.
 
 ## Privacy
+- SentinelTrace telemetry: async session/traffic script (site ID only in page tag, no phone/email/UTR passed by Muhurat). If SentinelTrace is slow/down, Muhurat booking must still work; script is non-blocking (async).
 - Phone stored hash + last4 only in Phase 1; no plaintext phone in
   DB/API/logs. Admin contacts vendors offline on salon-provided numbers.
 - Waitlist: email required, phone optional, explicit consent (versioned),
