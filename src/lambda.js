@@ -365,7 +365,7 @@ export function createHandler(options = {}) {
     (options.persistence ?? (useDynamo ? dynamoPersistence(process.env.TABLE_NAME, sessionId, scope) : null));
   const invokeBedrock = options.invokeBedrock ??
     (process.env.USE_BEDROCK === "1" ? bedrockModelOutput : null);
-  const memoryApi = (options.persistence || options.persistenceFor || useDynamo) ? null : createApi({ mode: "aws-lambda-memory", env, fetch: options.fetch });
+  const memoryApi = (options.persistence || options.persistenceFor || useDynamo) ? null : createApi({ mode: "aws-lambda-memory", env, fetch: options.fetch, kms: options.kms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null });
 
   async function claimProductionAdmin(headers, body) {
     // Migration for an admin created before this fix inside a browser demo
@@ -381,14 +381,14 @@ export function createHandler(options = {}) {
     if (!demoPersistence || !prodPersistence) return json(503, { error: "PERSISTENCE_REQUIRED", message: "Claim needs DynamoDB persistence" });
     const demoLoaded = await demoPersistence.load();
     if (!demoLoaded) return json(404, { error: "DEMO_SNAPSHOT_NOT_FOUND", message: "No demo snapshot for this browser" });
-    const demoApi = createApi({ snapshot: demoLoaded.payload, mode: "aws", scope: "demo", env, fetch: options.fetch });
+    const demoApi = createApi({ snapshot: demoLoaded.payload, mode: "aws", scope: "demo", env, fetch: options.fetch, kms: options.kms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null });
     const email = String(body.email || "").trim().toLowerCase();
     const source = [...demoApi.store.users.values()].find((u) => u.email === email && u.role === "admin");
     if (!source || !verifyPassword(body.password || "", source.password))
       return json(401, { error: "BAD_CREDENTIALS", message: "Admin email or password is incorrect for this browser snapshot" });
     for (let attempt = 0; attempt < 3; attempt++) {
       const prodLoaded = await prodPersistence.load();
-      const prodApi = prodLoaded ? createApi({ snapshot: prodLoaded.payload, mode: "aws", scope: "production", env, fetch: options.fetch }) : createApi({ mode: "aws", scope: "production", env, fetch: options.fetch });
+      const prodApi = prodLoaded ? createApi({ snapshot: prodLoaded.payload, mode: "aws", scope: "production", env, fetch: options.fetch, kms: options.kms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null }) : createApi({ mode: "aws", scope: "production", env, fetch: options.fetch, kms: options.kms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null });
       let user = [...prodApi.store.users.values()].find((u) => u.email === email);
       if (user && (user.role !== "admin" || !verifyPassword(body.password || "", user.password)))
         return json(409, { error: "EMAIL_EXISTS", message: "Production already has a different account with this email" });
@@ -468,9 +468,9 @@ export function createHandler(options = {}) {
         const mode0 = storageMode(env);
         const loadedE = mode0 === "entity" ? await prodPersistence.loadEntities() : null;
         const loadedS = loadedE ? null : await prodPersistence.load();
-        const authApi = loadedE ? createApi({ store: entityItemsToStore(loadedE.items), mode: "aws", scope: "production", env, fetch: options.fetch })
-          : loadedS ? createApi({ snapshot: loadedS.payload, mode: "aws", scope: "production", env, fetch: options.fetch })
-          : createApi({ mode: "aws", scope: "production", env, fetch: options.fetch });
+        const authApi = loadedE ? createApi({ store: entityItemsToStore(loadedE.items), mode: "aws", scope: "production", env, fetch: options.fetch, kms: options.kms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null })
+          : loadedS ? createApi({ snapshot: loadedS.payload, mode: "aws", scope: "production", env, fetch: options.fetch, kms: options.kms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null })
+          : createApi({ mode: "aws", scope: "production", env, fetch: options.fetch, kms: options.kms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null });
         const me = await authApi.handleAsync("GET", "/api/auth/me", {}, headers);
         if (me.status !== 200) return json(me.status, me.body);
         if (me.body.user?.role !== "admin") return json(403, { error: "FORBIDDEN", message: "Admin only" });
@@ -554,9 +554,9 @@ export function createHandler(options = {}) {
         if (mode === "entity") loadedEntities = await persistence.loadEntities();
         if (!loadedEntities) loaded = await persistence.load();
         const api = loadedEntities
-          ? createApi({ store: entityItemsToStore(loadedEntities.items), mode: "aws", scope, env, fetch: options.fetch })
-          : loaded ? createApi({ snapshot: loaded.payload, mode: "aws", scope, env, fetch: options.fetch })
-          : createApi({ mode: "aws", scope, env, fetch: options.fetch });
+          ? createApi({ store: entityItemsToStore(loadedEntities.items), mode: "aws", scope, env, fetch: options.fetch, kms: options.kms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null })
+          : loaded ? createApi({ snapshot: loaded.payload, mode: "aws", scope, env, fetch: options.fetch, kms: options.kms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null })
+          : createApi({ mode: "aws", scope, env, fetch: options.fetch, kms: options.kms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null });
         const result = await api.handleAsync(method, path, body, headers, rawBody);
         if (result.backupArtifact && result.body?.backup) {
           if (typeof persistence.saveBackup === "function") {
