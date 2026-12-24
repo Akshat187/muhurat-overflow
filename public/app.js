@@ -978,9 +978,11 @@ function renderDashboards(state) {
   $("#adminVerify").innerHTML = currentUser?.role !== "admin"
     ? `<p class="hint">Login as admin to approve salon and artist profiles. Verification is manual for the pilot — not automated KYC.</p>`
     : trustChecklist + (pending.length
-      ? `<ul class="dash-list">${pending.map((v) => `<li><b>${esc(v.shopName)}</b> · ${esc(v.area)} · ${esc(v.type)} · ${esc(t().badgePending)}${v.duplicateProof ? ` · <span class="status-badge bad">⚠ Duplicate proof link</span>` : ""} <button type="button" class="primary" data-admin-approve="${esc(v.id)}">Approve → Verified (manual pilot)</button> <button type="button" class="danger" data-admin-reject="${esc(v.id)}">Reject</button></li>`).join("")}</ul>`
+      ? `<ul class="dash-list">${pending.map((v) => `<li><b>${esc(v.shopName)}</b> · ${esc(v.area)} · ${esc(v.type)} · ${esc(t().badgePending)}${v.duplicateProof ? ` · <span class="status-badge bad">⚠ Duplicate proof link</span>` : ""} <button type="button" class="primary" data-admin-approve="${esc(v.id)}">Approve → Verified (manual pilot)</button> <button type="button" class="danger" data-admin-reject="${esc(v.id)}">Reject</button> <span data-contact="${esc(v.id)}">••••••</span> <select data-purpose="${esc(v.id)}"><option value="verification">Verification</option><option value="booking">Booking</option><option value="payment">Payment</option><option value="support">Support</option></select> <button type="button" data-reveal="${esc(v.id)}">Reveal contact</button> <button type="button" data-hide="${esc(v.id)}">Hide</button></li>`).join("")}</ul>`
       : `<p class="hint">No pending Hyderabad pilot applications.</p>`);
   document.querySelectorAll("[data-admin-approve]").forEach((b) => b.onclick = () => review(b.dataset.adminApprove, true, b));
+  document.querySelectorAll("[data-reveal]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{const purpose=document.querySelector(`[data-purpose="${b.dataset.reveal}"]`).value;const r=await api(`/api/admin/vendors/${b.dataset.reveal}/contact/reveal`,{purpose});document.querySelector(`[data-contact="${b.dataset.reveal}"]`).textContent=r.phone}catch(e){setMsg("⚠ "+e.message)}b.disabled=false});
+  document.querySelectorAll("[data-hide]").forEach(b=>b.onclick=()=>document.querySelector(`[data-contact="${b.dataset.hide}"]`).textContent="••••••");
   document.querySelectorAll("[data-admin-reject]").forEach((b) => b.onclick = () => review(b.dataset.adminReject, false, b));
   loadAdminWaitlist();
   const waitlistRefreshBtn = $("#adminWaitlistRefresh");
