@@ -146,7 +146,7 @@ export function joinVendor(store, input) {
   const phone = String(input.phone || "").replace(/[\s-]/g, "");
   const type = input.type === "artist" ? "artist" : "salon";
   const workType = String(input.workType || "party-makeup").trim();
-  const dayRate = Number(input.dayRate);
+  const dayRate = input.dayRate==null||input.dayRate===""?null:Number(input.dayRate);
   const proofLink = String(input.proofLink || "").trim();
   const lat = input.lat === "" || input.lat == null ? null : Number(input.lat);
   const lng = input.lng === "" || input.lng == null ? null : Number(input.lng);
@@ -160,7 +160,8 @@ export function joinVendor(store, input) {
   try { proofUrl = new URL(proofLink); } catch { /* handled below */ }
   if (!proofUrl || proofUrl.protocol !== "https:" || !proofUrl.hostname.includes("."))
     throw new RuleError("BAD_PROOF", "Add a Google Maps or Instagram link (https://…)");
-  if (!(dayRate > 0) || dayRate > 1000000) throw new RuleError("BAD_RATE", "Day rate must be positive");
+  if (type==="artist" && (!(dayRate > 0) || dayRate > 1000000)) throw new RuleError("BAD_RATE", "Artist must enter own positive day rate");
+  if (type!=="artist" && dayRate!==null && (!(dayRate > 0) || dayRate > 1000000)) throw new RuleError("BAD_RATE", "Day rate must be positive if provided");
   for (const v of store.vendors.values())
     if ((v.phone === phone || (v.phoneHash && v.phoneHash === createHash("sha256").update(phone).digest("hex"))) && v.status !== "rejected")
       throw new RuleError("DUPLICATE_VENDOR", "This phone number has already applied");
@@ -177,6 +178,19 @@ export function joinVendor(store, input) {
     specialisations: String(ap.specialisations||"").slice(0,200),
     declared: true, verifiedBadges: []
   } : null;
+  if (artistProfile) {
+    const {guestMinutes,bridalMinutes,guestsPerHour,maxGuestsPerDay,teamSize}=artistProfile;
+    const workingHours=num(ap.workingHoursPerDay,16);
+    artistProfile.workingHoursPerDay=workingHours;
+    if (teamSize!==null && (!Number.isInteger(teamSize)||teamSize<1)) throw new RuleError("BAD_CAPACITY","Team size must be at least 1");
+    if (guestMinutes && guestsPerHour && guestMinutes*guestsPerHour > 60*(teamSize||1)) throw new RuleError("BAD_CAPACITY","Guests per hour is impossible for guest minutes and team size");
+    if (bridalMinutes && bridalMinutes > (workingHours||16)*60) throw new RuleError("BAD_CAPACITY","Bridal minutes exceed working window");
+    if (guestMinutes && maxGuestsPerDay) {
+      const usable=Math.max(0,(workingHours||10)*60-60); // setup+breaks
+      const maxPossible=Math.floor(usable/guestMinutes)*(teamSize||1);
+      if (maxGuestsPerDay>maxPossible) throw new RuleError("BAD_CAPACITY","Max guests per day exceeds working hours capacity");
+    }
+  }
   const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null, artistProfile };
   store.vendors.set(id, vendor);
   pushTrace(store, "vendor_applied_pending", { vendor: id });
