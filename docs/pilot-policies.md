@@ -1,7 +1,8 @@
 # Pilot policies (templates — supervised Hyderabad pilot)
 
-Draft templates for Akshat approval. Not legal advice; get aviation/consumer
-law review before general production. No Mehndi fee % is set here.
+Approved by Akshat 24 Dec 2026 for supervised pilot. Not legal advice; get
+consumer law review before general production. Mehndi stays live:false until
+Task 8 real artist data + Akshat explicit enable approval.
 
 ## Terms (summary)
 - Muhurat Overflow pools extra party-makeup bookings from nearby salons
@@ -29,8 +30,14 @@ law review before general production. No Mehndi fee % is set here.
 - After lock / artist confirmed: admin calls all parties; refund of verified
   manual UPI only to original payer, recorded with reference, if artist
   route cannot be fulfilled and no backup accepts.
-- Cancellation <24h fee %: **deferred** until real artist/salon agreements
-  (Task 8). Do not quote a % until Akshat approves it.
+- After lock, 48-24h: admin tries refill; if refilled no fee; if artist
+  loses the day, fee = one slot's artist-share (or amount agreed at booking),
+  recorded in ledger.
+- Cancellation <24h / no-show: 50% of that salon's guaranteed artist-share
+  for pilot, changed only if artists explicitly say otherwise; admin
+  mediates and records reason.
+- Artist cancels: backup at pre-approved fee; if none, salons released,
+  verified manual UPI refund-pending to original payer, reliability note.
 
 ## Verification checklist (category-specific labels)
 - Label only the check actually done, e.g. "Verified (manual pilot) —
@@ -43,8 +50,8 @@ law review before general production. No Mehndi fee % is set here.
   individually before any team reservation.
 
 ## Support
-- Support hours/escalation: to be set by Akshat before real pilot users
-  (suggested template: 10 AM-7 PM IST, brand email/Instagram only).
+- Support: 10 AM-7 PM IST, brand email/Instagram only. Event-day confirmed
+  pools: 6 AM-10 PM IST, response target 2 hours in pilot.
 - Escalation: admin (Akshat) -> call salon/artist -> pause pool/payment
   verification until resolved; never mark paid without statement proof.
 
@@ -55,3 +62,14 @@ law review before general production. No Mehndi fee % is set here.
 - Live API latency spot-check 21 Dec 2026: /api/state ~1.2-1.4s,
   /healthz ~1.2s — far below 10-minute hold. Re-measure booking-save
   duration in CloudWatch before Mehndi enable.
+
+## Task 8 status (24 Dec 2026)
+- Policy above approved. Follow-ups sent to Rohit, Sameer, Amreen, Mehndi
+  Artist Sisters, Srideepu; Rohit replied Yes, numbers awaited.
+- Mehndi config stays placeholder live:false until 2-3 real artist answers
+  (duration/capacity/pricing/overtime/travel buffer/team) + fixture tests +
+  Akshat explicit approval. Instagram pricing posts being checked as a
+  secondary source; artist-confirmed numbers win.
+- Privacy: phone masked last4, no plaintext phone in logs/API, portfolio
+  media only with recorded consent. Mehndi pooling only via salons, no
+  family-direct booking, no escrow claim, no gateway payment yet.
