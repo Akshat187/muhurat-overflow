@@ -13,10 +13,11 @@ export function decryptContact(rec,{dataKey}={}){
  return Buffer.concat([d.update(Buffer.from(rec.ciphertext,"base64")),d.final()]).toString("utf8");
 }
 export const REVEAL_PURPOSES=["verification","booking","payment","support"];
-export async function encryptContactKms(phone,{kms,keyId,hmacSecret}){
- if(!kms||!keyId||!hmacSecret) throw new Error("CONTACT_VAULT_NOT_CONFIGURED");
+export async function encryptContactKms(phone,{kms,keyId,hmacSecret,hmacKeyId}){
+ if(!kms||!keyId||(!hmacSecret&&!hmacKeyId)) throw new Error("CONTACT_VAULT_NOT_CONFIGURED");
+ let mac=null; if(hmacKeyId){const m=await kms.generateMac({KeyId:hmacKeyId,Message:Buffer.from(phone),MacAlgorithm:"HMAC_SHA_256"}); mac=Buffer.from(m.Mac).toString("hex");}
  const dk=await kms.generateDataKey({KeyId:keyId,KeySpec:"AES_256",EncryptionContext:{purpose:"contact-encryption"}});
- return {...encryptContact(phone,{dataKey:dk.Plaintext,hmacKey:hmacSecret,keyId}),encryptedDataKey:Buffer.from(dk.CiphertextBlob).toString("base64")};
+ const r=encryptContact(phone,{dataKey:dk.Plaintext,hmacKey:hmacSecret||Buffer.alloc(32),keyId}); if(mac)r.phoneHash=mac; return {...r,encryptedDataKey:Buffer.from(dk.CiphertextBlob).toString("base64")};
 }
 export async function decryptContactKms(rec,{kms}){
  const dk=await kms.decrypt({CiphertextBlob:Buffer.from(rec.encryptedDataKey,"base64"),EncryptionContext:{purpose:"contact-encryption"}});

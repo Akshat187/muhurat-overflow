@@ -444,7 +444,7 @@ export function createApi(options = {}) {
         catch{audit(store,actor,"contact_reveal_denied",vendorId,{reason:"decrypt_failed"});throw new RuleError("CONTACT_UNAVAILABLE","Contact unavailable")}
       }
       if (verb==="POST" && path==="/api/auth/register" && options.kms && body.phone) {
-        body={...body,contactVault:await encryptContactKms(String(body.phone).replace(/\D/g,""),{kms:options.kms,keyId:options.kmsKeyId||"alias/muhurat-contact-vault",hmacSecret:options.hmacSecret})};
+        body={...body,contactVault:await encryptContactKms(String(body.phone).replace(/\D/g,""),{kms:options.kms,keyId:options.kmsKeyId||"alias/muhurat-contact-vault",hmacSecret:options.hmacSecret,hmacKeyId:options.hmacKeyId})};
       }
       if (verb === "POST" && path === "/api/auth/otp/request") {
         const actor = authenticate(store, normalizedHeaders);
