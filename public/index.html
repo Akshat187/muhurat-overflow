@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Muhurat Overflow — peak wedding date, no booking wasted</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="redesign.css">
 </head>
-<body class="is-loading">
+<body class="is-loading redesign-complete">
 <a class="skip-link" href="#view-pool">Skip to live pool</a>
 <div id="appSkeleton" class="app-skeleton" aria-hidden="true"><div class="sk-hero"><i></i><i></i><i></i></div><div class="sk-grid"><i></i><i></i><i></i><i></i></div></div>
 <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="false"></div>
@@ -29,7 +30,7 @@
       <button type="button" class="login-pill" id="accountBtn" data-go="auth" data-i18n="loginDemo"></button>
     </div>
   </div>
-  <nav class="subnav" aria-label="Sections">
+  <nav class="subnav" aria-label="Sections"><span class="nav-group-label">Pooling</span>
     <button type="button" data-judge-demo data-i18n="judgeDemo"></button>
     <button type="button" data-view-link="pool" aria-pressed="true" aria-current="page" data-i18n="navPool"></button>
     <button type="button" data-go-add="1" data-i18n="navAdd"></button>
@@ -46,7 +47,7 @@
 
 <main>
 <section data-view="pool" id="view-pool">
-  <section class="hero"><div class="particles" aria-hidden="true"></div><img class="hero-img" src="assets/bride-hero.webp" alt="Indian bride in red and gold wedding makeup">
+  <section class="hero"><div class="particles" aria-hidden="true"></div><img class="hero-img" src="assets/bride-arch.webp" alt="Indian bride in red and gold wedding makeup">
     <p class="hero-badges"><span data-i18n="badgePilot"></span><span data-i18n="badgePool"></span><span data-i18n="kicker"></span></p>
     <h2 data-i18n="heroTitle"></h2>
     <p class="hero-tagline" data-i18n="heroTagline"></p><p class="hero-value-prop" data-i18n="heroValueProp"></p><p class="hero-sub" data-i18n="heroSub"></p>
@@ -57,9 +58,12 @@
       <div><span class="status-badge pending" data-i18n="statusPendingTitle"></span><span data-i18n="statusPendingText"></span></div>
     </section>
     <div class="hero-cta">
-      <button type="button" class="primary" id="heroCta" data-i18n="getStarted"></button>
+      <button type="button" class="primary" data-register-real="1">Join as a Salon</button>
+      <button type="button" class="primary" data-register-real="1">Join as an Artist</button>
+      <button type="button" id="heroCta" data-i18n="getStarted"></button>
       <button type="button" class="learn-more" data-go="how" data-i18n="learnMore"></button>
     </div>
+    <p class="next-strip"><b>Your next step:</b><span>See the pooling demo below, then register free for the Hyderabad supervised pilot. Party Makeup live · Mehndi waitlist only.</span></p>
     <section class="demo-entry" id="judgeDemoPath" aria-label="Judge demo path">
       <p><b data-i18n="judgePathTitle"></b><br><span data-i18n="tryDemo"></span> · <span data-i18n="demoIsolated"></span></p>
       <ol class="judge-steps"><li data-i18n="judgeStep1"></li><li data-i18n="judgeStep2"></li><li data-i18n="judgeStep3"></li><li data-i18n="judgeStep4"></li></ol>
@@ -89,11 +93,34 @@
         <div class="story-backup"><b>Priya rejects?</b><span>Backup Neha steps in · +₹100 per salon · fee approval first</span></div>
         <div class="story-money"><span>Artist fee <b>₹4,500</b></span><span>Each salon pays <b>₹1,500</b></span><span>Each salon <b>₹8,500</b> after fee</span></div>
       </div>
+      <div class="demo-controls"><button type="button" class="primary" id="demoStartBtn">Start Demo</button><button type="button" id="demoResetBtn">Reset Demo</button><button type="button" id="demoRejectBtn">What if artist rejects?</button></div><div class="flow-dots" id="demoFlowDots" aria-hidden="true"><i>A</i><i>A</i><i>B</i><i>B</i><i>C</i><i>C</i></div><ol class="demo-stages" id="demoStages" aria-label="Pooling demo stages"><li data-stage="collecting">1 Collecting bookings</li><li data-stage="ready">2 Ready for approval (6/6)</li><li data-stage="match">3 Artist match + capacity check</li><li data-stage="route">4 Route generated</li><li data-stage="fee">5 Fee split</li><li data-stage="confirmed">6 Confirmed only after accept + admin lock</li></ol><p class="hint" id="demoFlowMsg" role="status">Illustrative demo counter (starts 0/6) — separate from the sample pool card below. 6/6 is not confirmed until artist accepts and admin checks the route.</p>
       <div class="story-progress" aria-hidden="true"><i></i></div>
     </div>
   </section>
   <section class="party-band reveal"><img loading="lazy" src="assets/salon-artist.webp" alt="Makeup artist preparing a bride in a luxury salon"><div><p class="party-kicker">Party makeup, pooled</p><h2>Extra guests. No booking wasted.</h2><p>When three nearby salons each have two extra party-makeup bookings, one artist covers the full route and every salon keeps its customers.</p></div></section>
-  <section class="pool-intro reveal">
+  <section class="role-split reveal" aria-label="For salons and artists">
+  <article class="role-panel salon-panel"><img loading="lazy" src="assets/salon.webp" alt="Hyderabad salon interior"><p class="party-kicker">For salons</p><h2>Keep the customer. Share the artist.</h2><ul><li>Submit extra party-makeup bookings</li><li>See pool status 2+2+2 = 6/6</li><li>Artist confirmation + payment status in your workspace</li></ul><button type="button" class="primary" data-register-real="1">Join as a Salon</button></article>
+  <article class="role-panel artist-panel"><img loading="lazy" src="assets/artist-makeup.webp" alt="Makeup artist applying bridal makeup"><p class="party-kicker">For artists</p><h2>One full day. Three salons. One route.</h2><ul><li>Set your own time, capacity and price</li><li>Availability, team size and service areas in your profile</li><li>Proof of work required, certificate not required</li></ul><button type="button" class="primary" data-register-real="1">Join as an Artist</button></article>
+</section>
+<section class="artist-profile-preview reveal" aria-label="Artist profile preview">
+  <img loading="lazy" src="assets/artist-close.webp" alt="Artist portfolio work">
+  <div><p class="party-kicker">Artist Trust &amp; Earning Profile</p><h2>Declared by the artist. Verified only after proof review.</h2>
+  <div class="profile-chips"><span>Services</span><span>Guest / bridal minutes</span><span>Team size</span><span>Daily capacity</span><span>Service areas</span><span>Artist-set pricing</span></div>
+  <p class="hint">Sample profile layout. Real numbers come from each artist's own registered profile — no fake ratings, no invented earnings.</p></div>
+</section>
+<section class="route-planning reveal" id="routePlanning" aria-label="Route planning">
+  <div class="route-head"><div><p class="party-kicker">Route planning</p><h2>10 AM → 1 PM → 4 PM, with travel + buffer checked</h2><p class="hint">Estimate only, not live traffic. A route is confirmed only after artist accepts and admin checks locations, work time, travel and buffer.</p></div>
+  <button type="button" class="primary" data-view-link="find">Find salons on map</button></div>
+  <div class="route-summary-cards" id="routeSummaryCards">
+    <div><b id="routeStopsCount">3 stops</b><span>Salon A · B · C (sample)</span></div>
+    <div><b>Work + travel + buffer</b><span>Checked before lock</span></div>
+    <div><b>Unknown location?</b><span>No fake pin — manual verification</span></div>
+    <div><b>Backup ready</b><span>Fee approval before change</span></div>
+  </div>
+  <div id="landingRouteMap" class="landing-route-map" aria-live="polite"></div>
+  <ol class="route-timeline-preview"><li><b>10:00 AM</b><span>Salon A · 2 guests</span></li><li class="travel"><b>Travel + buffer</b><span>Road estimate</span></li><li><b>1:00 PM</b><span>Salon B · 2 guests</span></li><li class="travel"><b>Travel + buffer</b><span>Road estimate</span></li><li><b>4:00 PM</b><span>Salon C · 2 guests</span></li></ol>
+</section>
+<section class="pool-intro reveal">
     <p class="hint" data-i18n="poolExplain"></p>
     <div class="segmented" role="group" aria-label="Without pool / With pool">
       <button type="button" data-pool-mode="without" aria-pressed="false" data-i18n="withoutPool"></button>
@@ -111,7 +138,7 @@
   </section>
   <div class="pool-grid">
   <section class="card ticket" id="poolCard">
-    <div class="t-head"><b data-i18n="ticketTitle"></b><span class="stamp" id="seatStamp"></span></div>
+    <div class="t-head"><b data-i18n="ticketTitle"></b><span class="stamp" id="seatStamp"></span></div><p class="hint pool-source-label" id="poolSourceLabel">Pool card below: seeded sample/demo pool from the API (for example 4/6) — not a real customer booking. The animation above is a separate illustrative demo starting at 0/6. Real bookings appear only in your logged-in workspace.</p>
     <div class="t-body">
     <h2 class="visually-hidden" data-i18n="demoRole"></h2>
     <div id="roles" class="roles"></div>
@@ -169,7 +196,7 @@
       <p class="hint vendor-guidance" id="vendorGuidance" role="status" aria-live="polite"></p>
       <div class="pair">
         <label><span data-i18n="date"></span>
-          <input name="date" id="dateInput" type="date" value="2026-12-25" required>
+          <input name="date" id="dateInput" type="date" required>
           <span class="hint" id="dateHint"></span></label>
         <label><span data-i18n="area"></span>
           <input name="area" value="Sector 12" required maxlength="60"></label>
@@ -412,6 +439,7 @@
 
         <div class="auth-tabpanel" role="tabpanel" id="authPanel-register" data-auth-panel="register" aria-labelledby="authTab-register" hidden>
           <form id="registerForm" class="auth-form">
+            <ol class="register-progress" aria-label="Registration steps"><li>1 Basic</li><li>2 Profile &amp; proof</li><li>3 Capacity</li><li>4 Pricing &amp; review</li></ol><p class="hint">Proof of work required, certificate not required. Day rate is set by you — never prefilled. Account stays Pending until admin proof review.</p>
             <div class="auth-role-cards" role="group" aria-label="I am a">
               <button type="button" class="auth-role-card is-selected" data-register-role="salon" aria-pressed="true"><span class="auth-role-icon" aria-hidden="true">✦</span><b>Salon</b><small>I have extra bookings</small></button>
               <button type="button" class="auth-role-card" data-register-role="artist" aria-pressed="false"><span class="auth-role-icon" aria-hidden="true">◆</span><b>Freelance Artist</b><small>I take the shared route</small></button>
@@ -457,7 +485,7 @@
         </div>
 
         <p id="authMsg" role="status" aria-live="polite"></p>
-        <p class="auth-foot">Email OTP (Brevo/SMTP) and manual UPI proof are free pilot options, disabled until the owner sets them up. Razorpay gateway is later: no SMS/email is sent and no gateway money is taken until configured.</p>
+        <p class="auth-foot">Honest pilot status: password login works. Email OTP works only when the owner email provider is configured (shown above); SMS OTP is disabled. Real gateway payment (Razorpay) is disabled — manual UPI with admin UTR verification only, no escrow, no gateway money taken.</p>
       </div>
     </div>
   </div>
@@ -521,9 +549,9 @@
     </div>
     <div class="pair">
       <label><span data-i18n="findArea"></span>
-        <input id="findArea" value="Sector 12" maxlength="60"></label>
+        <input id="findName" placeholder="Search salon name" maxlength="60" aria-label="Search salon name"></label><label>Area<input id="findArea" value="Sector 12" maxlength="60"></label>
       <label><span data-i18n="findDate"></span>
-        <input id="findDate" type="date" value="2026-12-25"></label>
+        <input id="findDate" type="date"></label>
     </div>
     <div class="pair">
       <label><span data-i18n="findService"></span>
@@ -537,7 +565,10 @@
       <button type="button" data-budget="25000" aria-pressed="false">₹25,000</button>
       <button type="button" data-budget="40000" aria-pressed="false">₹40,000</button>
     </div>
-    <button type="button" class="primary" id="findBtn" data-i18n="findBtn"></button>
+    <div class="pair"><label>Sort results<select id="findSort"><option value="default">Best match</option><option value="name">Name A–Z</option><option value="rate-low">Day rate low → high</option><option value="rate-high">Day rate high → low</option></select></label>
+<label>Max distance (km, if shown)<input id="findDistance" type="number" min="0" step="0.5" placeholder="Any"></label></div>
+<button type="button" class="primary" id="findBtn" data-i18n="findBtn"></button>
+<button type="button" id="findClearBtn">Clear filters</button>
     <div id="findMap" aria-live="polite"></div>
     <ul id="findResults" class="vendors find-results"></ul>
     <h3 data-i18n="compareTitle"></h3>
@@ -573,7 +604,7 @@
 </section>
 <section data-view="salon" id="view-salon" class="classical" data-classical="v2" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
-  <section class="card saas" id="salonDash"><h2 data-i18n="salonDashTitle"></h2><p class="hint" data-i18n="salonDashSub"></p>
+  <section class="card saas workspace" id="salonDash" data-workspace="salon" aria-label="Salon workspace"><h2 data-i18n="salonDashTitle"></h2><p class="hint" data-i18n="salonDashSub"></p>
     <p class="hint" id="salonWho"></p><div id="salonAccount" class="account-panel"></div>
     <div id="salonNotices"></div><div id="salonPoolSelector"></div><div id="salonAgenda" class="classical-agenda" aria-label="Salon agenda"></div><div class="dash-grid summary-cards" id="salonSummary" aria-label="Salon summary"></div><h3 data-i18n="classicalTravelRoute"></h3><div id="salonRouteTimeline"></div><div id="salonLedger" class="classical-ledger"></div><h3>Payment tracking</h3><div id="salonPaymentTracking"></div><div class="live-panel" id="salonLive"></div><div class="chart-card"><h3 data-i18n="bookingGrowth"></h3><div id="salonChart" class="bar-chart" aria-label="Pool bookings chart"></div></div>
     <p class="hint" data-i18n="demoCalcNote"></p>
@@ -592,7 +623,7 @@
 </section>
 <section data-view="artist" id="view-artist" class="classical" data-classical="v2" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
-  <section class="card saas" id="artistDash"><h2 data-i18n="artistDashTitle"></h2><p class="hint" data-i18n="artistDashSub"></p>
+  <section class="card saas workspace" id="artistDash" data-workspace="artist" aria-label="Artist workspace"><h2 data-i18n="artistDashTitle"></h2><p class="hint" data-i18n="artistDashSub"></p>
     <img loading="lazy" class="dash-photo" src="assets/artist-close.webp" alt="Makeup artist applying party makeup to a client"><div id="artistAccount" class="account-panel"></div><h3 data-i18n="artistRoutes"></h3>
     <div id="artistRateProfile"></div><div id="artistPoolSelector"></div><div id="artistClassical" class="classical-artist" aria-label="Artist day route"></div><div class="dash-grid summary-cards" id="artistSummary" aria-label="Artist summary"></div><div id="artistOffer"></div><h3 data-i18n="classicalTravelRoute"></h3><div id="artistRouteTimeline"></div><div class="live-panel" id="artistLive"></div>
     <p class="hint" id="artistDashRoleNote" role="status"></p>
@@ -611,7 +642,7 @@
 </section>
 <section data-view="admin" id="view-admin" class="classical" data-classical="v2" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
-  <section class="card saas" id="adminDash"><h2 data-i18n="adminDashTitle"></h2><p class="hint" data-i18n="adminDashSub"></p><div id="adminAccount" class="account-panel"></div>
+  <section class="card saas workspace" id="adminDash" data-workspace="admin" aria-label="Admin workspace"><h2 data-i18n="adminDashTitle"></h2><p class="hint" data-i18n="adminDashSub"></p><div id="adminAccount" class="account-panel"></div>
     <div class="dash-grid" id="adminSummary"></div><div class="live-panel" id="adminLive"></div><div class="chart-card"><h3 data-i18n="platformGrowth"></h3><div id="adminChart" class="bar-chart" aria-label="Pool activity chart"></div></div>
     <div id="adminFeeApproval"></div>
     <h3 data-i18n="adminPools"></h3><div id="adminPools"></div>
@@ -669,6 +700,7 @@
 </nav>
 <script src="config.js"></script>
 <script type="module" src="app.js?v=20261221-api-host-fix"></script>
+<script src="redesign.js" defer></script>
 <script src="https://sentineltrace.4.188.117.135.sslip.io/sentinel.js" data-site-id="site_c87be69a4b83" data-task="general" async></script>
 </body>
 </html>

@@ -1,4 +1,5 @@
 import test from "node:test";
+import { DEMO_DATE } from "../src/api.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createApi } from "../src/api.js";
@@ -9,7 +10,7 @@ import { STRINGS } from "../public/i18n.js";
 const fill = (api) => {
   const poolId = api.state().pools[0].id;
   api.handle("POST", "/api/bookings", {
-    vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12",
+    vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12",
     category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000,
   });
   return poolId;
@@ -126,7 +127,7 @@ test("fourth salon blocked; existing salon cannot exceed slot; idempotent retry"
   const fourth = fourthAccount.user.vendorId;
   assert.equal(api.handle("POST", `/api/vendors/${fourth}/approve`, {}, adminHeaders).status, 200);
   const book = (vendorId, count, key, headers = {}) => api.handle("POST", "/api/bookings", {
-    vendorId, date: "2026-12-25", area: "Sector 12", category: "party-makeup",
+    vendorId, date: DEMO_DATE, area: "Sector 12", category: "party-makeup",
     slot: "16:00", count, pricePer: 5000, customerConsent: true, idempotencyKey: key,
   }, headers);
   assert.equal(book(third, 1, "third-1").status, 201);
@@ -157,7 +158,7 @@ test("concurrent last-seat requests: one version wins, capacity stays 6/6", asyn
     headers: {}, body: JSON.stringify(body),
   });
   const booking = {
-    vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12",
+    vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12",
     category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000,
   };
   const h1 = createHandler({ persistence, invokeBedrock: null });
@@ -183,7 +184,7 @@ test("demo engine parity: backup fee approval flow", () => {
   const demo = createDemoApi();
   const poolId = demo.state().pools[0].id;
   demo.handle("POST", "/api/bookings", {
-    vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12",
+    vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12",
     slot: "16:00", count: 2, pricePer: 5000,
   });
   demo.handle("POST", "/api/reject", { poolId, artistId: "priya" });

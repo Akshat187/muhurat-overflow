@@ -92,8 +92,14 @@ export function markPoolUnfilled(store, pool, reason, now = new Date()) {
   pushTrace(store, "pool_unfilled", { pool: pool.id, reason });
   return pool.assignment;
 }
+export function demoDate(now = new Date()) {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 14));
+  const future = d.toISOString().slice(0, 10);
+  return future > "2026-12-25" ? future : "2026-12-25";
+}
 export function defaultAvailability() {
-  return { priya: { "2026-12-25": [...DEMO_SLOTS] }, neha: { "2026-12-25": [...DEMO_SLOTS] } };
+  const date = demoDate();
+  return { priya: { [date]: [...DEMO_SLOTS] }, neha: { [date]: [...DEMO_SLOTS] } };
 }
 export class RuleError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 

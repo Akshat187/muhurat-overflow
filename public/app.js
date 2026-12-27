@@ -631,14 +631,14 @@ function paymentTrackingHtml(state, p, salonId, fee, myShare) {
       : `<p class="hint">Gateway payment disabled — keys pending; SIMULATED only — no money moved, no settlement.</p>`);
 }
 function availabilityCalendarHtml(state, artist, pools) {
-  const base = pools[0]?.date || "2026-12-25";
+  const base = pools[0]?.date || state.demoDate;
   const [y, mo] = base.split("-").map(Number);
   const days = new Date(y, mo, 0).getDate();
   const first = (new Date(y, mo - 1, 1).getDay() + 6) % 7;
   const cells = Array.from({ length: first }, () => "<span class=\"cal-empty\"></span>").join("") +
     Array.from({ length: days }, (_, i) => {
       const date = `${y}-${String(mo).padStart(2, "0")}-${String(i + 1).padStart(2, "0")}`;
-      const slots = state.availability?.[artist.id]?.[date] || (artist.demo && date === "2026-12-25" ? ["10:00", "13:00", "16:00"] : []);
+      const slots = state.availability?.[artist.id]?.[date] || (artist.demo && date === state.demoDate ? ["10:00", "13:00", "16:00"] : []);
       const pool = pools.find((x) => x.date === date && x.assignment?.artist?.id === artist.id);
       const status = pool?.status === "confirmed" ? "confirmed" : pool?.assignment ? "reserved" : slots.length ? "available" : "unavailable";
       return `<span class="cal-day ${status}" title="${date}: ${status}${slots.length ? " " + slots.join(", ") : ""}"><b>${i + 1}</b><small>${status}</small></span>`;
@@ -941,7 +941,7 @@ function renderDashboards(state) {
     .filter((artist) => !currentUser || currentUser.role === "admin" || artist.id === currentUser.id || artist.demo);
   const calEl = $("#artistCalendar"); if (calEl) calEl.innerHTML = visibleArtists.map((artist) => availabilityCalendarHtml(state, artist, pools)).join("");
   $("#artistAvailability").innerHTML = visibleArtists.map((artist) => {
-    const date = artist.demo ? "2026-12-25" : "2026-12-27";
+    const date = artist.demo ? state.demoDate : new Date(Date.now()+14*864e5).toISOString().slice(0,10);
     const slots = avail[artist.id]?.[date] || (artist.demo ? ["10:00", "13:00", "16:00"] : []);
     const canEdit = canActAsArtist(artist.id);
     return `<div class="avail-row"><b>${esc(artist.name)}</b>${canEdit ? "" : ` <span class="status-badge pending">🔒 Artist only</span>`}<label class="hint">Date <input type="date" data-avail-date="${esc(artist.id)}" value="${date}" ${canEdit ? "" : "disabled"}></label><div class="avail-slots">${["10:00", "13:00", "16:00"].map((slot) =>
@@ -1157,7 +1157,7 @@ function poolLink() {
   const u = new URL(location.href);
   const openSlot = (pool?.openSlots || [])[0] || "16:00";
   u.hash = "pool";
-  u.search = new URLSearchParams({ area: (pool?.area || "Sector 12").replace(/\s+/g, "-"), date: pool?.date || "2026-12-25", slot: openSlot, count: String(Math.min(2, Math.max(1, pool?.seatsLeft ?? 2))), session: demoSession }).toString();
+  u.search = new URLSearchParams({ area: (pool?.area || "Sector 12").replace(/\s+/g, "-"), date: pool?.date || state?.demoDate || new Date(Date.now()+14*864e5).toISOString().slice(0,10), slot: openSlot, count: String(Math.min(2, Math.max(1, pool?.seatsLeft ?? 2))), session: demoSession }).toString();
   return u.toString();
 }
 $("#copyPoolLinkBtn").onclick = async () => {
@@ -1450,7 +1450,7 @@ document.querySelectorAll("[data-pool-mode]").forEach((b) => b.onclick = () => {
   $("#withoutPoolPanel").hidden = !without;
   $("#withPoolText").hidden = without;
 });
-// Shareable pool link prefill: ?area=Sector-12&date=2026-12-25&slot=16:00&count=2&session=<uuid>
+// Shareable pool link prefill: ?area=Sector-12&date=<demo-date>&slot=16:00&count=2&session=<uuid>
 (() => {
   const form = $("#form"); if (!form) return;
   const area = (urlParams.get("area") || "").replace(/-/g, " ").trim().slice(0, 60);

@@ -2,6 +2,7 @@
 // STORAGE_MODE snapshot|dual|entity. No AWS account is touched here;
 // Lambda persistence is an in-memory fake implementing the same interface.
 import assert from "node:assert/strict";
+import { DEMO_DATE } from "../src/api.js";
 import test from "node:test";
 import { createApi } from "../src/api.js";
 import { createHandler } from "../src/lambda.js";
@@ -13,10 +14,10 @@ function richStore() {
   const api = createApi({ mode: "test", scope: "production", env: {} });
   api.handle("POST", "/api/seed", {}, {});
   api.handle("POST", "/api/bookings",
-    { vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12",
+    { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12",
       category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 }, {});
   api.handle("POST", "/api/accept",
-    { poolId: "2026-12-25|sector 12|party-makeup", artistId: "priya" }, {});
+    { poolId: `${DEMO_DATE}|sector 12|party-makeup`, artistId: "priya" }, {});
   const salon = api.handle("POST", "/api/auth/register",
     { role: "salon", name: "Test Salon Owner", email: "salon@example.invalid",
       phone: "9811111111", password: "test-password-1", area: "Sector 12",
@@ -29,13 +30,13 @@ function richStore() {
       proofLink: "https://www.instagram.com/test-artist" }, {});
   const store = api.store;
   store.vendors.get(artist.body.user.vendorId).status = "approved";
-  store.payments.push({ id: "pay-1", poolId: "2026-12-25|sector 12|party-makeup",
+  store.payments.push({ id: "pay-1", poolId: `${DEMO_DATE}|sector 12|party-makeup`,
     vendorId: salon.body.user.vendorId, amount: 1500, amountPaise: 150000,
     currency: "INR", provider: "manual_upi", status: "paid_manual_upi",
     utr: "TESTUTR12345", createdAt: new Date().toISOString(),
     createdBy: salon.body.user.id });
   store.payouts.push({ id: "payout-1", paymentId: "pay-1",
-    poolId: "2026-12-25|sector 12|party-makeup", artistId: artist.body.user.id,
+    poolId: `${DEMO_DATE}|sector 12|party-makeup`, artistId: artist.body.user.id,
     amount: 1500, status: "pending_manual_payout", createdAt: new Date().toISOString() });
   return { api, store, salon, artist };
 }
@@ -58,7 +59,7 @@ test("V3 rows: booking SK has slot, locks, GSIs, ledger, claim, verification", (
   assert.ok(bookings.every((b) => b.GSI3PK.startsWith("VENDOR#")));
   const pool = byType(items, "POOL")[0];
   assert.equal(pool.totalBookings, 6);
-  assert.match(pool.GSI1PK, /^POOL_DATE#2026-12-25#/);
+  assert.match(pool.GSI1PK, new RegExp(`^POOL_DATE#${DEMO_DATE}#`));
   assert.equal(byType(items, "LEDGER").reduce((s, l) => s + l.feeShareInr, 0), 4500);
   assert.equal(byType(items, "ARTIST_CLAIM")[0].status, "confirmed");
   assert.ok(items.some((i) => i.PK.startsWith("EMAIL#salon@example.invalid")));

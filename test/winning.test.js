@@ -1,4 +1,5 @@
 import test from "node:test";
+import { DEMO_DATE } from "../src/api.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createApi } from "../src/api.js";
@@ -7,7 +8,7 @@ import { createDemoApi, backendLooksUnreachable } from "../public/demo-engine.js
 test("backend trace: seq + AWS service on every event, accept traced", () => {
   const api = createApi({ mode: "aws" });
   const r = api.handle("POST", "/api/bookings",
-    { vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 }, {});
+    { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 }, {});
   assert.equal(r.body.triggered, true);
   api.handle("POST", "/api/accept", { poolId: r.body.pool.id, artistId: "priya" }, {});
   const st = api.handle("GET", "/api/state").body;
@@ -37,13 +38,13 @@ test("in-browser demo engine: judges can finish 4/6 -> 6/6 -> reject -> backup",
   const parsed = demo.handle("POST", "/api/parse", { text: "25 Dec 2 extra makeup Sector 12 4pm 5000 each" }).body;
   assert.equal(parsed.slot, "16:00"); assert.equal(parsed.count, 2);
   const r = demo.handle("POST", "/api/bookings",
-    { vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12", slot: "16:00", count: 2, pricePer: 5000, idempotencyKey: "k1" }).body;
+    { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", slot: "16:00", count: 2, pricePer: 5000, idempotencyKey: "k1" }).body;
   assert.equal(r.triggered, true);
   assert.equal(r.pool.counter, 6);
   assert.deepEqual(r.pool.assignment.split.map((s) => s.feeShare), [1500, 1500, 1500]);
   assert.deepEqual(r.pool.assignment.split.map((s) => s.keeps), [8500, 8500, 8500]);
   const dup = demo.handle("POST", "/api/bookings",
-    { vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12", slot: "16:00", count: 2, pricePer: 5000, idempotencyKey: "k1" }).body;
+    { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", slot: "16:00", count: 2, pricePer: 5000, idempotencyKey: "k1" }).body;
   assert.equal(dup.duplicate, true);
   demo.handle("POST", "/api/reject", { poolId: r.pool.id, artistId: "priya" });
   st = demo.handle("GET", "/api/state").body;
@@ -63,12 +64,12 @@ test("demo engine vendor gate: pending blocked and approval needs real admin log
   assert.equal(joined.vendor.status, "pending");
   assert.equal(joined.vendor.phoneMasked, "••••••5678");
   const blocked = demo.handle("POST", "/api/bookings",
-    { vendorId: joined.vendor.id, date: "2026-12-25", area: "Sector 12", slot: "16:00", count: 2, pricePer: 5000 });
+    { vendorId: joined.vendor.id, date: DEMO_DATE, area: "Sector 12", slot: "16:00", count: 2, pricePer: 5000 });
   assert.equal(blocked.status, 422);
   assert.equal(demo.handle("POST", `/api/vendors/${joined.vendor.id}/approve`, {}).status, 401);
   assert.equal(demo.handle("POST", "/api/auth/login", { email: "x@example.com", password: "password-123" }).status, 503);
   const stillBlocked = demo.handle("POST", "/api/bookings",
-    { vendorId: joined.vendor.id, date: "2026-12-25", area: "Sector 12", slot: "16:00", count: 2, pricePer: 5000 });
+    { vendorId: joined.vendor.id, date: DEMO_DATE, area: "Sector 12", slot: "16:00", count: 2, pricePer: 5000 });
   assert.equal(stillBlocked.status, 422);
 });
 

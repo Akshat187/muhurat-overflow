@@ -1,10 +1,11 @@
 import test from "node:test";
+import { DEMO_DATE } from "../src/api.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createStore, seedDemoVendors, addBooking, respondAssignment, setAvailability, routeConflict } from "../src/rules.js";
 import { createDemoApi } from "../public/demo-engine.js";
 
-const base = { date: "2026-12-25", area: "Sector 12", category: "party-makeup", count: 2, pricePer: 5000, _today: "2026-12-20" };
+const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", count: 2, pricePer: 5000, _today: "2026-12-20" };
 function seeded() { const s = createStore(); seedDemoVendors(s); return s; }
 function pool46(s, extra = {}) {
   addBooking(s, { ...base, vendorId: "demo-salon-a", slot: "10:00", ...extra });
@@ -33,17 +34,17 @@ test("TC-05/09 accept re-checks route and throws a clear conflict", () => {
 test("TC-08 reserved availability slot cannot be removed silently", () => {
   const s = seeded(); pool46(s);
   addBooking(s, { ...base, vendorId: "demo-salon-c", slot: "16:00" });
-  assert.throws(() => setAvailability(s, "priya", "2026-12-25", ["10:00", "16:00"]),
+  assert.throws(() => setAvailability(s, "priya", DEMO_DATE, ["10:00", "16:00"]),
     /Reserved route slot cannot be removed.*Reject the route first/);
-  assert.deepEqual(s.availability.priya["2026-12-25"], ["10:00", "13:00", "16:00"]);
+  assert.deepEqual(s.availability.priya[DEMO_DATE], ["10:00", "13:00", "16:00"]);
 });
 
 test("TC-05/08 demo engine mirrors route + reserved guards", () => {
   const demo = createDemoApi();
-  const tight = demo.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", slot: "16:00", startTime: "15:30", count: 2, pricePer: 5000, date: "2026-12-25", area: "Sector 12", durationMins: 90, travelMins: 8 });
+  const tight = demo.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", slot: "16:00", startTime: "15:30", count: 2, pricePer: 5000, date: DEMO_DATE, area: "Sector 12", durationMins: 90, travelMins: 8 });
   assert.equal(tight.status, 422); assert.match(tight.body.message, /Route too tight/);
-  assert.equal(demo.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", slot: "16:00", count: 2, pricePer: 5000, date: "2026-12-25", area: "Sector 12" }).status, 201);
-  const blocked = demo.handle("POST", "/api/availability", { artistId: "priya", date: "2026-12-25", slots: ["10:00", "16:00"] });
+  assert.equal(demo.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", slot: "16:00", count: 2, pricePer: 5000, date: DEMO_DATE, area: "Sector 12" }).status, 201);
+  const blocked = demo.handle("POST", "/api/availability", { artistId: "priya", date: DEMO_DATE, slots: ["10:00", "16:00"] });
   assert.equal(blocked.status, 422); assert.equal(blocked.body.error, "RESERVED_SLOT_LOCKED");
 });
 

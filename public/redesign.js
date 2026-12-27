@@ -1,0 +1,411 @@
+// Muhurat Overflow — COMPLETE redesign shell (27 Dec 2026, local).
+// Presentation + navigation only. Real API/auth/pooling/UPI/vault stays in
+// app.js; every existing element ID and handler is preserved and reused.
+(function () {
+  "use strict";
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
+
+  /* ---- show / hide password ---- */
+  $$('input[type="password"]').forEach(function (inp) {
+    if (inp.name === "bootstrapSecret") return;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "show-password"; b.textContent = "Show password";
+    b.setAttribute("aria-pressed", "false");
+    b.onclick = function () {
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      b.textContent = show ? "Hide password" : "Show password";
+      b.setAttribute("aria-pressed", String(show));
+    };
+    inp.insertAdjacentElement("afterend", b);
+  });
+
+  /* ---- pooling demo Start / Reset (illustrative, not-confirmed) ---- */
+  const start = $("#demoStartBtn"), reset = $("#demoResetBtn"), dots = $("#demoFlowDots"),
+    msg = $("#demoFlowMsg"), count = $("#storyCount");
+  let timer = null;
+  function setDots(n) {
+    if (dots) [...dots.children].forEach((d, i) => d.classList.toggle("on", i < n));
+    if (count) count.textContent = n + "/6";
+  }
+  if (start) start.onclick = function () {
+    clearTimeout(timer); let n = 0; setDots(0);
+    if (msg) msg.textContent = "Adding extra bookings: Salon A, Salon B, Salon C…";
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setDots(6);
+      if (msg) msg.textContent = "6/6 pooled (static). Artist route check next — not auto-confirmed.";
+      return;
+    }
+    const step = function () {
+      n++; setDots(n);
+      if (n < 6) timer = setTimeout(step, 450);
+      else if (msg) msg.textContent = "6/6 pooled. Next: artist availability + route check. Not confirmed until artist accepts and admin locks the pool.";
+    };
+    timer = setTimeout(step, 300);
+  };
+  if (reset) reset.onclick = function () {
+    clearTimeout(timer); setDots(0);
+    if (msg) msg.textContent = "Demo reset. Example only: ₹4,500 artist fee = ₹1,500 per salon. Manual UPI, no escrow.";
+  };
+
+  /* ---- landing route map: same keyless Google embed style as live app.
+         Sample Hyderabad areas only; real route pins come from the pool. ---- */
+  const landingMap = $("#landingRouteMap");
+  if (landingMap && !landingMap.children.length) {
+    const f = document.createElement("iframe");
+    f.title = "Sample route map: Banjara Hills to Jubilee Hills to Madhapur, Hyderabad";
+    f.loading = "lazy"; f.referrerPolicy = "no-referrer-when-downgrade";
+    f.src = "https://www.google.com/maps?saddr=Banjara+Hills,+Hyderabad&daddr=Jubilee+Hills,+Hyderabad+to:Madhapur,+Hyderabad&output=embed";
+    const fb=document.createElement("img");fb.className="map-fallback";fb.src="assets/route-map-real.png";fb.alt="Real map of Hyderabad with sample route pins A, B and C";landingMap.appendChild(fb);
+    landingMap.appendChild(f);
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.textContent = "Sample areas for illustration. Your real route map uses verified salon locations only — unknown location gets no fake pin.";
+    landingMap.appendChild(note);
+  }
+
+  /* ---- find salons: name search, sort, distance, clear (real results) ---- */
+  const findName = $("#findName"), results = $("#findResults"), findMsg = $("#findMsg"),
+    sortSel = $("#findSort"), distInput = $("#findDistance"), clearBtn = $("#findClearBtn");
+  function applyFindFilters() {
+    if (!results) return;
+    const q = (findName?.value || "").trim().toLowerCase();
+    const maxKm = parseFloat(distInput?.value || "");
+    let visible = 0;
+    $$(":scope > li", results).forEach(function (li) {
+      const text = li.textContent.toLowerCase();
+      const kmMatch = text.match(/([\d.]+)\s*km/);
+      const km = kmMatch ? parseFloat(kmMatch[1]) : null;
+      const show = (!q || text.includes(q)) && (Number.isNaN(maxKm) || km === null || km <= maxKm);
+      li.hidden = !show; if (show) visible++;
+    });
+    if (findMsg && (q || !Number.isNaN(maxKm)))
+      findMsg.textContent = visible ? visible + " salon(s) match your filters."
+        : "No salon matches. Clear filters to see all results.";
+  }
+  if (findName) findName.addEventListener("input", applyFindFilters);
+  if (distInput) distInput.addEventListener("input", applyFindFilters);
+  if (sortSel && results) sortSel.addEventListener("change", function () {
+    const rate = (li) => { const m = li.textContent.replace(/,/g, "").match(/₹\s*(\d+)/); return m ? +m[1] : Infinity; };
+    const items = $$(":scope > li", results);
+    if (sortSel.value === "name") items.sort((a, b) => a.textContent.localeCompare(b.textContent));
+    else if (sortSel.value === "rate-low") items.sort((a, b) => rate(a) - rate(b));
+    else if (sortSel.value === "rate-high") items.sort((a, b) => rate(b) - rate(a));
+    items.forEach((li) => results.appendChild(li));
+    applyFindFilters();
+  });
+  if (clearBtn) clearBtn.onclick = function () {
+    if (findName) findName.value = "";
+    if (distInput) distInput.value = "";
+    if (sortSel) sortSel.value = "default";
+    applyFindFilters();
+    if (findMsg) findMsg.textContent = "Filters cleared.";
+  };
+
+  /* ---- OTP resend countdown (UI mirror; server rate limit is truth) ---- */
+  const otpBtn = $("#otpRequestBtn");
+  if (otpBtn) otpBtn.addEventListener("click", function () {
+    if (otpBtn.disabled) return;
+    let s = 30; const old = otpBtn.textContent;
+    const tick = function () {
+      if (s <= 0) { otpBtn.disabled = false; otpBtn.textContent = old; return; }
+      otpBtn.disabled = true; otpBtn.textContent = "Resend OTP in " + s + "s"; s--;
+      setTimeout(tick, 1000);
+    };
+    setTimeout(tick, 600);
+  });
+
+  /* ---- register 4-step wizard over the SAME form/fields/submit ---- */
+  const regForm = $("#registerForm");
+  if (regForm && !regForm.dataset.wizard) {
+    regForm.dataset.wizard = "1";
+    const stepsDef = [
+      ["1 · Basic", ["name", "email", "phone", "area", "shopName"]],
+      ["2 · Profile & proof", ["proofLink", "artistCategory", "experienceYears", "languages", "specialisations", "whatsappOptIn"]],
+      ["3 · Capacity", ["guestMinutes", "bridalMinutes", "guestsPerHour", "maxGuestsPerDay", "teamSize", "areasCovered"]],
+      ["4 · Pricing & review", ["dayRate", "perGuestPrice", "bridalPrice", "password"]],
+    ];
+    const progress = $(".register-progress", regForm);
+    const roleCards = $(".auth-role-cards", regForm);
+    const roleSelect = $("#registerRole");
+    const submitBtn = $('button[type="submit"]', regForm);
+    const hintParas = $$(":scope > p.hint", regForm);
+    const fieldsets = stepsDef.map(function ([title, names], i) {
+      const fs = document.createElement("fieldset");
+      fs.className = "wiz-step"; fs.dataset.step = i;
+      const legend = document.createElement("legend"); legend.textContent = title;
+      fs.appendChild(legend);
+      if (i === 0 && roleCards) fs.appendChild(roleCards);
+      if (i === 0 && roleSelect) fs.appendChild(roleSelect);
+      names.forEach(function (name) {
+        const input = regForm.elements[name];
+        const label = input && input.closest("label");
+        if (label) fs.appendChild(label);
+      });
+      if (i === 3) {
+        const review = document.createElement("div");
+        review.className = "review-summary"; review.id = "registerReview";
+        review.setAttribute("aria-label", "Review your details");
+        fs.appendChild(review);
+        if (submitBtn) fs.appendChild(submitBtn);
+      }
+      const err = document.createElement("p");
+      err.className = "wiz-error"; err.setAttribute("role", "alert");
+      fs.appendChild(err);
+      const nav = document.createElement("div"); nav.className = "wiz-nav";
+      if (i > 0) {
+        const back = document.createElement("button");
+        back.type = "button"; back.textContent = "Back";
+        back.onclick = () => showStep(i - 1);
+        nav.appendChild(back);
+      }
+      if (i < 3) {
+        const next = document.createElement("button");
+        next.type = "button"; next.className = "primary"; next.textContent = "Continue";
+        next.onclick = function () { if (validateStep(i)) showStep(i + 1); };
+        nav.appendChild(next);
+      }
+      fs.appendChild(nav);
+      return fs;
+    });
+    // insert fieldsets after progress, keep hint paragraphs visible at end
+    let anchor = progress;
+    fieldsets.forEach(function (fs) { anchor.insertAdjacentElement("afterend", fs); anchor = fs; });
+    $$(".pair", regForm).forEach((p) => { if (!p.children.length) p.remove(); });
+    hintParas.forEach((p) => regForm.appendChild(p));
+
+    function validateStep(i) {
+      const fs = fieldsets[i], err = $(".wiz-error", fs);
+      const bad = $$("input,select,textarea", fs).find((el) =>
+        el.required && !el.disabled && (el.type === "checkbox" ? !el.checked : !String(el.value).trim()));
+      if (bad) {
+        err.textContent = "Please fill the required fields in this step first.";
+        bad.focus(); return false;
+      }
+      const email = regForm.elements.email;
+      if (i === 0 && email && email.value && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value)) {
+        err.textContent = "Please enter a valid email address."; email.focus(); return false;
+      }
+      err.textContent = ""; return true;
+    }
+    function fillReview() {
+      const review = $("#registerReview"); if (!review) return;
+      const v = (n) => (regForm.elements[n]?.value || "").trim();
+      const phone = v("phone");
+      const rows = [
+        ["I am a", v("role") === "artist" ? "Freelance Artist" : "Salon"],
+        ["Name", v("name") || "—"], ["Email", v("email") || "—"],
+        ["Mobile", phone ? "••••••" + phone.slice(-4) : "—"],
+        ["Area", v("area") || "—"], ["Shop / artist name", v("shopName") || "—"],
+        ["Proof link", v("proofLink") || "Not given yet"],
+        ["Day rate (set by you)", v("dayRate") ? "₹" + v("dayRate") : "Not set"],
+      ];
+      review.innerHTML = "<h3>Review before creating account</h3>" + rows.map(
+        ([k, val]) => `<div><span>${k}</span><b></b></div>`).join("") +
+        '<p class="hint">Account starts Pending until admin proof review. Proof of work required, certificate not required.</p>';
+      $$("b", review).forEach((b, i) => { b.textContent = rows[i][1]; });
+    }
+    function showStep(i) {
+      fieldsets.forEach((fs, j) => { fs.hidden = j !== i; });
+      if (progress) [...progress.children].forEach((li, j) => {
+        li.classList.toggle("on", j === i);
+        li.classList.toggle("done", j < i);
+      });
+      if (i === 3) fillReview();
+      const first = $("input,select,textarea,button", fieldsets[i]);
+      if (first) first.focus({ preventScroll: true });
+    }
+    showStep(0);
+  }
+
+  /* ---- workspace shells: sidebar + next-action over real dashboards ---- */
+  const WORKSPACES = {
+    salonDash: ["Salon workspace", [
+      ["Overview", "salonSummary"], ["Agenda", "salonAgenda"], ["Route map", "salonRouteTimeline"],
+      ["Payments", "salonPaymentTracking"], ["Pool status", "salonPoolStatus"],
+      ["Bookings", "salonBookings"], ["History", "salonHistory"]]],
+    artistDash: ["Artist workspace", [
+      ["Overview", "artistSummary"], ["My profile", "artistRateProfile"], ["Route map", "artistRouteTimeline"],
+      ["Offer", "artistOffer"], ["Commitments", "artistCommitments"], ["Availability", "artistCalendar"]]],
+    adminDash: ["Admin workspace", [
+      ["Overview", "adminSummary"], ["Pools", "adminPools"], ["Vendors & Reveal", "adminVerify"],
+      ["Waitlist", "adminWaitlist"], ["Payments", "adminPayments"], ["Operations", "adminNotifications"],
+      ["Monitoring", "adminMonitoring"], ["Audit", "adminAudit"]]],
+  };
+  Object.entries(WORKSPACES).forEach(function ([dashId, [label, links]]) {
+    const dash = document.getElementById(dashId);
+    if (!dash || dash.dataset.shell) return;
+    dash.dataset.shell = "1";
+    const main = document.createElement("div"); main.className = "ws-main";
+    [...dash.children].forEach((child) => main.appendChild(child));
+    const sidebar = document.createElement("aside"); sidebar.className = "ws-sidebar";
+    sidebar.innerHTML = `<p class="ws-brand">Muhurat Overflow</p><p class="ws-role">${label}</p>`;
+    const nav = document.createElement("nav"); nav.setAttribute("aria-label", label);
+    links.forEach(function ([text, targetId], i) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = text; if (i === 0) b.className = "on";
+      b.onclick = function () {
+        $$("button", nav).forEach((x) => x.classList.toggle("on", x === b));
+        dash.classList.remove("drawer-open");
+        const scrim = $(".ws-scrim"); if (scrim) scrim.remove();
+        const target = document.getElementById(targetId);
+        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      };
+      nav.appendChild(b);
+    });
+    sidebar.appendChild(nav);
+    const next = document.createElement("div"); next.className = "ws-next-action";
+    next.innerHTML = `<b>Your next action</b><p data-next-text>Loading your real workspace…</p>`;
+    const menuBtn = document.createElement("button");
+    menuBtn.type = "button"; menuBtn.className = "ws-menu-btn"; menuBtn.textContent = "☰ Menu";
+    menuBtn.setAttribute("aria-expanded", "false");
+    menuBtn.onclick = function () {
+      const open = dash.classList.toggle("drawer-open");
+      menuBtn.setAttribute("aria-expanded", String(open));
+      $(".ws-scrim")?.remove();
+      if (open) {
+        const scrim = document.createElement("div"); scrim.className = "ws-scrim";
+        scrim.onclick = () => { dash.classList.remove("drawer-open"); scrim.remove(); };
+        document.body.appendChild(scrim);
+      }
+    };
+    dash.append(sidebar, menuBtn, next, main);
+
+    // Next-action text derives from the real rendered summary (no invented data)
+    const summaryId = links[0][1];
+    const updateNext = function () {
+      const summary = document.getElementById(summaryId);
+      const textEl = $("[data-next-text]", next);
+      if (!summary || !textEl) return;
+      const cards = $$(".dash-card", summary).map((c) => [...c.children].map((x) => x.textContent.trim()).join(" ").replace(/\s+/g, " ").trim());
+      const first = (cards.length ? cards.join(" · ") : summary.textContent.replace(/\s+/g, " ").trim()).slice(0, 200);
+      textEl.textContent = first
+        ? first + " — check the sections below for what needs you."
+        : "Open Overview below. Pending items, pool status and payments appear here from your real account.";
+    };
+    updateNext();
+    const summaryEl = document.getElementById(summaryId);
+    if (summaryEl) new MutationObserver(updateNext).observe(summaryEl, { childList: true, subtree: true, characterData: true });
+  });
+
+  /* ---- FINAL CORRECTION P0/P1 ---- */
+  // Blank section fix: reveal content must never stay hidden
+  const showReveals = () => $$(".reveal").forEach((el) => el.classList.add("in", "visible"));
+  showReveals(); setTimeout(showReveals, 600);
+
+  // Stale demo dates -> dynamic future sample date (labelled sample)
+  function futureDate(days) { const d = new Date(); d.setDate(d.getDate() + days); return d.toISOString().slice(0, 10); }
+  ["dateInput", "findDate"].forEach(function (id) {
+    const el = document.getElementById(id);
+    if (el && (!el.value || el.value <= new Date().toISOString().slice(0, 10))) el.value = futureDate(14);
+  });
+  const chat = $("#chat");
+  if (chat && /25 Dec/.test(chat.value)) chat.value = chat.value.replace("25 Dec", "Sample date");
+
+  // Role consistency: drawer/menu/bottom always match active role
+  function syncRole() {
+    const roleName = document.body.dataset.role || "";
+    $$(".workspace").forEach(function (dash) {
+      const mine = dash.dataset.workspace;
+      const btn = $(".ws-menu-btn", dash);
+      if (btn) btn.textContent = "☰ " + mine[0].toUpperCase() + mine.slice(1) + " menu";
+      if (roleName && mine !== roleName) { dash.classList.remove("drawer-open"); }
+      dash.dataset.roleMatch = !roleName || mine === roleName ? "1" : "0";
+    });
+    const profile = $('[data-bottom="profile"]');
+    if (profile && roleName) profile.textContent = roleName[0].toUpperCase() + roleName.slice(1);
+    // If a workspace view is open that does not match the signed/demo role, go to correct one
+    if (["salon", "artist", "admin"].includes(roleName)) {
+      ["salon", "artist", "admin"].forEach(function (r) {
+        const view = document.getElementById("view-" + r);
+        if (view && !view.hidden && r !== roleName && location.hash === "#" + r) location.hash = "#" + roleName;
+      });
+    }
+  }
+  syncRole();
+  new MutationObserver(syncRole).observe(document.body, { attributes: true, attributeFilter: ["data-role"] });
+  window.addEventListener("hashchange", () => setTimeout(syncRole, 50));
+  document.addEventListener("click", () => setTimeout(syncRole, 80));
+
+  // Pooling demo complete sequence + reject/backup
+  const stages = $$("#demoStages li");
+  function setStage(name) { stages.forEach((li) => li.classList.toggle("on", li.dataset.stage === name)); }
+  const rejectBtn = $("#demoRejectBtn");
+  if (rejectBtn) rejectBtn.onclick = function () {
+    setStage("match");
+    if (msg) msg.textContent = "Artist rejects → backup artist is offered the same route. If backup fee is higher, salons must approve the extra fee first. If no backup, pool is released and verified manual UPI is refund-pending. Never auto-confirmed.";
+  };
+  if (start) {
+    const oldStart = start.onclick;
+    start.onclick = function () {
+      setStage("collecting"); if (oldStart) oldStart();
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const seq = [["ready", "6/6 collected — Ready for approval, not confirmed. Salon A 2 + Salon B 2 + Salon C 2."],
+        ["match", "Artist match: availability, capacity, team and service area checked."],
+        ["route", "Route generated: 10 AM Salon A → travel+buffer → 1 PM Salon B → travel+buffer → 4 PM Salon C."],
+        ["fee", "Fee split example: ₹4,500 artist fee ÷ 3 salons = ₹1,500 per salon (₹750 per booking). Manual UPI, no escrow."],
+        ["confirmed", "Confirmed only after artist accepts AND admin locks the pool. Until then: Ready for approval."]];
+      seq.forEach(function ([stage, text], i) {
+        setTimeout(function () { setStage(stage); if (msg) msg.textContent = text; }, reduced ? 0 : 2900 + i * 900);
+      });
+    };
+  }
+  if (reset) { const oldReset = reset.onclick; reset.onclick = function () { setStage("collecting"); if (oldReset) oldReset(); }; }
+
+  // Salon result cards: View Profile action (no fake ratings/prices added)
+  if (results) {
+    const enhance = function () {
+      $$(":scope > li", results).forEach(function (li) {
+        if ($(".view-profile", li)) return;
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "view-profile"; b.textContent = "View profile";
+        b.onclick = function () {
+          li.scrollIntoView({ behavior: "smooth", block: "center" });
+          if (findMsg) findMsg.textContent = "Profile details are in this card: area, distance/availability and verification as returned by the API. Shortlist to compare. No ratings are shown unless real reviews exist.";
+        };
+        li.appendChild(b);
+      });
+    };
+    enhance(); new MutationObserver(enhance).observe(results, { childList: true });
+  }
+
+  // Artist today panel + admin ops panel (navigation to real sections)
+  function addPanel(dashId, cls, title, items) {
+    const dash = document.getElementById(dashId); if (!dash || $("." + cls, dash)) return;
+    const main = $(".ws-main", dash) || dash;
+    const panel = document.createElement("section"); panel.className = cls;
+    panel.innerHTML = "<h3>" + title + "</h3>";
+    const grid = document.createElement("div"); grid.className = "ops-grid";
+    items.forEach(function ([label, target]) {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+      b.onclick = () => document.getElementById(target)?.scrollIntoView({ behavior: "smooth" });
+      grid.appendChild(b);
+    });
+    panel.appendChild(grid); main.prepend(panel);
+  }
+  addPanel("artistDash", "artist-today-panel", "Today first: next appointment, route stops, accept/reject",
+    [["Today's route & stops", "artistRouteTimeline"], ["Accept / reject offer", "artistOffer"],
+     ["Availability & conflicts", "artistCalendar"], ["Commitments", "artistCommitments"]]);
+  addPanel("adminDash", "admin-ops-panel", "Action required: approvals · conflicts · payments · audit · health",
+    [["Vendor approval queue + Reveal", "adminVerify"], ["Pools & route conflicts", "adminPools"],
+     ["Payment reconciliation (UTR)", "adminPayments"], ["Cancellations / notifications", "adminNotifications"],
+     ["System health", "adminMonitoring"], ["Audit log", "adminAudit"]]);
+
+  // Registration verification states + save draft (no password saved)
+  if (regForm && !$(".verify-states", regForm)) {
+    const box = document.createElement("section"); box.className = "verify-states";
+    box.innerHTML = "<h3>After you submit</h3><ol><li>Submitted</li><li>Pending verification (proof review)</li><li>Approved</li><li>Rejected — reason shown, fix and reapply</li></ol><p>Proof link: Instagram/Maps work link, https only. No file upload in pilot, so no file-size limit. Save draft keeps non-password fields on this device only.</p>";
+    const save = document.createElement("button"); save.type = "button"; save.textContent = "Save draft on this device";
+    save.onclick = function () {
+      const data = {}; new FormData(regForm).forEach((v, k) => { if (k !== "password") data[k] = v; });
+      localStorage.setItem("muhurat-register-draft", JSON.stringify(data));
+      save.textContent = "Draft saved (password not saved)";
+    };
+    box.appendChild(save); regForm.appendChild(box);
+    try {
+      const draft = JSON.parse(localStorage.getItem("muhurat-register-draft") || "null");
+      if (draft) Object.entries(draft).forEach(([k, v]) => { if (regForm.elements[k] && k !== "password") regForm.elements[k].value = v; });
+    } catch (e) { /* ignore bad draft */ }
+  }
+})();

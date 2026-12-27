@@ -1,4 +1,5 @@
 import test from "node:test";
+import { DEMO_DATE } from "../src/api.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chooseSnapshotScope, createHandler, sessionKey } from "../src/lambda.js";
@@ -66,7 +67,7 @@ test("cross-session: salon in browser A is visible and approvable by admin in br
 
 test("demo pools remain isolated between browsers and do not pollute production", async () => {
   const { call } = harness();
-  const add = { vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 };
+  const add = { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 };
   const a = await call("POST", "/api/bookings", add, { "x-demo-session": A });
   assert.equal(a.body.state.pools[0].counter, 6);
   const b = await call("GET", "/api/state", null, { "x-demo-session": B });

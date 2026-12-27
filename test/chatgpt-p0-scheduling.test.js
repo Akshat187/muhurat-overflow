@@ -1,8 +1,9 @@
 import test from "node:test"; import assert from "node:assert/strict"; import { readFileSync } from "node:fs";
+import { DEMO_DATE } from "../src/api.js";
 import { createStore, seedDemoVendors, addBooking, routeLegs, appointmentInterval, joinVendor } from "../src/rules.js";
 import { travelMatch, travelMatchAsync } from "../src/production.js";
 import { createDemoApi } from "../public/demo-engine.js";
-const base={date:"2026-12-25",area:"Sector 12",category:"party-makeup",count:2,pricePer:5000,_today:"2026-12-20"};
+const base={date:DEMO_DATE,area:"Sector 12",category:"party-makeup",count:2,pricePer:5000,_today:"2026-12-20"};
 const seeded=()=>{const s=createStore();seedDemoVendors(s);return s;};
 test("P0 actual interval: end derived from start + count*duration",()=>{
  assert.deepEqual(appointmentInterval({slot:"10:00",startTime:"10:15",count:2,durationMins:75}),
@@ -27,7 +28,7 @@ test("P0 travelMatch uses actual start/end and async OSRM vendor coords",async()
  const a=await travelMatchAsync(s,{poolId:pool.id}, {}, fetchImpl);
  assert.match(url,/78\.4347,17\.4156;78\.4738,17\.4239/);assert.equal(a.routingSource,"osrm-road-no-traffic");assert.equal(a.legs[0].travelMins,20);});
 test("P0 demo mirror + UI actual time/buffer/coords",()=>{
- const demo=createDemoApi();const r=demo.handle("POST","/api/bookings",{vendorId:"demo-salon-c",slot:"16:00",startTime:"15:00",count:2,pricePer:5000,date:"2026-12-25",area:"Sector 12",bufferMins:30});
+ const demo=createDemoApi();const r=demo.handle("POST","/api/bookings",{vendorId:"demo-salon-c",slot:"16:00",startTime:"15:00",count:2,pricePer:5000,date:DEMO_DATE,area:"Sector 12",bufferMins:30});
  assert.equal(r.status,422);assert.match(r.body.message,/earliest possible start/);
  const html=readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
  assert.match(html,/name="startTime"/);assert.match(html,/name="bufferMins"/);assert.match(html,/name="lat"/);assert.match(html,/actual times/);});

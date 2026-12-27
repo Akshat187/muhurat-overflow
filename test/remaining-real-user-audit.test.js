@@ -1,4 +1,5 @@
 import test from "node:test";
+import { DEMO_DATE } from "../src/api.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createApi } from "../src/api.js";
@@ -12,7 +13,8 @@ import { STRINGS } from "../public/i18n.js";
 
 const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
 const appJs = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
-const base = { date: "2026-12-25", area: "Sector 12", category: "party-makeup",
+const cutoff = new Date(new Date(DEMO_DATE+"T00:00:00Z").getTime()-48*3600e3);
+const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup",
   count: 2, pricePer: 5000, _today: "2026-12-20" };
 const seeded = () => { const s = createStore(); seedDemoVendors(s); return s; };
 const auth = (r) => ({ authorization: `Bearer ${r.body.token}` });
@@ -56,13 +58,13 @@ test("customer consent: real booking and commit require it, slip has no customer
 
 test("manual UPI: exact amount, POOL reference, seat reserved, no fake QR", () => {
   const api = createApi({ env: { MANUAL_UPI_ID: "owner@okhdfcbank", MANUAL_UPI_PAYEE_NAME: "Pilot" } });
-  const poolId = "2026-12-25|sector 12|party-makeup";
-  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: "2026-12-25",
+  const poolId = `${DEMO_DATE}|sector 12|party-makeup`;
+  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: DEMO_DATE,
     area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2,
     pricePer: 5000, customerConsent: true });
   api.handle("POST", "/api/accept", { poolId, artistId: "priya" });
   const reference = manualUpiReference(poolId, "demo-salon-a");
-  assert.equal(reference, "POOL-2026-12-25-SECTOR-12-PARTY-MAKEUP-DEMO-SALON-A");
+  assert.equal(reference, `POOL-${DEMO_DATE}-SECTOR-12-PARTY-MAKEUP-DEMO-SALON-A`);
   assert.throws(() => submitManualUpiProof(api.store, null,
     { poolId, vendorId: "demo-salon-a", amount: 1500, paymentReference: "POOL-WRONG",
       utr: "UTR12345678" }, { MANUAL_UPI_ID: "owner@okhdfcbank" }),
@@ -74,7 +76,7 @@ test("manual UPI: exact amount, POOL reference, seat reserved, no fake QR", () =
   assert.equal(payment.paymentReference, reference);
   assert.equal(payment.exactAmount, 1500);
   assert.equal(payment.seatStatus, "reserved_pending_admin_verification");
-  assert.equal(payment.verificationDeadlineAt, "2026-12-23T00:00:00.000Z");
+  assert.equal(payment.verificationDeadlineAt, cutoff.toISOString());
   assert.match(payment.message, /Submitted — seat reserved pending admin verification/);
   assert.match(payment.message, /refund-pending/);
   assert.equal(providerStatus({}).manualUpi.qrAvailable, false);
@@ -86,15 +88,15 @@ test("manual UPI: exact amount, POOL reference, seat reserved, no fake QR", () =
 
 test("manual UPI cut-off: pending seat released, pool unfilled, refund pending", () => {
   const api = createApi({ env: { MANUAL_UPI_ID: "owner@okhdfcbank" } });
-  const poolId = "2026-12-25|sector 12|party-makeup";
-  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: "2026-12-25",
+  const poolId = `${DEMO_DATE}|sector 12|party-makeup`;
+  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: DEMO_DATE,
     area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2,
     pricePer: 5000, customerConsent: true });
   api.handle("POST", "/api/accept", { poolId, artistId: "priya" });
   const payment = submitManualUpiProof(api.store, null,
     { poolId, vendorId: "demo-salon-a", amount: 1500, utr: "UTR87654321" },
     { MANUAL_UPI_ID: "owner@okhdfcbank" }, new Date("2026-12-20T00:00:00Z"));
-  const jobs = runScheduledJobs(api.store, new Date("2026-12-23T00:00:01Z"));
+  const jobs = runScheduledJobs(api.store, new Date(cutoff.getTime()+1000));
   assert.deepEqual(jobs.map((j) => j.type), ["manual_upi_verification_expired"]);
   const pool = api.store.pools.get(poolId);
   assert.equal(pool.status, "unfilled");
@@ -213,7 +215,7 @@ test("demo engine parity: consent commit, reject chain unfilled, timeout jobs", 
   assert.equal(demo.handle("POST", "/api/commit-share",
     { poolId, vendorId: "demo-salon-a", customerConsent: true }).status, 200);
   demo.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", slot: "16:00",
-    count: 2, pricePer: 5000, date: "2026-12-25", area: "Sector 12", customerConsent: true });
+    count: 2, pricePer: 5000, date: DEMO_DATE, area: "Sector 12", customerConsent: true });
   demo.handle("POST", "/api/reject", { poolId, artistId: "priya" });
   const after = demo.handle("POST", "/api/reject", { poolId, artistId: "neha" }).body;
   assert.equal(after.status, "unfilled");
@@ -223,7 +225,7 @@ test("demo engine parity: consent commit, reject chain unfilled, timeout jobs", 
   const demo2 = createDemoApi();
   const pool2 = demo2.state().pools[0].id;
   demo2.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", slot: "16:00",
-    count: 2, pricePer: 5000, date: "2026-12-25", area: "Sector 12", customerConsent: true });
+    count: 2, pricePer: 5000, date: DEMO_DATE, area: "Sector 12", customerConsent: true });
   const jobs = demo2.handle("POST", "/api/jobs/run", { now: "2027-01-01T00:00:00Z" }).body.jobs;
   assert.equal(jobs[0].type, "artist_invite_timeout_backup");
   assert.equal(demo2.state().pools[0].assignment.artist.id, "neha");
@@ -231,8 +233,8 @@ test("demo engine parity: consent commit, reject chain unfilled, timeout jobs", 
 
 test("entity round-trip keeps consent, UPI reference/seat, notices and invite expiry", () => {
   const api = createApi({ env: { MANUAL_UPI_ID: "owner@okhdfcbank" } });
-  const poolId = "2026-12-25|sector 12|party-makeup";
-  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: "2026-12-25",
+  const poolId = `${DEMO_DATE}|sector 12|party-makeup`;
+  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: DEMO_DATE,
     area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2,
     pricePer: 5000, customerConsent: true });
   api.handle("POST", "/api/accept", { poolId, artistId: "priya" });
@@ -252,5 +254,5 @@ test("entity round-trip keeps consent, UPI reference/seat, notices and invite ex
   const payment = rebuilt.payments.find((x) => x.provider === "manual_upi");
   assert.equal(payment.paymentReference, manualUpiReference(poolId, "demo-salon-a"));
   assert.equal(payment.seatStatus, "reserved_pending_admin_verification");
-  assert.equal(payment.verificationDeadlineAt, "2026-12-23T00:00:00.000Z");
+  assert.equal(payment.verificationDeadlineAt, cutoff.toISOString());
 });

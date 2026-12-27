@@ -4,7 +4,7 @@
 import {
   CATEGORIES, RuleError, addBooking, cancelBooking, cancelPool, createStore, findVendors,
   approveRevisedFee, commitShare, payShareSimulation, recoverPool, setAvailability, joinVendor, parseChat, publicPool, publicVendor, respondAssignment,
-  reviewVendor, runScheduledJobs, seedDemoVendors, updateArtistDayRate,
+  reviewVendor, runScheduledJobs, seedDemoVendors, demoDate, updateArtistDayRate,
 } from "./rules.js";
 import { audit, authenticate, createSession, ensureAuthStore, loginUser, logoutUser, publicUser, recoverProductionAdmin, registerUser, requireRole, requireUser } from "./auth.js";
 import { parseWithFallback } from "./aws-plan.js";
@@ -18,7 +18,7 @@ import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefund
   handleRazorpayWebhook, loginWithOtp, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
   automaticRouteTravelLegs, providerStatus, requestOtp, requestOtpAsync, reviewManualUpiProof, scheduledBackupRecord, setWhatsappOptIn, submitManualUpiProof, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
 
-export const DEMO_DATE = "2026-12-25";
+export const DEMO_DATE = demoDate();
 const POST_ROUTES = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout",
   "/api/auth/otp/request", "/api/auth/otp/login", "/api/auth/otp/verify", "/api/auth/whatsapp-opt-in",
@@ -37,7 +37,7 @@ export function createApi(options = {}) {
     const prod = prior ? { rateLimits: prior.rateLimits, otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
     store = seedDemoVendors(createStore());
     if (users) { store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; Object.assign(store, prod); }
-    const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", pricePer: 5000, _today: "2026-12-17" };
+    const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", pricePer: 5000 };
     addBooking(store, { ...base, vendorId: "demo-salon-a", vendor: "Salon A (demo)", slot: "10:00", count: 2 }, "seed-a");
     addBooking(store, { ...base, vendorId: "demo-salon-b", vendor: "Salon B (demo)", slot: "13:00", count: 2 }, "seed-b");
   }

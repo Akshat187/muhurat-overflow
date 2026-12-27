@@ -6,6 +6,7 @@
 // When it does not, this engine runs the SAME demo rules in the browser and
 // the UI honestly labels itself "Demo mode (in-browser)".
 // Rules decide money/assignment here too; nothing is faked as live AWS.
+const DEMO_DATE = (() => { const d=new Date(); d.setUTCDate(d.getUTCDate()+14); const f=d.toISOString().slice(0,10); return f>"2026-12-25"?f:"2026-12-25"; })();
 const SLOTS = ["10:00", "13:00", "16:00"];
 const ARTISTS = [
   { id: "priya", name: "Priya (demo artist)", area: "Sector 12", guaranteeFee: 4500, demo: true, rateLabel: "Demo example only — ₹4,500" },
@@ -81,14 +82,14 @@ export function createDemoApi() {
     vendors: [...vendors.values()].map(pubVendor),
     trace,
     categories: { "party-makeup": { label: "Party Makeup", threshold: 6, guaranteeFee: 4500, slotCapacity: 2, slots: SLOTS, live: true } },
-    demoDate: "2026-12-25",
+    demoDate: DEMO_DATE,
     availability, artists: ARTISTS,
     me: null, audit: [], pilot: { city: "Hyderabad", salons: "5-10", demoSeedLabelled: true },
     backend: { mode: "demo-browser", bedrock: false, auth: false, payments: false, paymentSimulation: true, services: ["Amplify (live)", "API Gateway + Lambda + DynamoDB + Bedrock + EventBridge (AWS backend)"] },
   });
   function seed() {
     vendors = new Map(); trace = []; seq = 0; idem = new Map();
-    availability = { priya: { "2026-12-25": [...SLOTS] }, neha: { "2026-12-25": [...SLOTS] } };
+    availability = { priya: { DEMO_DATE: [...SLOTS] }, neha: { DEMO_DATE: [...SLOTS] } };
     for (const v of [
       { id: "demo-salon-a", shopName: "Salon A (demo)", area: "Sector 12", type: "salon", dayRate: 9000, lat:17.4156,lng:78.4347 },
       { id: "demo-salon-b", shopName: "Salon B (demo)", area: "Sector 12", type: "salon", dayRate: 11000, lat:17.4239,lng:78.4738 },
@@ -97,7 +98,7 @@ export function createDemoApi() {
     vendors.set("sample-glow", { id: "sample-glow", shopName: "Glow Studio (sample application)", ownerName: "Sample Owner",
       area: "Sector 12", phone: "9800000001", type: "salon", workType: "party-makeup", dayRate: 6000,
       proofLink: "https://www.instagram.com/", status: "pending", demo: true });
-    pool = { id: "2026-12-25|sector 12|party-makeup", date: "2026-12-25", area: "Sector 12",
+    pool = { id: `${DEMO_DATE}|sector 12|party-makeup`, date: DEMO_DATE, area: "Sector 12",
       category: "party-makeup", bookings: [], commitments: [], ledger: [], notices: [], status: "open", assignment: null, triggerCount: 0 };
     addBooking({ vendorId: "demo-salon-a", slot: "10:00", count: 2, pricePer: 5000, date: pool.date, area: pool.area }, "seed-a");
     addBooking({ vendorId: "demo-salon-b", slot: "13:00", count: 2, pricePer: 5000, date: pool.date, area: pool.area }, "seed-b");

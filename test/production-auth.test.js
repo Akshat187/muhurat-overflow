@@ -1,4 +1,5 @@
 import test from "node:test";
+import { DEMO_DATE } from "../src/api.js";
 import assert from "node:assert/strict";
 import { createApi } from "../src/api.js";
 import { authenticate, hashPassword, verifyPassword } from "../src/auth.js";
@@ -178,7 +179,7 @@ test("judge demo seed still works and is labelled", () => {
   assert.equal(state.pilot.demoSeedLabelled, true);
   assert.ok(state.vendors.filter((v) => v.demo).length >= 3);
   const result = api.handle("POST", "/api/bookings", {
-    vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12",
+    vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12",
     category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000,
   });
   assert.equal(result.status, 201);
