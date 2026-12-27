@@ -57,7 +57,7 @@
     f.title = "Sample route map: Banjara Hills to Jubilee Hills to Madhapur, Hyderabad";
     f.loading = "lazy"; f.referrerPolicy = "no-referrer-when-downgrade";
     f.src = "https://www.google.com/maps?saddr=Banjara+Hills,+Hyderabad&daddr=Jubilee+Hills,+Hyderabad+to:Madhapur,+Hyderabad&output=embed";
-    const fb=document.createElement("img");fb.className="map-fallback";fb.src="assets/route-map-real.png";fb.alt="Real map of Hyderabad with sample route pins A, B and C";landingMap.appendChild(fb);
+    const fb=document.createElement("img");fb.className="map-fallback";fb.loading="lazy";fb.width=800;fb.height=600;fb.src="assets/route-map-real.png";fb.alt="Real map of Hyderabad with sample route pins A, B and C";landingMap.appendChild(fb);
     landingMap.appendChild(f);
     const note = document.createElement("p");
     note.className = "hint";
@@ -70,7 +70,7 @@
   const findMap = $("#findMap");
   if (findMap && !findMap.children.length) {
     const fb = document.createElement("img");
-    fb.className = "map-fallback"; fb.loading = "lazy";
+    fb.className = "map-fallback"; fb.loading = "lazy"; fb.width = 840; fb.height = 520;
     fb.src = "assets/find-map-real.png";
     fb.alt = "Real map of Hyderabad salon areas";
     findMap.appendChild(fb);

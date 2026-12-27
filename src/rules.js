@@ -46,6 +46,7 @@ export function addPoolNotice(store, pool, type, message, now = new Date()) {
 }
 export function markPaymentsRefundPending(store, pool, reason, now = new Date()) {
   const at = now.toISOString();
+  const refundPaymentIds = new Set();
   for (const payment of pool.assignment?.payments || []) {
     if (["PAID_SIMULATION", "PENDING_SIMULATION"].includes(payment.status)) {
       payment.previousStatus = payment.status;
@@ -56,17 +57,35 @@ export function markPaymentsRefundPending(store, pool, reason, now = new Date())
   for (const payment of store.payments || []) {
     if (payment.poolId !== pool.id) continue;
     if (["paid_manual_upi", "manual_upi_pending_verification", "paid", "captured"].includes(payment.status)) {
+      const wasUnverified = payment.status === "manual_upi_pending_verification";
       payment.previousStatus = payment.status;
       payment.status = "refund_pending";
       payment.seatStatus = "released_refund_pending";
+      payment.verificationState = wasUnverified ? "unverified_check_statement_before_refund" : "verified_owed_refund";
       payment.refundPendingAt = at; payment.refundReason = reason;
-      payment.message = "Pool could not be completed. This payment is refund-pending; admin must refund manually and record the refund UTR.";
+      payment.message = wasUnverified
+        ? "Pool could not be completed while proof was pending verification. Admin must confirm on the bank/UPI statement whether funds arrived before refunding."
+        : "Pool could not be completed. This payment is refund-pending; admin must refund manually to the original payer and record the refund UTR.";
+      refundPaymentIds.add(payment.id);
       store.refunds ||= [];
-      if (!store.refunds.some((x) => x.paymentId === payment.id && x.status === "refund_pending"))
+      if (!store.refunds.some((x) => x.paymentId === payment.id && ["refund_pending", "refunded_manual", "processed"].includes(x.status)))
         store.refunds.push({ id: `refund-${payment.id}`, paymentId: payment.id,
-          poolId: pool.id, vendorId: payment.vendorId, amount: payment.amount,
+          poolId: pool.id, vendorId: payment.vendorId,
+          source: payment.provider || "manual_upi",
+          verificationState: payment.verificationState,
+          amount: payment.amount,
           amountPaise: payment.amountPaise ?? payment.amount * 100,
           status: "refund_pending", reason, createdAt: at });
+    }
+  }
+  // Never allow artist payouts linked to a cancelled/unfilled or refund-pending pool/payment.
+  for (const payout of store.payouts || []) {
+    if ((payout.poolId === pool.id || refundPaymentIds.has(payout.paymentId)) &&
+        payout.status === "pending_manual_payout") {
+      payout.previousStatus = payout.status;
+      payout.status = "blocked_refund_pending";
+      payout.blockedAt = at;
+      payout.blockedReason = reason;
     }
   }
 }
@@ -471,26 +490,66 @@ export function assignArtist(store, pool, previous = null) {
   pool.assignment.rejectedBy = rejectedBy;
   return pool.assignment;
 }
-export function cancelPool(store, poolId) {
+export function cancellationFeePolicy(pool, now = new Date()) {
+  if (!pool) return "unknown";
+  if (pool.status === "open") return "pre_lock_free";
+  const eventAt = new Date(pool.date + "T00:00:00Z").getTime();
+  const hoursBefore = (eventAt - now.getTime()) / 3600e3;
+  if (hoursBefore >= 48) return "post_lock_over_48h_admin_review";
+  if (hoursBefore >= 24) return "post_lock_48_24h_refill_or_one_slot_share";
+  return "under_24h_50pct_artist_share";
+}
+export function cancelPool(store, poolId, options = {}) {
   const pool = store.pools.get(poolId);
   if (!pool) throw new RuleError("NO_POOL", "Pool not found");
-  if (["cancelled", "confirmed"].includes(pool.status))
-    throw new RuleError("POOL_NOT_CANCELLABLE", `A ${pool.status} pool cannot be cancelled here`);
+  const actor = options.actor || null;
+  const now = options.now ? new Date(options.now) : new Date();
+  if (["cancelled", "released", "unfilled"].includes(pool.status)) {
+    const e = new RuleError("POOL_NOT_CANCELLABLE", `A ${pool.status} pool cannot be cancelled here`);
+    e.status = 409; throw e;
+  }
+  if (pool.status === "confirmed" && actor?.role !== "admin") {
+    const e = new RuleError("POOL_NOT_CANCELLABLE", "A confirmed pool can only be cancelled by an admin after contacting all parties");
+    e.status = 403; throw e;
+  }
+  const reason = String(options.reason || "pool_cancelled").trim().slice(0, 200) || "pool_cancelled";
+  const feePolicy = cancellationFeePolicy(pool, now);
   pool.previousStatus = pool.status;
   pool.status = "cancelled";
-  pool.cancelledAt = new Date().toISOString();
+  pool.cancelledAt = now.toISOString();
+  pool.cancellation = {
+    reason,
+    actorId: actor?.id || null,
+    actorRole: actor?.role || "demo",
+    previousStatus: pool.previousStatus,
+    feePolicy,
+    cancelledAt: pool.cancelledAt,
+  };
   if (pool.assignment) { pool.assignment.status = "cancelled"; pool.assignment.phase = "CANCELLED"; }
-  pushTrace(store, "pool_cancelled", { pool: poolId });
+  markPaymentsRefundPending(store, pool, reason, now);
+  addPoolNotice(store, pool, "pool_cancelled",
+    `This pool was cancelled (${reason}). Policy: ${feePolicy}. Any verified payment is refund-pending (manual UPI refund with UTR to original payer); linked payouts are blocked.`, now);
+  pushTrace(store, "pool_cancelled", { pool: poolId, feePolicy, previousStatus: pool.previousStatus });
   return publicPool(pool, CATEGORIES[pool.category]);
 }
-export function recoverPool(store, poolId, today = new Date().toISOString().slice(0, 10)) {
+export function recoverPool(store, poolId, today = new Date().toISOString().slice(0, 10), options = {}) {
   const pool = store.pools.get(poolId);
   if (!pool) throw new RuleError("NO_POOL", "Pool not found");
   if (!["cancelled", "released", "unfilled"].includes(pool.status))
     throw new RuleError("POOL_NOT_RECOVERABLE", `A ${pool.status} pool does not need recovery`);
   if (pool.date < today) throw new RuleError("POOL_EXPIRED", "Pool date has passed and cannot be recovered");
+  const hasRefundState = (store.payments || []).some((p) =>
+    p.poolId === pool.id && ["refund_pending", "refunded", "partially_refunded"].includes(p.status));
+  if (hasRefundState && !options.allowWithPendingRefund) {
+    const e = new RuleError("REFUND_IN_PROGRESS",
+      "Pool has refund-pending or refunded payments. Admin must reconcile those payments before recovering the pool.");
+    e.status = 409; throw e;
+  }
   const total = pool.bookings.reduce((sum, x) => sum + x.count, 0);
   pool.cancelledAt = null;
+  pool.releasedAt = null;
+  pool.unfilledReason = null;
+  pool.cancellation = null;
   if (total >= CATEGORIES[pool.category].threshold) {
     pool.triggerCount = Math.max(1, pool.triggerCount || 0);
     const previous = pool.assignment?.artist ? pool.assignment : null;
@@ -572,7 +631,50 @@ export function cancelBooking(store, poolId, vendorId) {
   const i = pool.bookings.findIndex((x) => x.vendorId === vendorId);
   if (i < 0) throw new RuleError("NO_BOOKING", "No booking from this vendor in the pool");
   const [removed] = pool.bookings.splice(i, 1);
+  if (Array.isArray(pool.commitments) && !pool.bookings.some((x) => (x.vendorId || x.vendor) === vendorId)) {
+    pool.commitments = pool.commitments.filter((id) => id !== vendorId);
+  }
   pushTrace(store, "booking_removed", { pool: poolId, vendor: vendorId, count: removed.count });
+  return publicPool(pool, CATEGORIES[pool.category]);
+}
+
+// Post-accept / post-confirmation artist cancellation (pilot policy).
+// Tries a backup artist first (preserving fee-approval gate when costlier);
+// if none is eligible, marks pool unfilled, blocks payouts, and flags
+// verified payments refund-pending to original payer.
+export function artistCancelAssignment(store, poolId, artistId, { reason = "artist_cancelled", now = new Date() } = {}) {
+  const pool = store.pools.get(poolId);
+  if (!pool?.assignment) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
+  if (!["assigned", "confirmed"].includes(pool.status)) {
+    const e = new RuleError("POOL_NOT_ACTIVE", `Pool is ${pool.status} and cannot be cancelled by artist`);
+    e.status = 409; throw e;
+  }
+  const a = pool.assignment;
+  if (a.artist?.id !== artistId) throw new RuleError("WRONG_ARTIST", "Only the assigned artist can cancel this route");
+  const cleanReason = String(reason || "artist_cancelled").trim().slice(0, 200) || "artist_cancelled";
+  a.rejectedBy = [...new Set([...(a.rejectedBy || []), artistId])];
+  a.cancelledBy = [...new Set([...(a.cancelledBy || []), { artistId, reason: cleanReason, at: now.toISOString() }])];
+  for (const payout of store.payouts || []) {
+    if (payout.poolId === pool.id && payout.artistId === artistId && payout.status === "pending_manual_payout") {
+      payout.previousStatus = payout.status;
+      payout.status = "cancelled_artist_withdrew";
+      payout.blockedAt = now.toISOString();
+      payout.blockedReason = cleanReason;
+    }
+  }
+  pushTrace(store, "artist_cancelled_post_accept", { pool: poolId, artist: artistId, reason: cleanReason });
+  const backup = eligibleArtists(store, pool, a.rejectedBy)[0];
+  if (backup) {
+    assignArtist(store, pool, a);
+    pool.assignment.cancelledBy = a.cancelledBy;
+    pushTrace(store, "backup_reassigned", { pool: poolId, artist: backup.id });
+    if (pool.assignment.feeApprovalRequired)
+      pushTrace(store, "fee_approval_required", { pool: poolId, artist: backup.id });
+    addPoolNotice(store, pool, "artist_cancelled_backup_invited",
+      `The assigned artist cancelled (${cleanReason}). Backup artist ${backup.name} has been invited — not confirmed until accepted${pool.assignment.feeApprovalRequired ? " and revised fee is approved" : ""}.`, now);
+  } else {
+    markPoolUnfilled(store, pool, "artist_cancelled_no_backup", now);
+  }
   return publicPool(pool, CATEGORIES[pool.category]);
 }
 
@@ -755,14 +857,18 @@ export function runScheduledJobs(store, now = new Date()) {
       x.status === "manual_upi_pending_verification" &&
       x.verificationDeadlineAt && now >= new Date(x.verificationDeadlineAt));
     if (expiredPayments.length && pool.status === "confirmed") {
+      const affectedVerifiedPaymentIds = (store.payments || [])
+        .filter((x) => x.poolId === pool.id && ["paid_manual_upi", "paid", "captured"].includes(x.status))
+        .map((x) => x.id);
       for (const payment of expiredPayments) {
         payment.seatStatus = "released_refund_pending";
         payment.verificationExpiredAt = now.toISOString();
       }
       markPoolUnfilled(store, pool, "manual_upi_verification_cutoff", now);
       const job = { type: "manual_upi_verification_expired", pool: pool.id, at: now.toISOString(),
-        payments: expiredPayments.map((x) => x.id) };
-      jobs.push(job); pushTrace(store, job.type, { pool: job.pool });
+        payments: expiredPayments.map((x) => x.id),
+        affectedVerifiedPaymentIds };
+      jobs.push(job); pushTrace(store, job.type, { pool: job.pool, affectedVerifiedCount: affectedVerifiedPaymentIds.length });
       continue;
     }
 
@@ -820,6 +926,7 @@ export function publicPool(pool, cfg = CATEGORIES[pool.category]) {
     bookings: pool.bookings.map((b) => ({ ...b, consentSlipText: b.customerConsent ? consentSlipText(pool, b) : null })),
     commitments: pool.commitments || [], ledger: pool.ledger || [], notices: pool.notices || [],
     releasedAt: pool.releasedAt || null, unfilledReason: pool.unfilledReason || null,
+    cancellation: pool.cancellation || null,
     assignment: pool.assignment, triggerCount: pool.triggerCount,
     seatsLeft: Math.max(0, cfg.threshold - total), openSlots, cutoffAt: cutoff.toISOString(), routeLegs: routeLegs(pool.bookings),
     timeline: ["open", "assigned", "confirmed"] };

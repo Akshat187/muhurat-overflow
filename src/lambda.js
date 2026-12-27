@@ -22,6 +22,10 @@ const json = (statusCode, value, headers = {}) => ({
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
     "referrer-policy": "no-referrer",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "permissions-policy": "camera=(), microphone=(), geolocation=()",
+    "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+    "vary": "Origin",
     "access-control-allow-origin": process.env.ALLOWED_ORIGIN || "https://muhurat.amplify.app",
     ...headers,
   },
@@ -35,6 +39,7 @@ const corsPreflight = () => ({
   statusCode: 200,
   headers: {
     "cache-control": "no-store",
+    "vary": "Origin",
     "access-control-allow-origin": process.env.ALLOWED_ORIGIN || "https://muhurat.amplify.app",
     "access-control-allow-methods": "GET,POST,OPTIONS",
     "access-control-allow-headers": "content-type,idempotency-key,x-demo-session,authorization,x-razorpay-signature",
@@ -44,12 +49,14 @@ const corsPreflight = () => ({
 });
 
 export const MUTATING = new Set([
-  "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/otp/request", "/api/auth/otp/verify", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid", "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry",
-  "/api/admin/claim-production", "/api/admin/recover-production", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export", "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
+  "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/otp/request", "/api/auth/otp/verify", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/refunds/mark-refunded", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid", "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry",
+  "/api/admin/claim-production", "/api/admin/recover-production", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export", "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/assignments/artist-cancel", "/api/seed", "/api/reset",
   "/api/vendors", "/api/waitlist", "/api/profile/day-rate", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);
 export const isMutating = (method, path) =>
-  method === "POST" && (MUTATING.has(path) || /^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path) || /^\/api\/admin\/vendors\/[^/]+\/contact\/reveal$/.test(path));
+  method === "POST" && (MUTATING.has(path) ||
+    /^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path) ||
+    /^\/api\/admin\/vendors\/[^/]+\/contact\/reveal$/.test(path));
 
 export function sanitizeSessionId(v) {
   const s = String(v || "").trim().toLowerCase();
@@ -334,6 +341,7 @@ export function dynamoPersistence(tableName, sessionId, scope = "demo", injected
           bytes: { N: String(artifact.bytes) },
           counts: { S: JSON.stringify(artifact.counts) },
           createdAt: { S: new Date().toISOString() },
+          expiresAt: { N: String(Math.floor(Date.now() / 1000) + 30 * 86400) },
         },
       }));
       return `dynamodb://${tableName}/${pk}/${artifact.fileName}`;
@@ -454,6 +462,7 @@ export function createHandler(options = {}) {
       }
 
       if (scheduled) headers = { ...headers, "x-scheduler": "muhurat" };
+      else delete headers["x-scheduler"]; // never trust client-supplied scheduler header
       if (!scheduled && method === "POST" && path === "/api/admin/claim-production")
         return claimProductionAdmin(headers, body);
       if (!scheduled && method === "POST" && path === "/api/waitlist" && useDynamo && !options.persistence && !options.persistenceFor) {
@@ -567,17 +576,6 @@ export function createHandler(options = {}) {
           : loaded ? createApi({ snapshot: loaded.payload, mode: "aws", scope, env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null })
           : createApi({ mode: "aws", scope, env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null });
         const result = await api.handleAsync(method, path, body, headers, rawBody);
-        if (result.backupArtifact && result.body?.backup) {
-          if (typeof persistence.saveBackup === "function") {
-            result.body.backup.storage = await persistence.saveBackup(result.backupArtifact);
-            result.body.backup.independentStored = true;
-            const rec = api.store.backupRecords.find((r) => r.id === result.body.backup.id);
-            if (rec) { rec.storage = result.body.backup.storage; rec.independentStored = true; }
-          } else {
-            result.body.backup.independentStored = false;
-            result.body.backup.storage = "not-stored-no-backup-writer";
-          }
-        }
         if ((!loaded && !loadedEntities) || isMutating(method, path)) {
           try {
             if (mode === "entity") {
@@ -602,8 +600,7 @@ export function createHandler(options = {}) {
                   const prior = await persistence.loadEntities();
                   await persistence.saveEntities(items, prior ? prior.version : null);
                 } catch (dualError) {
-                  console.error("Dual-write entity save failed (snapshot kept)",
-                    dualError?.name || "Error");
+                  console.error(JSON.stringify({ event: "dual_write_failed", name: dualError?.name || "Error", at: new Date().toISOString() }));
                 }
               }
             }
@@ -621,7 +618,26 @@ export function createHandler(options = {}) {
             throw error;
           }
         }
-        if (scheduled && mode === "entity" && typeof persistence.sweepOrphanGenerations === "function") {
+        // Write independent backup AFTER state persistence succeeds so retries
+        // never create orphan backups and backup outages cannot drop job state.
+        if (result.backupArtifact && result.body?.backup) {
+          if (typeof persistence.saveBackup === "function") {
+            try {
+              result.body.backup.storage = await persistence.saveBackup(result.backupArtifact);
+              result.body.backup.independentStored = true;
+              const rec = api.store.backupRecords.find((r) => r.id === result.body.backup.id);
+              if (rec) { rec.storage = result.body.backup.storage; rec.independentStored = true; }
+            } catch (backupErr) {
+              result.body.backup.independentStored = false;
+              result.body.backup.storage = "backup-write-failed";
+              console.error(JSON.stringify({ event: "backup_write_failed", name: backupErr?.name || "Error", at: new Date().toISOString() }));
+            }
+          } else {
+            result.body.backup.independentStored = false;
+            result.body.backup.storage = "not-stored-no-backup-writer";
+          }
+        }
+        if (scheduled && mode !== "snapshot" && typeof persistence.sweepOrphanGenerations === "function") {
           try { result.body.orphanSweep = await persistence.sweepOrphanGenerations(); }
           catch (e) { console.error("Orphan sweep failed", e?.name || "Error"); }
         }

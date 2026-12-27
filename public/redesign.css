@@ -159,3 +159,13 @@ body.redesign-complete section.classical{transform:none}
 .verify-states ol{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0}
 .verify-states li{background:rgba(185,151,91,.2);border-radius:999px;padding:8px 14px;font-weight:700}
 @media(max-width:900px){#view-admin .workspace,#view-artist .workspace,#view-salon .workspace{display:grid;width:100%}.ws-main{min-width:0;overflow-wrap:anywhere}}
+/* CLS stability reservations for async-hydrated headers, maps, and dashboard panels */
+.topbar{min-height:68px}
+.subnav{min-height:64px}
+.hero{min-height:560px}
+.landing-route-map,#findMap{min-height:360px}
+.dash-grid,.summary-cards{min-height:110px}
+.chart-card{min-height:170px}
+.workspace>.ws-main{min-height:520px}
+.ws-next-action{min-height:92px}
+#salonAgenda,#artistClassical,#salonLedger,#adminLedger,#salonPaymentTracking,#salonRouteTimeline,#artistRouteTimeline{min-height:120px}

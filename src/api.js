@@ -2,7 +2,7 @@
 // Production accounts + Hyderabad pilot ownership rules live here, while the
 // clearly labelled demo seed keeps the judge pool flow working.
 import {
-  CATEGORIES, RuleError, addBooking, cancelBooking, cancelPool, createStore, findVendors,
+  CATEGORIES, RuleError, addBooking, artistCancelAssignment, cancelBooking, cancelPool, createStore, findVendors,
   approveRevisedFee, commitShare, payShareSimulation, recoverPool, setAvailability, joinVendor, parseChat, publicPool, publicVendor, respondAssignment,
   reviewVendor, runScheduledJobs, seedDemoVendors, demoDate, updateArtistDayRate,
 } from "./rules.js";
@@ -15,16 +15,16 @@ import { validateWaitlist, publicWaitlistLead, adminWaitlistLead, WAITLIST_STATU
 import { REVEAL_PURPOSES, decryptContactKms, encryptContactKms } from "./contact-vault.js";
 import { checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
-  handleRazorpayWebhook, loginWithOtp, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
+  handleRazorpayWebhook, loginWithOtp, markManualRefundPaid, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
   automaticRouteTravelLegs, providerStatus, requestOtp, requestOtpAsync, reviewManualUpiProof, scheduledBackupRecord, setWhatsappOptIn, submitManualUpiProof, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
 
 export const DEMO_DATE = demoDate();
 const POST_ROUTES = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout",
   "/api/auth/otp/request", "/api/auth/otp/login", "/api/auth/otp/verify", "/api/auth/whatsapp-opt-in",
-  "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid",
+  "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/refunds/mark-refunded", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid",
   "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry", "/api/travel/match", "/api/admin/recover-production",
-  "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/seed", "/api/reset",
+  "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/assignments/artist-cancel", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/profile/day-rate", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability",
   "/api/jobs/run", "/api/waitlist", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export",
 ]);
@@ -228,6 +228,10 @@ export function createApi(options = {}) {
         requireRole(actor, ["admin"]);
         return ok(200, { payout: markPayoutPaid(store, actor, body), state: state(actor) });
       }
+      if (path === "/api/refunds/mark-refunded") {
+        requireRole(actor, ["admin"]);
+        return ok(200, { refund: markManualRefundPaid(store, actor, body), state: state(actor) });
+      }
       if (path === "/api/notifications/mark-sent") {
         requireRole(actor, ["admin"]);
         return ok(200, { notification: markNotificationSent(store, actor, body.notificationId), state: state(actor) });
@@ -272,14 +276,26 @@ export function createApi(options = {}) {
       }
       if (path === "/api/pools/cancel") {
         assertPoolControl(actor, body.poolId, normalizedHeaders);
-        const pool = cancelPool(store, body.poolId);
-        audit(store, actor, "pool_cancelled", body.poolId);
+        const pool = cancelPool(store, body.poolId, { reason: body.reason, actor });
+        audit(store, actor, "pool_cancelled", body.poolId, { reason: pool.cancellation?.reason, feePolicy: pool.cancellation?.feePolicy });
+        for (const b of pool.bookings || []) { const owner = store.users.get(b.ownerUserId);
+          if (owner) enqueueWhatsapp(store, { user: owner, template: "pool_cancelled",
+            message: `Muhurat Overflow pool ${pool.date} ${pool.area} cancelled (${pool.cancellation?.reason || "pool_cancelled"}). Policy: ${pool.cancellation?.feePolicy || "review"}.`, target: pool.id }); }
         return ok(200, { pool, state: state(actor) });
       }
       if (path === "/api/pools/recover") {
         assertPoolControl(actor, body.poolId, normalizedHeaders);
-        const pool = recoverPool(store, body.poolId, body._today);
+        const pool = recoverPool(store, body.poolId, body._today, { allowWithPendingRefund: actor?.role === "admin" && body.allowWithPendingRefund === true });
         audit(store, actor, "pool_recovered", body.poolId, { status: pool.status });
+        return ok(200, { pool, state: state(actor) });
+      }
+      if (path === "/api/assignments/artist-cancel") {
+        assertArtistOwnership(actor, body.artistId, body.poolId);
+        const pool = artistCancelAssignment(store, body.poolId, body.artistId, { reason: body.reason });
+        audit(store, actor, "artist_cancelled_post_accept", body.poolId, { artistId: body.artistId, status: pool.status });
+        for (const b of pool.bookings || []) { const owner = store.users.get(b.ownerUserId);
+          if (owner) enqueueWhatsapp(store, { user: owner, template: "assignment_update",
+            message: `Muhurat Overflow pool ${pool.date} ${pool.area}: artist cancelled; status ${pool.status}.`, target: pool.id }); }
         return ok(200, { pool, state: state(actor) });
       }
       if (path === "/api/seed" || path === "/api/reset") {
@@ -477,6 +493,8 @@ export function createApi(options = {}) {
         return handle(method, path, candidate, headers, rawBody);
       }
       if (verb === "POST" && path === "/api/accept") {
+        const actor = authenticate(store, normalizedHeaders);
+        assertArtistOwnership(actor, body.artistId, body.poolId);
         const pool = store.pools.get(body.poolId);
         if (pool?.bookings?.length > 1) {
           const legs = await automaticRouteTravelLegs(store, pool.bookings, envOf(), options.fetch || globalThis.fetch);

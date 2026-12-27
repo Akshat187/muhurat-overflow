@@ -45,8 +45,8 @@ test("app.js date-only paths use local helper, no UTC ISO slice", () => {
   assert.match(app, /const futureLocalDate = \(days, base = new Date\(\)\)/);
   // both reviewed paths: artist availability + pool-link generation
   assert.match(app, /artist\.demo \? state\.demoDate : futureLocalDate\(14\)/);
-  assert.match(app, /pool\?\.date \|\| state\?\.demoDate \|\| futureLocalDate\(14\)/);
-  assert.equal((app.match(/futureLocalDate\(14\)/g) || []).length, 2);
+  assert.match(app, /pool\?\.date \|\| lastState\?\.demoDate \|\| futureLocalDate\(14\)/);
+  assert.equal((app.match(/futureLocalDate\(14\)/g) || []).length, 3);
 });
 
 test("app.js futureLocalDate Asia/Kolkata near-midnight (explicit TZ, CI-safe)", () => {

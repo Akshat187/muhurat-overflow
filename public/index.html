@@ -12,31 +12,31 @@
 <div id="appSkeleton" class="app-skeleton" aria-hidden="true"><div class="sk-hero"><i></i><i></i><i></i></div><div class="sk-grid"><i></i><i></i><i></i><i></i></div></div>
 <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 <header>
-  <p class="demo-banner" role="status"><span class="banner-full" data-i18n="demoBanner"></span><span class="banner-short" data-i18n="demoBannerShort"></span></p>
+  <p class="demo-banner" role="status"><span class="banner-full" data-i18n="demoBanner">Supervised pilot-ready workflow · Live AWS backend · demo data labelled · OTP and real payments disabled until owner setup</span><span class="banner-short" data-i18n="demoBannerShort">Supervised pilot · demo labelled · OTP/real payments disabled</span></p>
   <p class="offline-banner" id="offlineBanner" role="alert" hidden><span data-i18n="offlineBanner"></span> <button type="button" id="retryBtn" data-i18n="retry"></button></p>
   <p class="demo-account-banner" id="demoAccountBanner" role="status" hidden><span id="demoAccountText"></span> <button type="button" id="exitDemoBtn" data-i18n="exitDemo"></button> <button type="button" id="demoRegisterBtn" class="primary" data-i18n="registerRealAccount"></button></p>
   <div class="topbar">
     <h1 class="logo"><span class="lotus" aria-hidden="true">🪷</span><span class="logo-text">Muhurat<small>Overflow</small></span></h1>
     <nav class="topnav" aria-label="Pages">
-      <button type="button" id="navHow" data-view-link="how" aria-pressed="false" data-i18n="navHow"></button>
-      <button type="button" data-view-link="find" aria-pressed="false" data-i18n="navFind"></button>
-      <button type="button" data-view-link="vendor" aria-pressed="false" data-i18n="navProfessionals"></button>
+      <button type="button" id="navHow" data-view-link="how" aria-pressed="false" data-i18n="navHow">How it works</button>
+      <button type="button" data-view-link="find" aria-pressed="false" data-i18n="navFind">Find salons</button>
+      <button type="button" data-view-link="vendor" aria-pressed="false" data-i18n="navProfessionals">For Professionals</button>
     </nav>
     <div class="top-actions">
       <div class="langbar" role="group" aria-label="Language / भाषा">
         <button type="button" data-lang="en" aria-pressed="true">EN</button><span aria-hidden="true">|</span>
         <button type="button" data-lang="hi" aria-pressed="false">हिंदी</button>
       </div>
-      <button type="button" class="login-pill" id="accountBtn" data-go="auth" data-i18n="loginDemo"></button>
+      <button type="button" class="login-pill" id="accountBtn" data-go="auth" data-i18n="loginDemo">Login / Register</button>
     </div>
   </div>
   <nav class="subnav" aria-label="Sections"><span class="nav-group-label">Pooling</span>
-    <button type="button" data-judge-demo data-i18n="judgeDemo"></button>
-    <button type="button" data-view-link="pool" aria-pressed="true" aria-current="page" data-i18n="navPool"></button>
-    <button type="button" data-go-add="1" data-i18n="navAdd"></button>
-    <button type="button" data-view-link="find" aria-pressed="false" data-i18n="navFind"></button>
-    <button type="button" data-view-link="salon" aria-pressed="false" data-i18n="navSalon"></button>
-    <button type="button" data-view-link="artist" aria-pressed="false" data-i18n="navArtist"></button>
+    <button type="button" data-judge-demo data-i18n="judgeDemo">Judge demo</button>
+    <button type="button" data-view-link="pool" aria-pressed="true" aria-current="page" data-i18n="navPool">Live pool</button>
+    <button type="button" data-go-add="1" data-i18n="navAdd">Add booking</button>
+    <button type="button" data-view-link="find" aria-pressed="false" data-i18n="navFind">Find salons</button>
+    <button type="button" data-view-link="salon" aria-pressed="false" data-i18n="navSalon">Salon dashboard</button>
+    <button type="button" data-view-link="artist" aria-pressed="false" data-i18n="navArtist">Artist dashboard</button>
   </nav>
 </header>
   <section class="session-expired-banner" id="sessionExpiredBanner" role="alert" hidden>
@@ -47,7 +47,7 @@
 
 <main>
 <section data-view="pool" id="view-pool">
-  <section class="hero"><div class="particles" aria-hidden="true"></div><img class="hero-img" src="assets/bride-arch.webp" alt="Indian bride in red and gold wedding makeup">
+  <section class="hero"><div class="particles" aria-hidden="true"></div><img class="hero-img" src="assets/bride-arch.webp" width="900" height="900" fetchpriority="high" decoding="async" alt="Indian bride in red and gold wedding makeup">
     <p class="hero-badges"><span data-i18n="badgePilot"></span><span data-i18n="badgePool"></span><span data-i18n="kicker"></span></p>
     <h2 data-i18n="heroTitle"></h2>
     <p class="hero-tagline" data-i18n="heroTagline"></p><p class="hero-value-prop" data-i18n="heroValueProp"></p><p class="hero-sub" data-i18n="heroSub"></p>
@@ -83,10 +83,10 @@
       <div class="story-head"><p class="story-kicker">Illustration (example data, not live bookings) · Scroll · Watch the pool assemble</p>
       <h2 id="storyCaption">One peak date. Three salons. Extra bookings.</h2></div>
       <div class="story-stage">
-        <img class="story-bride" src="assets/bride-story.webp" alt="Indian bride in red and gold wedding makeup">
-        <div class="story-card sc-a"><img class="story-photo" src="assets/salon-room.webp" alt="Luxury Indian beauty salon interior"><b>Salon A</b><span>10:00 AM</span><strong>+2 bookings</strong><small>₹5,000 each · demo</small></div>
-        <div class="story-card sc-b"><img class="story-photo" src="assets/kit.webp" alt="Open professional makeup kit"><b>Salon B</b><span>1:00 PM</span><strong>+2 bookings</strong><small>₹5,000 each · demo</small></div>
-        <div class="story-card sc-c"><img class="story-photo" src="assets/artist-close.webp" alt="Makeup artist applying party makeup"><b>Salon C</b><span>4:00 PM</span><strong>+2 bookings</strong><small>₹5,000 each · demo</small></div>
+        <img class="story-bride" loading="lazy" width="520" height="650" src="assets/bride-story.webp" alt="Indian bride in red and gold wedding makeup">
+        <div class="story-card sc-a"><img class="story-photo" loading="lazy" width="736" height="515" src="assets/salon-room.webp" alt="Luxury Indian beauty salon interior"><b>Salon A</b><span>10:00 AM</span><strong>+2 bookings</strong><small>₹5,000 each · demo</small></div>
+        <div class="story-card sc-b"><img class="story-photo" loading="lazy" width="800" height="1000" src="assets/kit.webp" alt="Open professional makeup kit"><b>Salon B</b><span>1:00 PM</span><strong>+2 bookings</strong><small>₹5,000 each · demo</small></div>
+        <div class="story-card sc-c"><img class="story-photo" loading="lazy" width="736" height="560" src="assets/artist-close.webp" alt="Makeup artist applying party makeup"><b>Salon C</b><span>4:00 PM</span><strong>+2 bookings</strong><small>₹5,000 each · demo</small></div>
         <div class="story-counter"><span id="storyCount">0/6</span><small>bookings pooled</small></div>
         <svg class="story-route" viewBox="0 0 600 120" aria-hidden="true"><path d="M40 90 C180 10, 300 110, 420 40 S 540 70, 565 45"/><circle cx="40" cy="90" r="9"/><circle cx="300" cy="72" r="9"/><circle cx="565" cy="45" r="9"/></svg>
         <div class="story-artist"><span>Artist assigned</span><b>Priya</b><small>10 AM → 1 PM → 4 PM · full-day route</small></div>
@@ -97,13 +97,13 @@
       <div class="story-progress" aria-hidden="true"><i></i></div>
     </div>
   </section>
-  <section class="party-band reveal"><img loading="lazy" src="assets/salon-artist.webp" alt="Makeup artist preparing a bride in a luxury salon"><div><p class="party-kicker">Party makeup, pooled</p><h2>Extra guests. No booking wasted.</h2><p>When three nearby salons each have two extra party-makeup bookings, one artist covers the full route and every salon keeps its customers.</p></div></section>
+  <section class="party-band reveal"><img loading="lazy" width="940" height="604" src="assets/salon-artist.webp" alt="Makeup artist preparing a bride in a luxury salon"><div><p class="party-kicker">Party makeup, pooled</p><h2>Extra guests. No booking wasted.</h2><p>When three nearby salons each have two extra party-makeup bookings, one artist covers the full route and every salon keeps its customers.</p></div></section>
   <section class="role-split reveal" aria-label="For salons and artists">
-  <article class="role-panel salon-panel"><img loading="lazy" src="assets/salon.webp" alt="Hyderabad salon interior"><p class="party-kicker">For salons</p><h2>Keep the customer. Share the artist.</h2><ul><li>Submit extra party-makeup bookings</li><li>See pool status 2+2+2 = 6/6</li><li>Artist confirmation + payment status in your workspace</li></ul><button type="button" class="primary" data-register-real="1">Join as a Salon</button></article>
-  <article class="role-panel artist-panel"><img loading="lazy" src="assets/artist-makeup.webp" alt="Makeup artist applying bridal makeup"><p class="party-kicker">For artists</p><h2>One full day. Three salons. One route.</h2><ul><li>Set your own time, capacity and price</li><li>Availability, team size and service areas in your profile</li><li>Proof of work required, certificate not required</li></ul><button type="button" class="primary" data-register-real="1">Join as an Artist</button></article>
+  <article class="role-panel salon-panel"><img loading="lazy" width="1000" height="750" src="assets/salon.webp" alt="Hyderabad salon interior"><p class="party-kicker">For salons</p><h2>Keep the customer. Share the artist.</h2><ul><li>Submit extra party-makeup bookings</li><li>See pool status 2+2+2 = 6/6</li><li>Artist confirmation + payment status in your workspace</li></ul><button type="button" class="primary" data-register-real="1">Join as a Salon</button></article>
+  <article class="role-panel artist-panel"><img loading="lazy" width="1000" height="769" src="assets/artist-makeup.webp" alt="Makeup artist applying bridal makeup"><p class="party-kicker">For artists</p><h2>One full day. Three salons. One route.</h2><ul><li>Set your own time, capacity and price</li><li>Availability, team size and service areas in your profile</li><li>Proof of work required, certificate not required</li></ul><button type="button" class="primary" data-register-real="1">Join as an Artist</button></article>
 </section>
 <section class="artist-profile-preview reveal" aria-label="Artist profile preview">
-  <img loading="lazy" src="assets/artist-close.webp" alt="Artist portfolio work">
+  <img loading="lazy" width="736" height="560" src="assets/artist-close.webp" alt="Artist portfolio work">
   <div><p class="party-kicker">Artist Trust &amp; Earning Profile</p><h2>Declared by the artist. Verified only after proof review.</h2>
   <div class="profile-chips"><span>Services</span><span>Guest / bridal minutes</span><span>Team size</span><span>Daily capacity</span><span>Service areas</span><span>Artist-set pricing</span></div>
   <p class="hint">Sample profile layout. Real numbers come from each artist's own registered profile — no fake ratings, no invented earnings.</p></div>
@@ -369,7 +369,7 @@
 <section data-view="auth" id="view-auth" class="auth-page" data-classical="v2" hidden>
   <div class="auth-shell">
     <aside class="auth-visual" aria-label="Muhurat Overflow">
-      <img class="auth-visual-img" src="assets/bride-hero.webp" alt="Indian bride in red and gold wedding makeup">
+      <img class="auth-visual-img" src="assets/bride-hero.webp" loading="lazy" width="984" height="688" alt="Indian bride in red and gold wedding makeup">
       <div class="auth-visual-shade" aria-hidden="true"></div>
       <div class="auth-visual-content">
         <button type="button" class="auth-back" data-go="pool"><span data-i18n="backPool"></span></button>
@@ -581,7 +581,7 @@
 <section data-view="how" id="view-how" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <h2 class="section-title" data-i18n="howTitle"></h2><p class="hint" data-i18n="howSub"></p>
-  <img loading="lazy" class="how-photo" src="assets/bride-detail.webp" alt="Open professional makeup kit with brushes and lipsticks">
+  <img loading="lazy" width="648" height="454" class="how-photo" src="assets/bride-detail.webp" alt="Open professional makeup kit with brushes and lipsticks">
   <section class="steps-grid reveal">
     <div class="step-card"><span class="step-tag">1</span><h3 data-i18n="step1Title"></h3><p data-i18n="step1Sub"></p></div>
     <div class="step-card"><span class="step-tag">2</span><h3 data-i18n="step2Title"></h3><p data-i18n="step2Sub"></p></div>
@@ -624,7 +624,7 @@
 <section data-view="artist" id="view-artist" class="classical" data-classical="v2" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas workspace" id="artistDash" data-workspace="artist" aria-label="Artist workspace"><h2 data-i18n="artistDashTitle"></h2><p class="hint" data-i18n="artistDashSub"></p>
-    <img loading="lazy" class="dash-photo" src="assets/artist-close.webp" alt="Makeup artist applying party makeup to a client"><div id="artistAccount" class="account-panel"></div><h3 data-i18n="artistRoutes"></h3>
+    <img loading="lazy" width="736" height="560" class="dash-photo" src="assets/artist-close.webp" alt="Makeup artist applying party makeup to a client"><div id="artistAccount" class="account-panel"></div><h3 data-i18n="artistRoutes"></h3>
     <div id="artistRateProfile"></div><div id="artistPoolSelector"></div><div id="artistClassical" class="classical-artist" aria-label="Artist day route"></div><div class="dash-grid summary-cards" id="artistSummary" aria-label="Artist summary"></div><div id="artistOffer"></div><h3 data-i18n="classicalTravelRoute"></h3><div id="artistRouteTimeline"></div><div class="live-panel" id="artistLive"></div>
     <p class="hint" id="artistDashRoleNote" role="status"></p>
     <p class="error-banner" id="artistDashError" role="alert" hidden></p>
@@ -701,6 +701,6 @@
 <script src="config.js"></script>
 <script type="module" src="app.js?v=20261221-api-host-fix"></script>
 <script src="redesign.js" defer></script>
-<script src="https://sentineltrace.4.188.117.135.sslip.io/sentinel.js" data-site-id="site_c87be69a4b83" data-task="general" async></script>
+<script src="https://sentineltrace.4.188.117.135.sslip.io/sentinel.js" data-site-id="site_c87be69a4b83" data-task="general" crossorigin="anonymous" referrerpolicy="no-referrer" async></script>
 </body>
 </html>

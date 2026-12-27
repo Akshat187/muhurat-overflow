@@ -3,6 +3,7 @@
 // CI installs playwright + chromium; locally set PLAYWRIGHT_CORE_PATH if needed)
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 
 let chromium;
 try { ({ chromium } = await import("playwright")); }
@@ -14,7 +15,7 @@ catch {
 
 const PORT = 8791;
 const server = spawn(process.execPath, ["src/server.js"], {
-  cwd: new URL("..", import.meta.url).pathname,
+  cwd: fileURLToPath(new URL("..", import.meta.url)),
   env: { ...process.env, PORT: String(PORT) }, stdio: "ignore",
 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
