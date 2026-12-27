@@ -329,10 +329,11 @@
   showReveals(); setTimeout(showReveals, 600);
 
   // Stale demo dates -> dynamic future sample date (labelled sample)
-  function futureDate(days) { const d = new Date(); d.setDate(d.getDate() + days); return d.toISOString().slice(0, 10); }
+  function localDateString(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  function futureDate(days) { const d = new Date(); d.setDate(d.getDate() + days); return localDateString(d); }
   ["dateInput", "findDate"].forEach(function (id) {
     const el = document.getElementById(id);
-    if (el && (!el.value || el.value <= new Date().toISOString().slice(0, 10))) el.value = futureDate(14);
+    if (el && (!el.value || el.value <= localDateString(new Date()))) el.value = futureDate(14);
   });
   const chat = $("#chat");
   if (chat && /25 Dec/.test(chat.value)) chat.value = chat.value.replace("25 Dec", "Sample date");
