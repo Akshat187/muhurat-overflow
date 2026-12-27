@@ -23,5 +23,5 @@ test("dashboards alive without obscuring sidebar", () => {
   assert.ok(css.includes("margin-left:24px"));
 });
 test("reference crops differ by section", () => {
-  for (const x of ["bride-hero.webp", "bride-story.webp", "salon-artist.webp", "artist-close.webp", "salon-room.webp", "bride-detail.webp"]) assert.ok(html.includes(x) || js.includes(x), x);
+  for (const x of ["hero.webp", "bride-story.webp", "salon-artist.webp", "artist-close.webp", "salon-room.webp", "bride-detail.webp"]) assert.ok(html.includes(x) || js.includes(x), x);
 });

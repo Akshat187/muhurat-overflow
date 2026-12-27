@@ -3,7 +3,7 @@ const html=fs.readFileSync("public/index.html","utf8"), i18n=fs.readFileSync("pu
 test("hero badges populated, no empty pills, skeleton removed after load",()=>{
   assert.match(html,/hero-badges/); assert.match(i18n,/Hyderabad Pilot/); assert.match(i18n,/3-Salon Pool/);
   assert.match(css,/body:not\(\.is-loading\) \.app-skeleton\{display:none!important\}/);
-  assert.match(html,/assets\/bride-hero\.webp/);
+  assert.match(html,/assets\/hero\.webp/);
 });
 test("feature cards opaque with dark text",()=>{
   assert.match(css,/\.feature-card\{background:#fffaf0!important;backdrop-filter:none!important/);
