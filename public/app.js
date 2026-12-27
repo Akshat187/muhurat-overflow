@@ -13,6 +13,10 @@ let authToken = localStorage.getItem("muhurat-auth-token") || "";
 const qLang = new URLSearchParams(location.search).get("lang");
 let lang = qLang === "hi" || qLang === "en" ? qLang : (localStorage.getItem("muhurat-lang") === "hi" ? "hi" : "en");
 const t = () => STRINGS[lang];
+// Local calendar date (YYYY-MM-DD). Date-only values must not use the UTC
+// ISO date: that shifts a day near midnight IST.
+const localDateString = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const futureLocalDate = (days, base = new Date()) => { const d = new Date(base); d.setDate(d.getDate() + days); return localDateString(d); };
 const inr = (n) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(n);
 const fmtDate = (iso) => {
   const d = new Date(iso + "T00:00:00");
@@ -317,7 +321,7 @@ function animateCounters(root) {
 }
 function livePanel(p, fee, split) {
   const stageInfo = derivePoolStage(p);
-  const date = p?.date || new Date().toISOString().slice(0, 10);
+  const date = p?.date || localDateString(new Date());
   const money = p ? deriveSalonMoney(p, fee) : [];
   const rows = money.length ? money.map((x) => `<div class="fee-row"><span>${esc(x.vendor.replace(" (demo)", ""))}</span><span class="fee-track"><i style="width:${fee ? Math.max(8, Math.min(100, (x.share || 0) / Math.max(fee, 1) * 100)) : 0}%"></i></span><b>${x.share != null ? inr(x.share) : "—"}</b></div>`).join("")
     : `<p class="hint">${esc(t().poolEmpty)}</p>`;
@@ -941,7 +945,7 @@ function renderDashboards(state) {
     .filter((artist) => !currentUser || currentUser.role === "admin" || artist.id === currentUser.id || artist.demo);
   const calEl = $("#artistCalendar"); if (calEl) calEl.innerHTML = visibleArtists.map((artist) => availabilityCalendarHtml(state, artist, pools)).join("");
   $("#artistAvailability").innerHTML = visibleArtists.map((artist) => {
-    const date = artist.demo ? state.demoDate : new Date(Date.now()+14*864e5).toISOString().slice(0,10);
+    const date = artist.demo ? state.demoDate : futureLocalDate(14);
     const slots = avail[artist.id]?.[date] || (artist.demo ? ["10:00", "13:00", "16:00"] : []);
     const canEdit = canActAsArtist(artist.id);
     return `<div class="avail-row"><b>${esc(artist.name)}</b>${canEdit ? "" : ` <span class="status-badge pending">🔒 Artist only</span>`}<label class="hint">Date <input type="date" data-avail-date="${esc(artist.id)}" value="${date}" ${canEdit ? "" : "disabled"}></label><div class="avail-slots">${["10:00", "13:00", "16:00"].map((slot) =>
@@ -1157,7 +1161,7 @@ function poolLink() {
   const u = new URL(location.href);
   const openSlot = (pool?.openSlots || [])[0] || "16:00";
   u.hash = "pool";
-  u.search = new URLSearchParams({ area: (pool?.area || "Sector 12").replace(/\s+/g, "-"), date: pool?.date || state?.demoDate || new Date(Date.now()+14*864e5).toISOString().slice(0,10), slot: openSlot, count: String(Math.min(2, Math.max(1, pool?.seatsLeft ?? 2))), session: demoSession }).toString();
+  u.search = new URLSearchParams({ area: (pool?.area || "Sector 12").replace(/\s+/g, "-"), date: pool?.date || state?.demoDate || futureLocalDate(14), slot: openSlot, count: String(Math.min(2, Math.max(1, pool?.seatsLeft ?? 2))), session: demoSession }).toString();
   return u.toString();
 }
 $("#copyPoolLinkBtn").onclick = async () => {

@@ -19,7 +19,7 @@ test("cancelled stage callbacks cannot update UI after Reset (simulation)", asyn
   const cancel = () => { timers.forEach(clearTimeout); timers = []; };
   const startSeq = () => {
     cancel();
-    ["ready", "match", "confirmed"].forEach((s, i) =>
+    ["ready", "match", "awaiting"].forEach((s, i) =>
       timers.push(setTimeout(() => { stage = s; }, 20 + i * 20)));
   };
   startSeq();
@@ -31,5 +31,5 @@ test("cancelled stage callbacks cannot update UI after Reset (simulation)", asyn
   // Start twice: first sequence must not interfere
   startSeq(); startSeq();
   await new Promise(r => setTimeout(r, 100));
-  assert.equal(stage, "confirmed");
+  assert.equal(stage, "awaiting");
 });

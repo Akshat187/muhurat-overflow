@@ -366,13 +366,14 @@
   // Pooling demo complete sequence + reject/backup
   const stages = $$("#demoStages li");
   function setStage(name) { stages.forEach((li) => li.classList.toggle("on", li.dataset.stage === name)); }
+  let stageTimers = [];
+  function cancelStageTimers() { stageTimers.forEach(clearTimeout); stageTimers = []; }
   const rejectBtn = $("#demoRejectBtn");
   if (rejectBtn) rejectBtn.onclick = function () {
+    cancelStageTimers(); clearTimeout(timer);
     setStage("match");
     if (msg) msg.textContent = "Artist rejects → backup artist is offered the same route. If backup fee is higher, salons must approve the extra fee first. If no backup, pool is released and verified manual UPI is refund-pending. Never auto-confirmed.";
   };
-  let stageTimers = [];
-  function cancelStageTimers() { stageTimers.forEach(clearTimeout); stageTimers = []; }
   if (start) {
     const oldStart = start.onclick;
     start.onclick = function () {
@@ -383,7 +384,7 @@
         ["match", "Artist match: availability, capacity, team and service area checked."],
         ["route", "Route generated: 10 AM Salon A → travel+buffer → 1 PM Salon B → travel+buffer → 4 PM Salon C."],
         ["fee", "Fee split example: ₹4,500 artist fee ÷ 3 salons = ₹1,500 per salon (₹750 per booking). Manual UPI, no escrow."],
-        ["confirmed", "Confirmed only after artist accepts AND admin locks the pool. Until then: Ready for approval."]];
+        ["awaiting", "Awaiting artist acceptance + admin lock. This demo never confirms a booking — only the real backend can, after artist accepts AND admin locks the pool."]];
       seq.forEach(function ([stage, text], i) {
         stageTimers.push(setTimeout(function () { setStage(stage); if (msg) msg.textContent = text; }, reduced ? 0 : 2900 + i * 900));
       });
