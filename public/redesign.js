@@ -578,3 +578,91 @@
     if (findMsg) new MutationObserver(syncEmpty).observe(findMsg, { childList: true, characterData: true, subtree: true });
   }
 })();
+
+/* Reference-match polish (27 Dec 2026): ivory hero, finder sidebar+cards,
+   dashboard date chip, mobile bottom-nav icons. Presentation only; all
+   IDs, handlers and backend behaviour preserved. */
+(function () {
+  "use strict";
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
+
+  // Hero: keep headline/model/CTAs/steps; move status, next-step, demo and
+  // feature cards below the hero so the first screen matches the reference.
+  const hero = $(".hero");
+  if (hero && !$(".hero-below")) {
+    const below = document.createElement("section");
+    below.className = "hero-below";
+    below.setAttribute("aria-label", "Pilot status and demo");
+    [".status-strip", ".next-strip", ".demo-entry", ".feature-cards"].forEach(function (sel) {
+      const el = $(sel, hero); if (el) below.appendChild(el);
+    });
+    hero.insertAdjacentElement("afterend", below);
+  }
+
+  // Finder: compact filter sidebar + visual result cards (drawer on mobile).
+  const findCard = $("#findCard");
+  if (findCard && !$(".find-layout", findCard)) {
+    const layout = document.createElement("div"); layout.className = "find-layout";
+    const aside = document.createElement("aside"); aside.className = "find-filters";
+    aside.setAttribute("aria-label", "Filter search");
+    aside.innerHTML = '<h3 class="find-filters-title">Filter Search</h3>';
+    const mainCol = document.createElement("div"); mainCol.className = "find-main";
+    const head = document.createElement("div"); head.className = "find-results-head";
+    head.innerHTML = '<h3 id="findCount">Available Salons</h3>';
+    mainCol.appendChild(head);
+    const sortLabel = $("#findSort")?.closest("label");
+    const kids = [...findCard.children];
+    const mainIds = new Set(["findMap", "findResults", "findEmpty", "compareBox", "shareShortlistBtn", "findMsg"]);
+    kids.forEach(function (el) {
+      if (el.tagName === "H2" || el.classList.contains("hint")) return; // stay as card header
+      if (mainIds.has(el.id) || el.tagName === "H3") mainCol.appendChild(el);
+      else aside.appendChild(el);
+    });
+    if (sortLabel) head.appendChild(sortLabel);
+    const toggle = document.createElement("button");
+    toggle.type = "button"; toggle.className = "find-filter-toggle primary";
+    toggle.textContent = "Filters"; toggle.setAttribute("aria-expanded", "false");
+    toggle.onclick = function () {
+      const open = aside.classList.toggle("open");
+      toggle.setAttribute("aria-expanded", String(open));
+    };
+    layout.append(aside, mainCol);
+    findCard.append(toggle, layout);
+    const results = $("#findResults"), count = $("#findCount");
+    const syncCount = function () {
+      if (!results || !count) return;
+      const visible = $$(":scope > li", results).filter((li) => !li.hidden && !li.classList.contains("skeleton-card")).length;
+      count.textContent = visible ? `Available Salons (${visible} result${visible === 1 ? "" : "s"})` : "Available Salons";
+    };
+    if (results) { syncCount(); new MutationObserver(syncCount).observe(results, { childList: true, attributes: true, subtree: true, attributeFilter: ["hidden"] }); }
+    // Long guidance collapses instead of crowding results.
+    const note = document.createElement("details"); note.className = "find-policy";
+    note.innerHTML = "<summary>How booking and payment work</summary><p>6/6 is ready for approval, not confirmed. A pool is confirmed only after the artist accepts and admin locks the route. Payment is manual UPI with admin UTR verification; no gateway money is taken in the pilot.</p>";
+    mainCol.appendChild(note);
+  }
+
+  // Dashboard date chip: same one demo-date source as finder/booking.
+  const demoDate = document.body.dataset.demoDate;
+  if (demoDate) {
+    const label = new Date(demoDate + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+    $$(".ws-next-action").forEach(function (box) {
+      if ($(".ws-date-chip", box)) return;
+      const chip = document.createElement("span");
+      chip.className = "ws-date-chip"; chip.textContent = "▦ " + label;
+      chip.title = "Pool date (one India-local date source)";
+      box.appendChild(chip);
+    });
+  }
+
+  // Mobile bottom nav: icon + label, reference style.
+  const icons = { home: "⌂", pools: "▦", bookings: "✦", profile: "◉" };
+  $$(".bottomnav button").forEach(function (b) {
+    const icon = icons[b.dataset.bottom];
+    if (icon && !$(".bottom-icon", b)) {
+      const i = document.createElement("span");
+      i.className = "bottom-icon"; i.setAttribute("aria-hidden", "true"); i.textContent = icon;
+      b.prepend(i);
+    }
+  });
+})();
