@@ -675,7 +675,7 @@ function renderOtpVisibility(state) {
 // GET /api/admin/waitlist (server strips phoneHash; phone last 4 only).
 // Cached briefly so dashboard re-renders do not spam the API; the
 // Refresh button forces a reload.
-let adminWaitlistCache = null, adminWaitlistAt = 0, adminWaitlistLoading = false;
+let adminWaitlistCache = null, adminWaitlistAt = 0, adminWaitlistFailedAt = 0, adminWaitlistLoading = false, adminWaitlistReqSeq = 0;
 const WAITLIST_CATEGORY_LABELS = { mehndi: "Mehndi", photographer: "Photographer", dj: "DJ",
   tent: "Tent", caterer: "Caterer", pandit: "Pandit Ji", band: "Band" };
 const fmtIST = (iso) => { const d = new Date(iso || ""); return Number.isNaN(d.getTime()) ? "" :
@@ -699,23 +699,32 @@ function adminWaitlistHtml(leads) {
 async function loadAdminWaitlist(force = false) {
   const el = $("#adminWaitlist"); if (!el) return;
   if (currentUser?.role !== "admin") {
-    adminWaitlistCache = null;
+    adminWaitlistReqSeq++;
+    adminWaitlistCache = null; adminWaitlistAt = 0; adminWaitlistFailedAt = 0;
     el.innerHTML = `<p class="hint">Login as admin to see waitlist leads.</p>`;
     return;
   }
-  if (!force && adminWaitlistCache) { el.innerHTML = adminWaitlistHtml(adminWaitlistCache); bindAdminWaitlistActions(el); return; }
+  if (!force && adminWaitlistCache && Date.now() - adminWaitlistAt < 30000) {
+    el.innerHTML = adminWaitlistHtml(adminWaitlistCache); bindAdminWaitlistActions(el); return;
+  }
+  if (!force && !adminWaitlistCache && adminWaitlistFailedAt && Date.now() - adminWaitlistFailedAt < 15000) return;
   if (adminWaitlistLoading) return;
-  if (!force && Date.now() - adminWaitlistAt < 30000 && adminWaitlistCache) return;
   adminWaitlistLoading = true;
+  const seq = ++adminWaitlistReqSeq;
   el.innerHTML = `<p class="hint">Loading waitlist leads…</p>`;
   try {
     const r = await api("/api/admin/waitlist");
+    if (seq !== adminWaitlistReqSeq || currentUser?.role !== "admin") return;
     adminWaitlistCache = Array.isArray(r.waitlist) ? r.waitlist : [];
     adminWaitlistAt = Date.now();
+    adminWaitlistFailedAt = 0;
     el.innerHTML = adminWaitlistHtml(adminWaitlistCache); bindAdminWaitlistActions(el);
   } catch (e) {
-    el.innerHTML = `<p class="hint">⚠ Could not load waitlist leads: ${esc(humanError(e))} Use Refresh waitlist to try again.</p>`;
-  } finally { adminWaitlistLoading = false; }
+    if (seq !== adminWaitlistReqSeq || currentUser?.role !== "admin") return;
+    adminWaitlistFailedAt = Date.now();
+    const statusNote = e?.status ? ` (HTTP ${e.status})` : "";
+    el.innerHTML = `<p class="hint">⚠ Could not load waitlist leads: ${esc(humanError(e))}${esc(statusNote)} Use Refresh waitlist to try again.</p>`;
+  } finally { if (seq === adminWaitlistReqSeq) adminWaitlistLoading = false; }
 }
 
 function bindAdminWaitlistActions(el) {
@@ -733,7 +742,8 @@ function bindAdminWaitlistActions(el) {
 }
 async function exportAdminWaitlist() {
   if (currentUser?.role !== "admin") { setMsg("⚠ Login as admin to export waitlist leads."); return; }
-  const leads = adminWaitlistCache || [];
+  if (adminWaitlistCache === null) { setMsg("⚠ Waitlist leads are not loaded yet. Click Refresh waitlist before exporting."); return; }
+  const leads = adminWaitlistCache;
   try { await api("/api/admin/waitlist/export", { count: leads.length }); }
   catch (e) { setMsg("⚠ Export not audited, download stopped: " + humanError(e)); return; }
   const cell = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
@@ -983,7 +993,7 @@ function renderDashboards(state) {
   ["#salonLive", "#artistLive", "#adminLive"].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = panel; });
   animateCounters(document);
   $("#adminPools").innerHTML = pools.length
-    ? `<ul class="dash-list">${pools.map((x) => `<li><b>${esc(x.area)}</b> · ${esc(fmtDate(x.date))} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.status] || x.status)}<br>${esc(t().primaryArtist)}: ${x.assignment?.artist ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().backupArtist)}: ${(x.assignment?.rejectedBy || []).length ? esc(x.assignment.artist?.name || t().notAssigned) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().adminGuarantee)}: ${deriveFee(state, x) != null ? inr(deriveFee(state, x)) : "—"}${x.cancellation?.feePolicy ? `<br><small>Cancelled (${esc(x.cancellation.reason)}) · policy: ${esc(x.cancellation.feePolicy)}</small>` : ""}${currentUser?.role === "admin" && ["open", "assigned", "confirmed"].includes(x.status) ? `<div class="hero-cta"><input id="adminCancelReason-${esc(x.id)}" maxlength="200" placeholder="Cancellation reason (after calling parties)"><button type="button" class="danger" data-admin-pool-cancel="${esc(x.id)}">Cancel pool${x.status === "confirmed" ? " (admin)" : ""}</button></div>` : ""}</li>`).join("")}</ul>`
+    ? `<ul class="dash-list">${pools.map((x) => `<li><b>${esc(x.area)}</b> · ${esc(fmtDate(x.date))} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.status] || x.status)}<br>${esc(t().primaryArtist)}: ${x.assignment?.artist ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().backupArtist)}: ${(x.assignment?.rejectedBy || []).length ? esc(x.assignment.artist?.name || t().notAssigned) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().adminGuarantee)}: ${deriveFee(state, x) != null ? inr(deriveFee(state, x)) : "—"}${x.cancellation?.feePolicy ? `<br><small>Cancelled (${esc(x.cancellation.reason)}) · policy: ${esc(x.cancellation.feePolicy)}</small>` : ""}${currentUser?.role === "admin" && ["open", "assigned", "confirmed"].includes(x.status) ? `<div class="hero-cta"><input id="adminCancelReason-${esc(x.id)}" aria-label="Cancellation reason" maxlength="200" placeholder="Cancellation reason (after calling parties)"><button type="button" class="danger" data-admin-pool-cancel="${esc(x.id)}">Cancel pool${x.status === "confirmed" ? " (admin)" : ""}</button></div>` : ""}</li>`).join("")}</ul>`
     : `<p class="hint">${esc(t().poolEmpty)}</p>`;
   document.querySelectorAll("[data-admin-pool-cancel]").forEach((b) => b.onclick = async () => {
     const pid = b.dataset.adminPoolCancel;
@@ -992,14 +1002,25 @@ function renderDashboards(state) {
     catch (e) { setMsg("⚠ " + e.message); }
   });
   const trustChecklist = `<details class="queue-item" open><summary><b>Manual verification checklist (pilot — not automated KYC) — all 6 steps</b></summary><ol class="checklist-steps"><li>Call / WhatsApp video-call the registered number; confirm shop or artist name, area and owner.</li><li>Open the Maps/Instagram proof link; it must match the claimed business/work. ⚠ Duplicate proof link = check carefully before approving.</li><li>Same phone/email cannot register twice (blocked in code). One person cannot be salon + artist in the same pool (blocked in code).</li><li>Artist: confirm payout UPI belongs to the artist (₹1 penny-drop or statement name) before first payout.</li><li>Before pool lock: call each salon — real customers? Agree the split?</li><li>Approve only then: badge reads “Verified (manual pilot)”.</li></ol></details>`;
+  const safeProofHref = (url) => /^https:\/\//i.test(String(url || "").trim()) ? String(url).trim() : "";
+  const vendorMeta = (v) => {
+    const proof = safeProofHref(v.proofLink);
+    return `${v.dayRate ? ` · ${inr(v.dayRate)}/day` : ""}${v.phoneMasked ? ` · ${esc(v.phoneMasked)}` : ""}${proof ? ` · <a href="${esc(proof)}" target="_blank" rel="noopener noreferrer">Open proof link</a>` : ` · <span class="status-badge pending">No proof link</span>`}`;
+  };
+  const approvedVendors = vendors.filter((v) => v.status === "approved");
   $("#adminVerify").innerHTML = currentUser?.role !== "admin"
     ? `<p class="hint">Login as admin to approve salon and artist profiles. Verification is manual for the pilot — not automated KYC.</p>`
     : trustChecklist + (pending.length
-      ? `<ul class="dash-list">${pending.map((v) => `<li><b>${esc(v.shopName)}</b> · ${esc(v.area)} · ${esc(v.type)} · ${esc(t().badgePending)}${v.duplicateProof ? ` · <span class="status-badge bad">⚠ Duplicate proof link</span>` : ""} <button type="button" class="primary" data-admin-approve="${esc(v.id)}">Approve → Verified (manual pilot)</button> <button type="button" class="danger" data-admin-reject="${esc(v.id)}">Reject</button> <span data-contact="${esc(v.id)}">••••••</span> <select data-purpose="${esc(v.id)}"><option value="verification">Verification</option><option value="booking">Booking</option><option value="payment">Payment</option><option value="support">Support</option></select> <button type="button" data-reveal="${esc(v.id)}">Reveal contact</button> <button type="button" data-hide="${esc(v.id)}">Hide</button></li>`).join("")}</ul>`
-      : `<p class="hint">No pending Hyderabad pilot applications.</p>`) + `<h4>Approved vendors</h4><ul class="dash-list">${vendors.filter(v=>v.status==="approved").map(v=>`<li><b>${esc(v.shopName)}</b> · ${esc(v.area)} <span data-contact="${esc(v.id)}">••••••</span> <select data-purpose="${esc(v.id)}"><option value="verification">Verification</option><option value="booking">Booking</option><option value="payment">Payment</option><option value="support">Support</option></select> <button type="button" data-reveal="${esc(v.id)}">Reveal contact</button> <button type="button" data-hide="${esc(v.id)}">Hide</button></li>`).join("")}</ul>`;
-  document.querySelectorAll("[data-admin-approve]").forEach((b) => b.onclick = () => review(b.dataset.adminApprove, true, b));
-  document.querySelectorAll("[data-reveal]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{const purpose=document.querySelector(`[data-purpose="${b.dataset.reveal}"]`).value;const r=await api(`/api/admin/vendors/${encodeURIComponent(b.dataset.reveal)}/contact/reveal`,{purpose});document.querySelector(`[data-contact="${b.dataset.reveal}"]`).textContent=r.phone}catch(e){setMsg("⚠ "+e.message)}b.disabled=false});
-  document.querySelectorAll("[data-hide]").forEach(b=>b.onclick=()=>document.querySelector(`[data-contact="${b.dataset.hide}"]`).textContent="••••••");
+      ? `<ul class="dash-list">${pending.map((v) => `<li><b>${esc(v.shopName)}</b> · ${esc(v.area)} · ${esc(v.type)} · ${esc(t().badgePending)}${vendorMeta(v)}${v.duplicateProof ? ` · <span class="status-badge bad">⚠ Duplicate proof link</span>` : ""} <button type="button" class="primary" data-admin-approve="${esc(v.id)}"${v.duplicateProof ? ` data-dup-proof="1"` : ""}>Approve → Verified (manual pilot)</button> <button type="button" class="danger" data-admin-reject="${esc(v.id)}">Reject</button> <span data-contact="${esc(v.id)}">••••••</span> <select aria-label="Contact reveal purpose" data-purpose="${esc(v.id)}"><option value="verification">Verification</option><option value="booking">Booking</option><option value="payment">Payment</option><option value="support">Support</option></select> <button type="button" data-reveal="${esc(v.id)}">Reveal contact</button> <button type="button" data-hide="${esc(v.id)}">Hide</button></li>`).join("")}</ul>`
+      : `<p class="hint">No pending Hyderabad pilot applications.</p>`) + `<h4>Approved vendors</h4>` + (approvedVendors.length
+      ? `<ul class="dash-list">${approvedVendors.map((v) => `<li><b>${esc(v.shopName)}</b> · ${esc(v.area)} · ${esc(v.type)}${vendorMeta(v)} <span data-contact="${esc(v.id)}">••••••</span> <select aria-label="Contact reveal purpose" data-purpose="${esc(v.id)}"><option value="verification">Verification</option><option value="booking">Booking</option><option value="payment">Payment</option><option value="support">Support</option></select> <button type="button" data-reveal="${esc(v.id)}">Reveal contact</button> <button type="button" data-hide="${esc(v.id)}">Hide</button></li>`).join("")}</ul>`
+      : `<p class="hint">No approved vendors yet.</p>`);
+  document.querySelectorAll("[data-admin-approve]").forEach((b) => b.onclick = () => {
+    if (b.dataset.dupProof === "1" && !confirm("This vendor shares a proof link with another non-rejected vendor. Confirm you manually verified both businesses?")) return;
+    review(b.dataset.adminApprove, true, b);
+  });
+  document.querySelectorAll("[data-reveal]").forEach((b) => b.onclick = async () => { b.disabled = true; try { const row = b.closest("li"); const purpose = row?.querySelector("[data-purpose]")?.value || "verification"; const r = await api(`/api/admin/vendors/${encodeURIComponent(b.dataset.reveal)}/contact/reveal`, { purpose }); const c = row?.querySelector("[data-contact]"); if (c) c.textContent = r.phone; } catch (e) { setMsg("⚠ " + e.message); } b.disabled = false; });
+  document.querySelectorAll("[data-hide]").forEach((b) => b.onclick = () => { const c = b.closest("li")?.querySelector("[data-contact]"); if (c) c.textContent = "••••••"; });
   document.querySelectorAll("[data-admin-reject]").forEach((b) => b.onclick = () => review(b.dataset.adminReject, false, b));
   loadAdminWaitlist();
   const waitlistRefreshBtn = $("#adminWaitlistRefresh");
@@ -1046,7 +1067,7 @@ function renderDashboards(state) {
     const canCancel = p && (["open", "assigned"].includes(p.status) || (p.status === "confirmed" && currentUser?.role === "admin"));
     controls.innerHTML = !p ? "" : ["cancelled", "released", "unfilled"].includes(p.status)
       ? `<button type="button" class="primary" data-pool-recover="1">Recover pool</button>`
-      : canCancel ? `<input id="poolCancelReason" maxlength="200" placeholder="Cancellation reason"><button type="button" class="danger" data-pool-cancel="1">Cancel pool</button>` : "";
+      : canCancel ? `<input id="poolCancelReason" aria-label="Cancellation reason" maxlength="200" placeholder="Cancellation reason"><button type="button" class="danger" data-pool-cancel="1">Cancel pool</button>` : "";
     const cancelBtn = controls.querySelector("[data-pool-cancel]");
     if (cancelBtn) cancelBtn.onclick = async () => { try { const reason = ($("#poolCancelReason")?.value || "").trim() || "pool_cancelled"; const r = await api("/api/pools/cancel", { poolId: p.id, reason }); render(r.state); setMsg("Pool cancelled."); } catch (e) { setMsg("⚠ " + e.message); } };
     const recoverBtn = controls.querySelector("[data-pool-recover]");

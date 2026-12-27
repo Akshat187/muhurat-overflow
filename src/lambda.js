@@ -6,7 +6,7 @@
 // model output falls back to the local Hinglish parser in src/api.js.
 import { randomUUID } from "node:crypto";
 import { createApi } from "./api.js";
-import { audit, createSession, publicUser, secretMatches, verifyPassword } from "./auth.js";
+import { audit, authenticate, createSession, publicUser, secretMatches, verifyPassword } from "./auth.js";
 import { SnapshotTooLargeError, assertSnapshotWithinLimit } from "./persistence.js";
 import { assertManifestSafe } from "./reservation.js";
 import { validateWaitlist, waitlistItems, publicWaitlistLead, adminWaitlistLead, WAITLIST_CATEGORY_IDS, WAITLIST_STATUSES, waitlistLockKey } from "./waitlist.js";
@@ -521,26 +521,34 @@ export function createHandler(options = {}) {
           throw e;
         }
       }
-      if (!scheduled && ((method === "GET" && path === "/api/admin/waitlist") || (method === "POST" && ["/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export"].includes(path))) && useDynamo && !options.persistence && !options.persistenceFor) {
+      if (!scheduled && ((method === "GET" && path === "/api/admin/waitlist") || (method === "POST" && ["/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export"].includes(path))) && ((useDynamo && !options.persistence && !options.persistenceFor) || options.waitlistDb)) {
         // Admin waitlist lives outside manifest (WAITLIST# rows): verify admin
-        // via production store, then Query each category partition.
+        // directly (without building full state payload), then Query each
+        // category partition in parallel.
         const prodPersistence = persistenceFor("production", null);
         const mode0 = storageMode(env);
-        const loadedE = mode0 === "entity" ? await prodPersistence.loadEntities() : null;
-        const loadedS = loadedE ? null : await prodPersistence.load();
+        const loadedE = mode0 === "entity" && prodPersistence ? await prodPersistence.loadEntities() : null;
+        const loadedS = loadedE || !prodPersistence ? null : await prodPersistence.load();
         const authApi = loadedE ? createApi({ store: entityItemsToStore(loadedE.items), mode: "aws", scope: "production", env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null })
           : loadedS ? createApi({ snapshot: loadedS.payload, mode: "aws", scope: "production", env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null })
           : createApi({ mode: "aws", scope: "production", env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null });
-        const me = await authApi.handleAsync("GET", "/api/auth/me", {}, headers);
-        if (me.status !== 200) return json(me.status, me.body);
-        if (me.body.user?.role !== "admin") return json(403, { error: "FORBIDDEN", message: "Admin only" });
-        const sdk = await import("@aws-sdk/client-dynamodb");
-        const db = new sdk.DynamoDBClient({});
+        const actor = authenticate(authApi.store, headers);
+        if (!actor) return json(401, { error: "AUTH_REQUIRED", message: "Login required" });
+        if (actor.role !== "admin") return json(403, { error: "FORBIDDEN", message: "Admin only" });
+        let sdk, db;
+        if (options.waitlistDb) {
+          ({ sdk, db } = options.waitlistDb);
+        } else {
+          sdk = await import("@aws-sdk/client-dynamodb");
+          if (!globalThis.__muhuratWaitlistDb) globalThis.__muhuratWaitlistDb = new sdk.DynamoDBClient({});
+          db = globalThis.__muhuratWaitlistDb;
+        }
+        const waitlistTable = env.TABLE_NAME || process.env.TABLE_NAME;
         if (method === "POST") {
           // Audited admin actions on WAITLIST# rows (outside manifest).
-          const auditRow = (action, details) => db.send(new sdk.PutItemCommand({ TableName: process.env.TABLE_NAME,
+          const auditRow = (action, details) => db.send(new sdk.PutItemCommand({ TableName: waitlistTable,
             Item: marshallItem({ PK: "AUDIT#waitlist", SK: `${new Date().toISOString()}#${randomUUID()}`,
-              entityType: "AUDIT", action, actorId: me.body.user.id, ...details }) }));
+              entityType: "AUDIT", action, actorId: actor.id, ...details }) }));
           if (path.endsWith("/export")) {
             await auditRow("waitlist_exported", { count: Number(body.count) || 0 });
             return json(200, { exported: Number(body.count) || 0, audited: true });
@@ -549,22 +557,22 @@ export function createHandler(options = {}) {
             return json(422, { error: "BAD_LEAD", message: "Valid categoryId and lead id required" });
           const key = { PK: { S: `WAITLIST#${body.categoryId}` }, SK: { S: `LEAD#${body.id}` } };
           if (path.endsWith("/delete")) {
-            const found = await db.send(new sdk.GetItemCommand({ TableName: process.env.TABLE_NAME, Key: key, ConsistentRead: true }));
+            const found = await db.send(new sdk.GetItemCommand({ TableName: waitlistTable, Key: key, ConsistentRead: true }));
             if (!found.Item) return json(404, { error: "WAITLIST_LEAD_NOT_FOUND", message: "Waitlist lead not found" });
             const lead = unmarshallItem(found.Item), lock = waitlistLockKey(lead);
             await db.send(new sdk.TransactWriteItemsCommand({ TransactItems: [
-              { Delete: { TableName: process.env.TABLE_NAME, Key: key } },
-              { Delete: { TableName: process.env.TABLE_NAME, Key: { PK: { S: lock.PK }, SK: { S: lock.SK } } } }] }));
+              { Delete: { TableName: waitlistTable, Key: key } },
+              { Delete: { TableName: waitlistTable, Key: { PK: { S: lock.PK }, SK: { S: lock.SK } } } }] }));
             await auditRow("waitlist_lead_deleted", { categoryId: body.categoryId, leadId: body.id });
             return json(200, { deleted: true, id: body.id });
           }
           if (!WAITLIST_STATUSES.has(body.status))
             return json(422, { error: "BAD_STATUS", message: "Status must be NEW, CONTACTED or CLOSED" });
           try {
-            await db.send(new sdk.UpdateItemCommand({ TableName: process.env.TABLE_NAME, Key: key,
+            await db.send(new sdk.UpdateItemCommand({ TableName: waitlistTable, Key: key,
               UpdateExpression: "SET #s = :s, statusUpdatedAt = :at, statusUpdatedBy = :by",
               ExpressionAttributeNames: { "#s": "status" },
-              ExpressionAttributeValues: { ":s": { S: body.status }, ":at": { S: new Date().toISOString() }, ":by": { S: me.body.user.id } },
+              ExpressionAttributeValues: { ":s": { S: body.status }, ":at": { S: new Date().toISOString() }, ":by": { S: actor.id } },
               ConditionExpression: "attribute_exists(PK)" }));
           } catch (e) {
             if (e?.name === "ConditionalCheckFailedException")
@@ -574,19 +582,25 @@ export function createHandler(options = {}) {
           await auditRow("waitlist_status_updated", { categoryId: body.categoryId, leadId: body.id, status: body.status });
           return json(200, { updated: true, id: body.id, status: body.status });
         }
-        const leads = [];
-        for (const categoryId of WAITLIST_CATEGORY_IDS) {
+        const pages = await Promise.all(WAITLIST_CATEGORY_IDS.map(async (categoryId) => {
+          const rows = [];
           let startKey;
           do {
-            const out = await db.send(new sdk.QueryCommand({ TableName: process.env.TABLE_NAME, ConsistentRead: true,
+            const params = {
+              TableName: waitlistTable,
+              ConsistentRead: true,
               KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
               ExpressionAttributeValues: { ":pk": { S: `WAITLIST#${categoryId}` }, ":sk": { S: "LEAD#" } },
-              ExclusiveStartKey: startKey }));
-            for (const raw of out.Items || []) leads.push(adminWaitlistLead(unmarshallItem(raw)));
+              ...(startKey ? { ExclusiveStartKey: startKey } : {}),
+            };
+            const out = await db.send(new sdk.QueryCommand(params));
+            for (const raw of out.Items || []) rows.push(adminWaitlistLead(unmarshallItem(raw)));
             startKey = out.LastEvaluatedKey;
           } while (startKey);
-        }
-        leads.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+          return rows;
+        }));
+        const leads = pages.flat();
+        leads.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
         return json(200, { waitlist: leads });
       }
       const scope = chooseSnapshotScope(method, path, headers, body, scheduled);
