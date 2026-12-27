@@ -243,3 +243,92 @@ test("static guards: poolLink uses lastState, register draft cleared on submit, 
   assert.match(httpYml, /Content-Security-Policy/);
   assert.match(httpYml, /https:\/\/1eopxtx3pi\.execute-api\.ap-southeast-2\.amazonaws\.com/);
 });
+
+test("P0-3 polish: redacted backup export strips PII/sessions/OTPs while default stays restorable", () => {
+  const { api, admin } = confirmedManualUpiApi();
+  const full = api.handle("GET", "/api/admin/backup", {}, auth(admin.token));
+  assert.equal(full.status, 200);
+  assert.equal(full.body.format, "muhurat-overflow-backup-v1");
+  assert.ok(full.body.snapshot.includes("PAYUTR112233"));
+
+  const red = api.handle("GET", "/api/admin/backup?redact=1", {}, auth(admin.token));
+  assert.equal(red.status, 200);
+  assert.equal(red.body.redacted, true);
+  assert.equal(red.body.format, "muhurat-overflow-backup-redacted-v1");
+  assert.ok(!red.body.snapshot.includes("PAYUTR112233"));
+  assert.ok(!red.body.snapshot.includes("9810000001"));
+  const parsed = JSON.parse(red.body.snapshot);
+  assert.deepEqual(parsed.sessions, []);
+  assert.deepEqual(parsed.otps, []);
+  assert.deepEqual(parsed.rateLimits, {});
+});
+
+test("P0-3 polish: backupArtifacts increments only after saveBackup succeeds; dualWrite drift surfaces in monitoring", async () => {
+  let saved = null;
+  const failPersistence = {
+    async load() { return saved; },
+    async loadEntities() { return null; },
+    async save(payload, expected) { saved = { payload, version: expected === null ? 1 : expected + 1 }; },
+    async saveEntities() { throw new Error("entity write boom"); },
+    async saveBackup() { throw new Error("s3 down"); },
+    async sweepOrphanGenerations() { return { scanned: 0, deleted: 0 }; },
+  };
+  const hFail = createHandler({ persistenceFor: () => failPersistence, env: { STORAGE_MODE: "dual" } });
+  const rFail = await hFail({ source: "muhurat.scheduler", "detail-type": "Scheduled Event", time: "2026-12-20T00:00:00Z" });
+  assert.equal(rFail.statusCode, 200);
+  const bFail = JSON.parse(rFail.body);
+  assert.equal(bFail.backup.independentStored, false);
+  assert.equal(bFail.backup.storage, "backup-write-failed");
+  assert.equal(bFail.state?.production?.metrics?.backupArtifacts || 0, 0);
+
+  const okPersistence = {
+    async load() { return saved; },
+    async loadEntities() { return null; },
+    async save(payload, expected) { saved = { payload, version: expected === null ? 1 : expected + 1 }; },
+    async saveEntities() {},
+    async saveBackup() { return "s3://bucket/b.json"; },
+    async sweepOrphanGenerations() { return { scanned: 0, deleted: 0 }; },
+  };
+  const { monitoring } = await import("../src/production.js");
+  assert.equal(monitoring(createApi().store).dualWrite.ok, false);
+  const hOk = createHandler({ persistenceFor: () => okPersistence, env: { STORAGE_MODE: "dual" } });
+  const rOk = await hOk({ source: "muhurat.scheduler", "detail-type": "Scheduled Event", time: "2026-12-20T01:00:00Z" });
+  assert.equal(JSON.parse(rOk.body).backup.independentStored, true);
+  assert.equal(monitoring(createApi().store).dualWrite.ok, true);
+});
+
+test("P0-3 polish: cancelBooking { all: true }, cancelPool feeNote, verified priority refund notice, UI wiring", async () => {
+  const { api, admin, poolId } = confirmedManualUpiApi();
+  const c = cancelPool(api.store, poolId, { actor: admin.user, reason: "venue_issue" });
+  assert.match(c.cancellation.feeNote, /manual-mediation/i);
+
+  const api2 = createApi();
+  const pid2 = `${DEMO_DATE}|sector 12|party-makeup`;
+  commitShare(api2.store, pid2, "demo-salon-a", { customerConsent: true });
+  cancelBooking(api2.store, pid2, "demo-salon-a", { all: true });
+  assert.ok(!api2.store.pools.get(pid2).bookings.some((b) => b.vendorId === "demo-salon-a"));
+  assert.ok(!api2.store.pools.get(pid2).commitments.includes("demo-salon-a"));
+
+  // Priority refund notice when verified salon payment is impacted by another salon's expired UPI.
+  const api3 = confirmedManualUpiApi();
+  const pB = submitManualUpiProof(api3.api.store, api3.admin.user, {
+    poolId: api3.poolId, vendorId: "demo-salon-b", amount: 1500, utr: "PENDUTR445566",
+  }, api3.env, new Date("2026-12-20T00:00:00Z"));
+  const { runScheduledJobs, poolCutoffAt } = await import("../src/rules.js");
+  const cutoff = poolCutoffAt(api3.api.store.pools.get(api3.poolId));
+  runScheduledJobs(api3.api.store, new Date(cutoff.getTime() + 1000));
+  const pool3 = api3.api.store.pools.get(api3.poolId);
+  assert.ok(pool3.unfilledDetails.affectedVerifiedPaymentIds.includes(api3.payment.id));
+  assert.ok(pool3.unfilledDetails.expiredUnverifiedPaymentIds.includes(pB.id));
+  assert.ok(pool3.notices.some((n) => n.type === "verified_payments_priority_refund"));
+
+  const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.match(app, /data-artist-cancel/);
+  assert.match(app, /data-admin-pool-cancel/);
+  assert.match(app, /adminBackupRedactedBtn/);
+  assert.match(app, /import\("\.\/demo-engine\.js"\)/);
+  assert.match(app, /heroImg\.style\.setProperty\("--par"/);
+  assert.match(html, /id="adminBackupRedactedBtn"/);
+  assert.match(html, /data-i18n="heroTitle">Pool\. Plan\. Prosper\.</);
+});
