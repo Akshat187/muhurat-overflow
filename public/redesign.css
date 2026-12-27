@@ -159,13 +159,25 @@ body.redesign-complete section.classical{transform:none}
 .verify-states ol{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0}
 .verify-states li{background:rgba(185,151,91,.2);border-radius:999px;padding:8px 14px;font-weight:700}
 @media(max-width:900px){#view-admin .workspace,#view-artist .workspace,#view-salon .workspace{display:grid;width:100%}.ws-main{min-width:0;overflow-wrap:anywhere}}
-/* CLS stability reservations for async-hydrated headers, maps, and dashboard panels */
-.topbar{min-height:68px}
-.subnav{min-height:64px}
-.hero{min-height:560px}
-.landing-route-map,#findMap{min-height:360px}
-.dash-grid,.summary-cards{min-height:110px}
-.chart-card{min-height:170px}
-.workspace>.ws-main{min-height:520px}
-.ws-next-action{min-height:92px}
-#salonAgenda,#artistClassical,#salonLedger,#adminLedger,#salonPaymentTracking,#salonRouteTimeline,#artistRouteTimeline{min-height:120px}
+
+/* review fixes: mobile nav, next-action readability */
+.ws-next-action{max-width:100%}
+.ws-next-action b{font-size:20px;letter-spacing:.01em}
+.ws-next-action p{max-width:62ch;line-height:1.65;font-size:16px;margin-top:8px}
+.ws-next-action small{display:block;margin-top:10px;opacity:.82;font-size:13px}
+@media(max-width:760px){
+  .topbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:center;padding:10px 14px}
+  .topbar .logo{font-size:21px;min-width:0}
+  .top-actions{display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
+  .top-actions .login-pill{padding:8px 14px;white-space:nowrap}
+  .langbar{white-space:nowrap}
+  .topnav{grid-column:1/-1;order:3;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%;margin:0}
+  .topnav button{min-width:0;padding:10px 4px;font-size:13px;white-space:normal;line-height:1.25}
+  .subnav{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;padding:10px 14px;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch}
+  .subnav>*{flex:0 0 auto;scroll-snap-align:start}
+  .subnav button{white-space:nowrap}
+  .ws-next-action{padding:18px}
+  .ws-next-action p{font-size:15px;line-height:1.6}
+  .bottomnav button{min-width:0;padding:12px 2px;font-size:13px}
+}
+@media(max-width:760px){.hero{padding-left:18px;padding-right:18px}.hero h2{font-size:clamp(34px,10vw,44px)}}

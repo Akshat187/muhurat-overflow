@@ -57,7 +57,7 @@
     f.title = "Sample route map: Banjara Hills to Jubilee Hills to Madhapur, Hyderabad";
     f.loading = "lazy"; f.referrerPolicy = "no-referrer-when-downgrade";
     f.src = "https://www.google.com/maps?saddr=Banjara+Hills,+Hyderabad&daddr=Jubilee+Hills,+Hyderabad+to:Madhapur,+Hyderabad&output=embed";
-    const fb=document.createElement("img");fb.className="map-fallback";fb.loading="lazy";fb.width=800;fb.height=600;fb.src="assets/route-map-real.png";fb.alt="Real map of Hyderabad with sample route pins A, B and C";landingMap.appendChild(fb);
+    const fb=document.createElement("img");fb.className="map-fallback";fb.src="assets/route-map-real.png";fb.alt="Real map of Hyderabad with sample route pins A, B and C";landingMap.appendChild(fb);
     landingMap.appendChild(f);
     const note = document.createElement("p");
     note.className = "hint";
@@ -70,7 +70,7 @@
   const findMap = $("#findMap");
   if (findMap && !findMap.children.length) {
     const fb = document.createElement("img");
-    fb.className = "map-fallback"; fb.loading = "lazy"; fb.width = 840; fb.height = 520;
+    fb.className = "map-fallback"; fb.loading = "lazy";
     fb.src = "assets/find-map-real.png";
     fb.alt = "Real map of Hyderabad salon areas";
     findMap.appendChild(fb);
@@ -290,7 +290,7 @@
     });
     sidebar.appendChild(nav);
     const next = document.createElement("div"); next.className = "ws-next-action";
-    next.innerHTML = `<b>Your next action</b><p data-next-text>Loading your real workspace…</p>`;
+    next.innerHTML = `<b>Your next action</b><p data-next-text>Loading your real workspace…</p><small>Details are in the sections below.</small>`;
     const menuBtn = document.createElement("button");
     menuBtn.type = "button"; menuBtn.className = "ws-menu-btn"; menuBtn.textContent = "☰ Menu";
     menuBtn.setAttribute("aria-expanded", "false");
@@ -312,11 +312,10 @@
       const summary = document.getElementById(summaryId);
       const textEl = $("[data-next-text]", next);
       if (!summary || !textEl) return;
-      const cards = $$(".dash-card", summary).map((c) => [...c.children].map((x) => x.textContent.trim()).join(" ").replace(/\s+/g, " ").trim());
-      const first = (cards.length ? cards.join(" · ") : summary.textContent.replace(/\s+/g, " ").trim()).slice(0, 200);
-      textEl.textContent = first
-        ? first + " — check the sections below for what needs you."
-        : "Open Overview below. Pending items, pool status and payments appear here from your real account.";
+      const cards = $$(".dash-card", summary).map((c) => [...c.children].map((x) => x.textContent.trim()).filter(Boolean).join(" — ").replace(/\s+/g, " ").trim()).filter(Boolean);
+      // One clear action line, not a wall of dashboard text.
+      const first = (cards[0] || summary.textContent.replace(/\s+/g, " ").trim()).slice(0, 140);
+      textEl.textContent = first || "Open Overview below. Pending items, pool status and payments appear here from your real account.";
     };
     updateNext();
     const summaryEl = document.getElementById(summaryId);
@@ -328,15 +327,32 @@
   const showReveals = () => $$(".reveal").forEach((el) => el.classList.add("in", "visible"));
   showReveals(); setTimeout(showReveals, 600);
 
-  // Stale demo dates -> dynamic future sample date (labelled sample)
-  function localDateString(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
-  function futureDate(days) { const d = new Date(); d.setDate(d.getDate() + days); return localDateString(d); }
-  ["dateInput", "findDate"].forEach(function (id) {
-    const el = document.getElementById(id);
-    if (el && (!el.value || el.value <= localDateString(new Date()))) el.value = futureDate(14);
+  // ONE date source everywhere: same Asia/Kolkata demo date as
+  // public/demo-engine.js demoDate() and backend src/rules.js demoDate()
+  // (Kolkata today + 14 days, floor 2026-12-25). Finder, booking form and
+  // workspace pool date therefore agree in every timezone.
+  function kolkataDemoDate(now = new Date()) {
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+    const get = (t) => Number(parts.find((x) => x.type === t).value);
+    const f = new Date(Date.UTC(get("year"), get("month") - 1, get("day") + 14)).toISOString().slice(0, 10);
+    return f > "2026-12-25" ? f : "2026-12-25";
+  }
+  const DEMO_DATE_UI = kolkataDemoDate();
+  document.body.dataset.demoDate = DEMO_DATE_UI;
+  const dateEls = ["dateInput", "findDate"].map((id) => document.getElementById(id)).filter(Boolean);
+  dateEls.forEach(function (el) {
+    if (!el.value || el.value < DEMO_DATE_UI) el.value = DEMO_DATE_UI;
+    el.min = DEMO_DATE_UI;
+    // Keep both date fields on the same chosen date.
+    el.addEventListener("change", function () {
+      dateEls.forEach((other) => { if (other !== el && el.value) other.value = el.value; });
+    });
   });
   const chat = $("#chat");
-  if (chat && /25 Dec/.test(chat.value)) chat.value = chat.value.replace("25 Dec", "Sample date");
+  if (chat && /25 Dec/.test(chat.value)) {
+    const label = new Date(DEMO_DATE_UI + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+    chat.value = chat.value.replace("25 Dec", label);
+  }
 
   // Role consistency: drawer/menu/bottom always match active role
   function syncRole() {
