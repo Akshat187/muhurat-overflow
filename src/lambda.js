@@ -155,8 +155,15 @@ export function dynamoPersistence(tableName, sessionId, scope = "demo", injected
         }
         if (batch.length) throw new Error("Entity BatchGet incomplete after retries");
       }
-      if (rawItems.length !== keys.length)
-        throw new Error(`Entity manifest lists ${keys.length} items but ${rawItems.length} were readable`);
+      if (rawItems.length !== keys.length) {
+        // TTL deletes expired SESSION/RATELIMIT rows that manifest still lists.
+        const present = new Set(rawItems.map((i) => `${i.PK}\n${i.SK}`));
+        const missing = keys.filter((k) => !present.has(`${k.PK.S}\n${k.SK.S}`));
+        const onlyExpiring = missing.every((k) => /^(SESSION|RATELIMIT)#/.test(k.PK.S));
+        if (!onlyExpiring)
+          throw new Error(`Entity manifest lists ${keys.length} items but ${rawItems.length} were readable`);
+        console.error("Entity manifest expired rows missing", missing.length);
+      }
       // Generation rows carry their logical key; restore it so callers and
       // the checksum only ever see logical items. Legacy rows pass through.
       const items = rawItems.map((item) => {
@@ -172,7 +179,8 @@ export function dynamoPersistence(tableName, sessionId, scope = "demo", injected
         const completeGenV1 = manifest.format === "gen-v1" && manifest.genId &&
           rawItems.length === keys.length &&
           rawItems.every((i) => i.genId === manifest.genId);
-        if (!completeGenV1)
+        const expiredOnly = rawItems.length !== keys.length;
+        if (!completeGenV1 && !expiredOnly)
           throw new Error("Entity manifest checksum mismatch: refusing half-saved state");
       }
       return { items, version: Number(manifest.version) || 0, checksum: manifest.checksum || null };
@@ -623,7 +631,7 @@ export function createHandler(options = {}) {
     } catch (error) {
       if (error instanceof SnapshotTooLargeError)
         return json(507, { error: error.code, message: error.message, snapshot: error.info });
-      console.error("Muhurat Lambda error", error?.name || "Error");
+      console.error("Muhurat Lambda error", error?.name || "Error", String(error?.message || "").slice(0, 200));
       return json(500, { error: "INTERNAL_ERROR", message: "Something went wrong. Please retry." });
     }
   };
