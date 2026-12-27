@@ -16,9 +16,10 @@ const MIME = {
   ".webp": "image/webp",
   ".png": "image/png",
   ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
   ".json": "application/json; charset=utf-8",
 };
-const STATIC_CACHE = new Set([".css", ".js", ".webp", ".png", ".svg", ".woff2"]);
+const STATIC_CACHE = new Set([".css", ".js", ".webp", ".png", ".svg", ".ico", ".woff2"]);
 const send = (res, code, body, type = "application/json; charset=utf-8", extra = {}, cache = "no-store") => {
   res.writeHead(code, {
     "content-type": type, "x-content-type-options": "nosniff",

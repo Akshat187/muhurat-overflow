@@ -865,16 +865,31 @@ export async function travelMatchAsync(store, input = {}, env = process.env, fet
   return base;
 }
 // ---- Backup + monitoring ----
-let dualWriteHealth = { ok: true, failures: 0, lastError: null, lastErrorAt: null, lastOkAt: null };
+let dualWriteHealth = { ok: true, failures: 0, lastError: null, lastErrorAt: null, lastOkAt: null, persisted: false, storage: "in-memory" };
+export function hydrateDualWriteStatus(status) {
+  if (!status || typeof status !== "object") return getDualWriteStatus();
+  dualWriteHealth = {
+    ok: status.ok !== false,
+    failures: Math.max(0, Number(status.failures) || 0),
+    lastError: status.lastError ? String(status.lastError).slice(0, 80) : null,
+    lastErrorAt: status.lastErrorAt || null,
+    lastOkAt: status.lastOkAt || null,
+    persisted: status.persisted !== false,
+    storage: status.storage || "dynamodb-health-item",
+  };
+  return getDualWriteStatus();
+}
 export function recordDualWriteOk(now = new Date()) {
   dualWriteHealth.ok = true;
   dualWriteHealth.lastOkAt = now.toISOString();
+  return getDualWriteStatus();
 }
 export function recordDualWriteError(error, now = new Date()) {
   dualWriteHealth.ok = false;
   dualWriteHealth.failures += 1;
   dualWriteHealth.lastError = String(error?.name || "Error").slice(0, 80);
   dualWriteHealth.lastErrorAt = now.toISOString();
+  return getDualWriteStatus();
 }
 export function getDualWriteStatus() {
   return { ...dualWriteHealth };
@@ -1038,6 +1053,8 @@ export function monitoring(store, env = process.env) {
       checks: { store: "ok", snapshot: snapshotSizeInfo(store, env), providersConfigured: providerStatus(env),
         backup: store.backupRecords.length ? "scheduled artifact recorded" : "no scheduled backup recorded yet",
         dualWrite: dualWrite.ok ? "ok" : `drift_detected (${dualWrite.lastError})`,
+        dualWritePersisted: !!dualWrite.persisted,
+        dualWriteStorage: dualWrite.storage || "in-memory",
         whatsappQueue: notificationQueueSummary(store),
         alerts: providerStatus(env).alerts } },
     recentAudit: store.audit.slice(-20).reverse() };
