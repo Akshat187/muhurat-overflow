@@ -488,3 +488,93 @@
     } catch (e) { /* ignore bad draft */ }
   }
 })();
+
+/* Production UI polish: skip link, state banners, stage done/current,
+   drawer keyboard, next-action CTA, empty find state. Presentation only. */
+(function () {
+  "use strict";
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
+  const main = $("main");
+  if (main && !$(".skip-link")) {
+    if (!main.id) main.id = "mainContent";
+    main.tabIndex = -1;
+    const skip = document.createElement("a");
+    skip.className = "skip-link"; skip.href = "#" + main.id; skip.textContent = "Skip to main content";
+    document.body.prepend(skip);
+  }
+  // Next-action: kicker + one clear button to the real overview section.
+  $$(".ws-next-action").forEach(function (box) {
+    if (!$(".next-kicker", box)) {
+      const k = document.createElement("span"); k.className = "next-kicker"; k.textContent = "Do this first";
+      box.prepend(k);
+    }
+    if (!$(".next-cta", box)) {
+      const dash = box.closest(".workspace");
+      const summary = dash && $(".summary-cards,.dash-grid", dash);
+      const cta = document.createElement("button");
+      cta.type = "button"; cta.className = "next-cta"; cta.textContent = "Open overview";
+      cta.onclick = () => summary && summary.scrollIntoView({ behavior: "smooth", block: "start" });
+      box.appendChild(cta);
+    }
+  });
+  // Sidebar current item for keyboard/screen-reader users.
+  $$(".ws-sidebar nav").forEach(function (nav) {
+    const sync = () => $$("button", nav).forEach((b) =>
+      b.classList.contains("on") ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+    sync(); nav.addEventListener("click", () => setTimeout(sync, 0));
+  });
+  // Escape closes workspace drawer and returns focus to its menu button.
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    $$(".workspace.drawer-open").forEach(function (dash) {
+      dash.classList.remove("drawer-open");
+      $(".ws-scrim")?.remove();
+      const btn = $(".ws-menu-btn", dash);
+      if (btn) { btn.setAttribute("aria-expanded", "false"); btn.focus(); }
+    });
+  });
+  // Pooling stages: previous = done, current = aria-current step.
+  const stageItems = $$("#demoStages li");
+  function syncStages() {
+    const current = stageItems.findIndex((li) => li.classList.contains("on"));
+    stageItems.forEach(function (li, i) {
+      li.classList.toggle("done", current > 0 && i < current);
+      if (i === current) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
+    });
+    const startBtn = $("#demoStartBtn");
+    if (startBtn) startBtn.setAttribute("aria-busy", String(current >= 0 && stageItems[current]?.dataset.stage !== "awaiting" && stageItems[current]?.dataset.stage !== "collecting"));
+  }
+  if (stageItems.length) {
+    syncStages();
+    new MutationObserver(syncStages).observe($("#demoStages"), { attributes: true, subtree: true, attributeFilter: ["class"] });
+  }
+  // Message regions get clear success/failure styling from their own text.
+  ["msg", "authMsg", "findMsg", "demoFlowMsg"].forEach(function (id) {
+    const el = document.getElementById(id); if (!el) return;
+    const paint = function () {
+      const text = el.textContent.trim();
+      el.classList.remove("state-banner", "state-success", "state-error");
+      if (!text) return;
+      if (/fail|error|invalid|not |no salon|reject|unavailable|expired|please fill/i.test(text) && !/not confirmed|not auto-confirmed/i.test(text))
+        el.classList.add("state-banner", "state-error");
+      else if (/success|saved|cleared|match|ready|approved|submitted|verified/i.test(text))
+        el.classList.add("state-banner", "state-success");
+    };
+    paint(); new MutationObserver(paint).observe(el, { childList: true, characterData: true, subtree: true });
+  });
+  // Empty state when salon filters hide every result.
+  const results = $("#findResults"), findMsg = $("#findMsg");
+  if (results && !$("#findEmpty")) {
+    const empty = document.createElement("p");
+    empty.id = "findEmpty"; empty.className = "state-empty"; empty.hidden = true;
+    empty.textContent = "No salons match yet. Clear filters or try another area — new salons appear here after admin approval.";
+    results.insertAdjacentElement("afterend", empty);
+    const syncEmpty = function () {
+      const items = $$(":scope > li", results).filter((li) => !li.classList.contains("skeleton-card"));
+      empty.hidden = !(items.length && items.every((li) => li.hidden));
+    };
+    syncEmpty(); new MutationObserver(syncEmpty).observe(results, { childList: true, attributes: true, subtree: true, attributeFilter: ["hidden"] });
+    if (findMsg) new MutationObserver(syncEmpty).observe(findMsg, { childList: true, characterData: true, subtree: true });
+  }
+})();
