@@ -247,3 +247,19 @@ body.redesign-complete header .logo,body.redesign-complete header .logo-text{col
 body.redesign-complete header .logo small{color:var(--accent-text)}
 body.redesign-complete header .langbar button{color:var(--primary);font-weight:800}
 body.redesign-complete header .langbar button[aria-pressed="true"]{text-decoration:underline;text-underline-offset:4px}
+
+/* CLS stability reservations for async-hydrated headers, maps, and dashboard panels */
+.topbar{min-height:68px}
+.subnav{min-height:64px}
+.hero{min-height:560px}
+.landing-route-map,#findMap{min-height:360px}
+.dash-grid,.summary-cards{min-height:110px}
+.chart-card{min-height:170px}
+.workspace>.ws-main{min-height:100vh}
+.ws-next-action{min-height:92px}
+#salonAgenda,#artistClassical,#salonLedger,#adminLedger,#salonPaymentTracking,#salonRouteTimeline,#artistRouteTimeline{min-height:220px}
+#salonSummary,#artistSummary,#adminSummary{min-height:130px}
+#salonLive,#artistLive,#adminLive{min-height:240px}
+#adminPools,#adminVerify,#adminPayments,#adminMonitoring{min-height:140px}
+.judge-steps li[data-i18n="judgeStep2"]{min-height:1.55em}
+.workspace>.ws-main,.chart-card,.dash-grid,.summary-cards{contain:layout style}

@@ -865,16 +865,109 @@ export async function travelMatchAsync(store, input = {}, env = process.env, fet
   return base;
 }
 // ---- Backup + monitoring ----
-export function backupExport(store, actor, serializeStore) {
+let dualWriteHealth = { ok: true, failures: 0, lastError: null, lastErrorAt: null, lastOkAt: null };
+export function recordDualWriteOk(now = new Date()) {
+  dualWriteHealth.ok = true;
+  dualWriteHealth.lastOkAt = now.toISOString();
+}
+export function recordDualWriteError(error, now = new Date()) {
+  dualWriteHealth.ok = false;
+  dualWriteHealth.failures += 1;
+  dualWriteHealth.lastError = String(error?.name || "Error").slice(0, 80);
+  dualWriteHealth.lastErrorAt = now.toISOString();
+}
+export function getDualWriteStatus() {
+  return { ...dualWriteHealth };
+}
+export function redactSnapshot(snapshot) {
+  const data = typeof snapshot === "string" ? JSON.parse(snapshot) : snapshot;
+  const maskLast4 = (v) => { const s = String(v || "").replace(/\D/g, ""); return s.length >= 4 ? "••••••" + s.slice(-4) : (v ? "••••" : ""); };
+  const maskRef = (v) => { const s = String(v || ""); return s.length >= 4 ? "••••" + s.slice(-4) : (v ? "••••" : null); };
+  const maskEmail = (v) => { const s = String(v || ""); const i = s.indexOf("@"); return i > 0 ? `${s.slice(0, Math.min(2, i))}•••${s.slice(i)}` : (s ? "[redacted]" : ""); };
+
+  // Collect every known plaintext phone / UTR / reference across ALL collections
+  // so embedded copies inside audit details, trace entries, pool bookings, notices,
+  // consent slips, payment notes, or waitlist leads are also scrubbed.
+  const secrets = new Set();
+  const track = (v) => {
+    const raw = String(v || "").trim();
+    if (raw.length >= 6) secrets.add(raw);
+    const norm = raw.replace(/[\s-]/g, "");
+    if (norm.length >= 6) {
+      secrets.add(norm);
+      secrets.add(norm.toUpperCase());
+      secrets.add(norm.toLowerCase());
+    }
+    const digits = raw.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
+    if (/^[6-9]\d{9}$/.test(digits)) {
+      secrets.add(digits);
+      secrets.add(`+91${digits}`);
+      secrets.add(`91${digits}`);
+    }
+  };
+  for (const [, u] of data.users || []) track(u?.phone);
+  for (const [, v] of data.vendors || []) track(v?.phone);
+  for (const p of data.payments || []) { track(p?.utr); track(p?.reference); }
+  for (const p of data.payouts || []) { track(p?.reference); track(p?.utr); }
+  for (const r of data.refunds || []) { track(r?.reference); track(r?.utr); }
+  for (const w of data.waitlist || []) track(w?.phone);
+
+  const SENSITIVE_KEY = /^(phone|mobile|utr|reference|password|token|code|walink|contactvault|phonehash|utrhash|salt|digest|secret|identity|devcode)$/i;
+  const EMAIL_KEY = /^(email|emailhash)$/i;
+  const scrubString = (s) => {
+    let out = String(s);
+    out = out.replace(/https?:\/\/wa\.me\/[^\s"')]+/gi, "[redacted-wa-link]");
+    out = out.replace(/(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)/g, "[redacted-phone]");
+    for (const tok of secrets) {
+      if (tok && out.includes(tok)) out = out.split(tok).join("[redacted]");
+    }
+    return out;
+  };
+  const scrubDeep = (val, key = "") => {
+    if (val === null || val === undefined) return val;
+    if (key && SENSITIVE_KEY.test(key)) {
+      if (/^(phone|mobile)$/i.test(key)) return val ? maskLast4(val) : val;
+      if (/^(utr|reference)$/i.test(key)) return val ? maskRef(val) : val;
+      return "[redacted]";
+    }
+    if (key && EMAIL_KEY.test(key)) return val ? (key.toLowerCase() === "emailhash" ? "[redacted]" : maskEmail(val)) : val;
+    if (typeof val === "string") return scrubString(val);
+    if (Array.isArray(val)) return val.map((item) => scrubDeep(item));
+    if (typeof val === "object") {
+      const out = {};
+      for (const [k, v] of Object.entries(val)) out[k] = scrubDeep(v, k);
+      return out;
+    }
+    return val;
+  };
+
+  const scrubbed = scrubDeep(data);
+  const cleanUsers = (scrubbed.users || []).map(([k, u]) => [k, { ...u, phone: u?.phone ? maskLast4(u.phone) : null, phoneMasked: u?.phoneMasked || maskLast4(u?.phone), password: null }]);
+  const cleanVendors = (scrubbed.vendors || []).map(([k, v]) => [k, { ...v, phone: v?.phone ? maskLast4(v.phone) : "", phoneMasked: v?.phoneMasked || maskLast4(v?.phone), contactVault: v?.contactVault ? "[redacted]" : null }]);
+  return JSON.stringify({
+    ...scrubbed,
+    redacted: true,
+    users: cleanUsers,
+    vendors: cleanVendors,
+    sessions: [],
+    otps: [],
+    rateLimits: {},
+    idempotency: [],
+  });
+}
+export function backupExport(store, actor, serializeStore, options = {}) {
   ensureProductionStore(store);
-  const snapshot = serializeStore(store);
-  const backup = { format: "muhurat-overflow-backup-v1", exportedAt: new Date().toISOString(),
+  const rawSnapshot = serializeStore(store);
+  const redacted = options.redact === true;
+  const snapshot = redacted ? redactSnapshot(rawSnapshot) : rawSnapshot;
+  const backup = { format: redacted ? "muhurat-overflow-backup-redacted-v1" : "muhurat-overflow-backup-v1",
+    redacted, exportedAt: new Date().toISOString(),
     exportedBy: actor.id, checksumSha256: sha(snapshot),
     counts: { users: store.users.size, vendors: store.vendors.size, pools: store.pools.size,
       payments: store.payments.length, payouts: store.payouts.length, refunds: store.refunds.length,
       notifications: store.notifications.length, audit: store.audit.length },
     snapshot };
-  audit(store, actor, "backup_exported", null, { checksum: backup.checksumSha256.slice(0, 12) });
+  audit(store, actor, redacted ? "backup_exported_redacted" : "backup_exported", null, { checksum: backup.checksumSha256.slice(0, 12), redacted });
   return backup;
 }
 export function createIndependentBackup(store, serializeStore, now = new Date()) {
@@ -894,24 +987,39 @@ export function scheduledBackupRecord(store, serializeStore, now = new Date()) {
   ensureProductionStore(store);
   const artifact = createIndependentBackup(store, serializeStore, now);
   const record = { id: id(store, "backup"), at: now.toISOString(), scheduled: true,
-    independent: true, storage: "separate-backup-artifact",
+    independent: true, independentStored: false, storage: "pending-storage-write",
     fileName: artifact.fileName, checksumSha256: artifact.checksumSha256, bytes: artifact.bytes,
     counts: artifact.counts,
     restoreTest: "node scripts/restore-backup-check.mjs <downloaded-backup.json>" };
   store.backupRecords.push(record);
   if (store.backupRecords.length > 48) store.backupRecords = store.backupRecords.slice(-48);
-  store.metrics.backups++; store.metrics.backupArtifacts++;
+  store.metrics.backups++;
   audit(store, null, "scheduled_backup_recorded", record.id, { checksum: record.checksumSha256.slice(0, 12), bytes: record.bytes, independent: true });
   // Non-enumerable: Lambda/server storage layer persists this separate
   // artifact; it is never serialized into the API response or main snapshot.
   Object.defineProperty(record, "artifact", { value: artifact, enumerable: false });
   return record;
 }
+export function markBackupStored(store, recordId, storage) {
+  ensureProductionStore(store);
+  const rec = store.backupRecords.find((r) => r.id === recordId);
+  if (rec) { rec.storage = storage; rec.independentStored = true; }
+  store.metrics.backupArtifacts++;
+  return rec || null;
+}
+export function markBackupFailed(store, recordId, reason = "write_failed") {
+  ensureProductionStore(store);
+  const rec = store.backupRecords.find((r) => r.id === recordId);
+  if (rec) { rec.storage = "backup-write-failed"; rec.independentStored = false; rec.backupError = String(reason).slice(0, 120); }
+  return rec || null;
+}
 export function monitoring(store, env = process.env) {
   ensureProductionStore(store);
   const byStatus = (rows) => rows.reduce((m, r) => ((m[r.status] = (m[r.status] || 0) + 1), m), {});
+  const dualWrite = getDualWriteStatus();
   return { ok: true, service: "muhurat-overflow", at: new Date().toISOString(),
     providers: providerStatus(env),
+    dualWrite,
     counts: { users: store.users.size, vendors: store.vendors.size, pools: store.pools.size,
       auditEntries: store.audit.length, traceEntries: store.trace.length },
     poolsByStatus: byStatus([...store.pools.values()]),
@@ -929,6 +1037,7 @@ export function monitoring(store, env = process.env) {
     health: { ok: true, label: "App health panel — provider/SNS owner-pending items are labelled, not hidden",
       checks: { store: "ok", snapshot: snapshotSizeInfo(store, env), providersConfigured: providerStatus(env),
         backup: store.backupRecords.length ? "scheduled artifact recorded" : "no scheduled backup recorded yet",
+        dualWrite: dualWrite.ok ? "ok" : `drift_detected (${dualWrite.lastError})`,
         whatsappQueue: notificationQueueSummary(store),
         alerts: providerStatus(env).alerts } },
     recentAudit: store.audit.slice(-20).reverse() };

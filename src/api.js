@@ -164,10 +164,11 @@ export function createApi(options = {}) {
         requireUser(actor);
         return ok(200, { user: publicUser(actor, store), state: state(actor) });
       }
-      if (path === "/api/admin/backup") {
+      if (path === "/api/admin/backup" || path.startsWith("/api/admin/backup?")) {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
         requireRole(actor, ["admin"]);
-        return ok(200, backupExport(store, actor, serializeStore));
+        const q = path.includes("?") ? new URLSearchParams(path.slice(path.indexOf("?") + 1)) : null;
+        return ok(200, backupExport(store, actor, serializeStore, { redact: q?.get("redact") === "1" }));
       }
       if (path === "/api/admin/monitoring") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
@@ -270,7 +271,7 @@ export function createApi(options = {}) {
       }
       if (path === "/api/bookings/cancel") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
-        const pool = cancelBooking(store, body.poolId, body.vendorId);
+        const pool = cancelBooking(store, body.poolId, body.vendorId, { all: body.all === true });
         audit(store, actor, "booking_cancelled", body.poolId, { vendorId: body.vendorId });
         return ok(200, { pool, state: state(actor) });
       }

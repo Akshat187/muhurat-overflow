@@ -523,6 +523,7 @@ export function cancelPool(store, poolId, options = {}) {
     actorRole: actor?.role || "demo",
     previousStatus: pool.previousStatus,
     feePolicy,
+    feeNote: "Pilot manual-mediation policy — no automatic charge.",
     cancelledAt: pool.cancelledAt,
   };
   if (pool.assignment) { pool.assignment.status = "cancelled"; pool.assignment.phase = "CANCELLED"; }
@@ -624,17 +625,28 @@ export function commitShare(store, poolId, vendorId, options = {}) {
 
 // A salon can leave while the pool is still open (before 6/6). After the
 // artist is assigned, leaving would break the route, so it is blocked.
-export function cancelBooking(store, poolId, vendorId) {
+export function cancelBooking(store, poolId, vendorId, options = {}) {
   const pool = store.pools.get(poolId);
   if (!pool) throw new RuleError("NO_POOL", "Pool not found");
   if (pool.status !== "open") throw new RuleError("POOL_CLOSED", "Pool already reached 6/6 — bookings cannot be removed now");
-  const i = pool.bookings.findIndex((x) => x.vendorId === vendorId);
-  if (i < 0) throw new RuleError("NO_BOOKING", "No booking from this vendor in the pool");
-  const [removed] = pool.bookings.splice(i, 1);
+  const idx = pool.bookings.findIndex((x) => x.vendorId === vendorId);
+  if (idx < 0) throw new RuleError("NO_BOOKING", "No booking from this vendor in the pool");
+  let removedCount = 0;
+  if (options.all) {
+    const keep = [];
+    for (const b of pool.bookings) {
+      if (b.vendorId === vendorId) removedCount += b.count;
+      else keep.push(b);
+    }
+    pool.bookings = keep;
+  } else {
+    const [removed] = pool.bookings.splice(idx, 1);
+    removedCount = removed.count;
+  }
   if (Array.isArray(pool.commitments) && !pool.bookings.some((x) => (x.vendorId || x.vendor) === vendorId)) {
     pool.commitments = pool.commitments.filter((id) => id !== vendorId);
   }
-  pushTrace(store, "booking_removed", { pool: poolId, vendor: vendorId, count: removed.count });
+  pushTrace(store, "booking_removed", { pool: poolId, vendor: vendorId, count: removedCount });
   return publicPool(pool, CATEGORIES[pool.category]);
 }
 
@@ -865,6 +877,14 @@ export function runScheduledJobs(store, now = new Date()) {
         payment.verificationExpiredAt = now.toISOString();
       }
       markPoolUnfilled(store, pool, "manual_upi_verification_cutoff", now);
+      pool.unfilledDetails = {
+        expiredUnverifiedPaymentIds: expiredPayments.map((x) => x.id),
+        affectedVerifiedPaymentIds,
+      };
+      if (affectedVerifiedPaymentIds.length) {
+        addPoolNotice(store, pool, "verified_payments_priority_refund",
+          `${affectedVerifiedPaymentIds.length} already-verified salon payment(s) require priority manual refund to the original payer; payouts are blocked.`, now);
+      }
       const job = { type: "manual_upi_verification_expired", pool: pool.id, at: now.toISOString(),
         payments: expiredPayments.map((x) => x.id),
         affectedVerifiedPaymentIds };
@@ -926,6 +946,7 @@ export function publicPool(pool, cfg = CATEGORIES[pool.category]) {
     bookings: pool.bookings.map((b) => ({ ...b, consentSlipText: b.customerConsent ? consentSlipText(pool, b) : null })),
     commitments: pool.commitments || [], ledger: pool.ledger || [], notices: pool.notices || [],
     releasedAt: pool.releasedAt || null, unfilledReason: pool.unfilledReason || null,
+    unfilledDetails: pool.unfilledDetails || null,
     cancellation: pool.cancellation || null,
     assignment: pool.assignment, triggerCount: pool.triggerCount,
     seatsLeft: Math.max(0, cfg.threshold - total), openSlots, cutoffAt: cutoff.toISOString(), routeLegs: routeLegs(pool.bookings),

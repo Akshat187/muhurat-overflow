@@ -44,7 +44,8 @@ export const server = http.createServer(async (req, res) => {
       }
       const reqHeaders = { ...req.headers, "x-source-ip": req.socket?.remoteAddress || "local" };
       delete reqHeaders["x-scheduler"]; // never trust client-supplied scheduler header
-      const result = await api.handleAsync(req.method, url.pathname, body, reqHeaders, rawBody);
+      const apiPath = url.pathname === "/api/admin/backup" ? url.pathname + url.search : url.pathname;
+      const result = await api.handleAsync(req.method, apiPath, body, reqHeaders, rawBody);
       if (result.backupArtifact && result.body?.backup) {
         // Independent local backup file, separate from in-memory state.
         const dir = process.env.BACKUP_DIR || join(root, "..", "backups");

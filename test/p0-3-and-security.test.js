@@ -243,3 +243,171 @@ test("static guards: poolLink uses lastState, register draft cleared on submit, 
   assert.match(httpYml, /Content-Security-Policy/);
   assert.match(httpYml, /https:\/\/1eopxtx3pi\.execute-api\.ap-southeast-2\.amazonaws\.com/);
 });
+
+test("P0-3 polish: redacted backup export strips PII/sessions/OTPs while default stays restorable", () => {
+  const { api, admin } = confirmedManualUpiApi();
+  const full = api.handle("GET", "/api/admin/backup", {}, auth(admin.token));
+  assert.equal(full.status, 200);
+  assert.equal(full.body.format, "muhurat-overflow-backup-v1");
+  assert.ok(full.body.snapshot.includes("PAYUTR112233"));
+
+  const red = api.handle("GET", "/api/admin/backup?redact=1", {}, auth(admin.token));
+  assert.equal(red.status, 200);
+  assert.equal(red.body.redacted, true);
+  assert.equal(red.body.format, "muhurat-overflow-backup-redacted-v1");
+  assert.ok(!red.body.snapshot.includes("PAYUTR112233"));
+  assert.ok(!red.body.snapshot.includes("9810000001"));
+  const parsed = JSON.parse(red.body.snapshot);
+  assert.deepEqual(parsed.sessions, []);
+  assert.deepEqual(parsed.otps, []);
+  assert.deepEqual(parsed.rateLimits, {});
+});
+
+test("P0-3 polish: backupArtifacts increments only after saveBackup succeeds; dualWrite drift surfaces in monitoring", async () => {
+  let saved = null;
+  const failPersistence = {
+    async load() { return saved; },
+    async loadEntities() { return null; },
+    async save(payload, expected) { saved = { payload, version: expected === null ? 1 : expected + 1 }; },
+    async saveEntities() { throw new Error("entity write boom"); },
+    async saveBackup() { throw new Error("s3 down"); },
+    async sweepOrphanGenerations() { return { scanned: 0, deleted: 0 }; },
+  };
+  const hFail = createHandler({ persistenceFor: () => failPersistence, env: { STORAGE_MODE: "dual" } });
+  const rFail = await hFail({ source: "muhurat.scheduler", "detail-type": "Scheduled Event", time: "2026-12-20T00:00:00Z" });
+  assert.equal(rFail.statusCode, 200);
+  const bFail = JSON.parse(rFail.body);
+  assert.equal(bFail.backup.independentStored, false);
+  assert.equal(bFail.backup.storage, "backup-write-failed");
+  assert.equal(bFail.state?.production?.metrics?.backupArtifacts || 0, 0);
+
+  const okPersistence = {
+    async load() { return saved; },
+    async loadEntities() { return null; },
+    async save(payload, expected) { saved = { payload, version: expected === null ? 1 : expected + 1 }; },
+    async saveEntities() {},
+    async saveBackup() { return "s3://bucket/b.json"; },
+    async sweepOrphanGenerations() { return { scanned: 0, deleted: 0 }; },
+  };
+  const { monitoring } = await import("../src/production.js");
+  assert.equal(monitoring(createApi().store).dualWrite.ok, false);
+  const hOk = createHandler({ persistenceFor: () => okPersistence, env: { STORAGE_MODE: "dual" } });
+  const rOk = await hOk({ source: "muhurat.scheduler", "detail-type": "Scheduled Event", time: "2026-12-20T01:00:00Z" });
+  assert.equal(JSON.parse(rOk.body).backup.independentStored, true);
+  assert.equal(monitoring(createApi().store).dualWrite.ok, true);
+});
+
+test("P0-3 polish: cancelBooking { all: true }, cancelPool feeNote, verified priority refund notice, UI wiring", async () => {
+  const { api, admin, poolId } = confirmedManualUpiApi();
+  const c = cancelPool(api.store, poolId, { actor: admin.user, reason: "venue_issue" });
+  assert.match(c.cancellation.feeNote, /manual-mediation/i);
+
+  const api2 = createApi();
+  const pid2 = `${DEMO_DATE}|sector 12|party-makeup`;
+  commitShare(api2.store, pid2, "demo-salon-a", { customerConsent: true });
+  cancelBooking(api2.store, pid2, "demo-salon-a", { all: true });
+  assert.ok(!api2.store.pools.get(pid2).bookings.some((b) => b.vendorId === "demo-salon-a"));
+  assert.ok(!api2.store.pools.get(pid2).commitments.includes("demo-salon-a"));
+
+  // Priority refund notice when verified salon payment is impacted by another salon's expired UPI.
+  const api3 = confirmedManualUpiApi();
+  const pB = submitManualUpiProof(api3.api.store, api3.admin.user, {
+    poolId: api3.poolId, vendorId: "demo-salon-b", amount: 1500, utr: "PENDUTR445566",
+  }, api3.env, new Date("2026-12-20T00:00:00Z"));
+  const { runScheduledJobs, poolCutoffAt } = await import("../src/rules.js");
+  const cutoff = poolCutoffAt(api3.api.store.pools.get(api3.poolId));
+  runScheduledJobs(api3.api.store, new Date(cutoff.getTime() + 1000));
+  const pool3 = api3.api.store.pools.get(api3.poolId);
+  assert.ok(pool3.unfilledDetails.affectedVerifiedPaymentIds.includes(api3.payment.id));
+  assert.ok(pool3.unfilledDetails.expiredUnverifiedPaymentIds.includes(pB.id));
+  assert.ok(pool3.notices.some((n) => n.type === "verified_payments_priority_refund"));
+
+  const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.match(app, /data-artist-cancel/);
+  assert.match(app, /data-admin-pool-cancel/);
+  assert.match(app, /adminBackupRedactedBtn/);
+  assert.match(app, /import\("\.\/demo-engine\.js"\)/);
+  assert.match(app, /heroImg\.style\.setProperty\("--par"/);
+  assert.match(html, /id="adminBackupRedactedBtn"/);
+  assert.match(html, /data-i18n="heroTitle">Pool\. Plan\. Prosper\.</);
+});
+
+test("redacted backup scrubs ALL collections (waitlist, audit, trace, pool bookings, idempotency, notifications, payments)", async () => {
+  const { redactSnapshot } = await import("../src/production.js");
+  const raw = JSON.stringify({
+    version: 3,
+    users: [["u1", { id: "u1", name: "Owner", email: "owner@secret.in", phone: "9876501234", password: { salt: "s1", digest: "d1" } }]],
+    vendors: [["v1", { id: "v1", shopName: "Glow", phone: "9876505678", contactVault: { ct: "cipher" }, proofLink: "https://instagram.com/glow" }]],
+    pools: [["p1", {
+      id: "p1", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", status: "cancelled",
+      bookings: [{ vendorId: "v1", vendor: "Glow", slot: "10:00", count: 2, customerPhone: "9876509999", note: "call +919876501234 or wa.me/919876501234 UTRSECRET9988" }],
+      notices: [{ type: "pool_cancelled", message: "Contact 9876501234 ref PAYOUTREF7766" }],
+      ledger: [{ id: "l1", note: "REFUNDREF5544" }],
+    }]],
+    idempotency: [["secret-idem-key", { fingerprint: "9876501234", result: { ok: true, utr: "UTRSECRET9988" } }]],
+    trace: [{ seq: 1, event: "test", note: "9876505678 UTRSECRET9988", phone: "9876505678" }],
+    audit: [{ seq: 1, action: "manual_refund_paid", details: { utr: "REFUNDREF5544", phone: "9876501234", email: "owner@secret.in", note: "9876509999 PAYOUTREF7766" } }],
+    waitlist: [{ id: "w1", categoryId: "mehndi", email: "lead@secret.in", phone: "9876504321", phoneHash: "deadbeefhash", name: "Lead" }],
+    payments: [{ id: "pay-1", provider: "manual_upi", status: "refunded", utr: "UTRSECRET9988", payerNote: "from 9876501234" }],
+    payouts: [{ id: "po-1", status: "blocked_refund_pending", reference: "PAYOUTREF7766" }],
+    refunds: [{ id: "rf-1", status: "refunded_manual", reference: "REFUNDREF5544", note: "sent to 9876501234" }],
+    notifications: [{ id: "n1", waLink: "https://wa.me/919876501234?text=hi", message: "Call 9876501234 UTRSECRET9988" }],
+    webhookEvents: [{ id: "wh-1", event: "refund.processed", note: "UTRSECRET9988 9876501234" }],
+    backupRecords: [{ id: "br-1", note: "PAYOUTREF7766" }],
+    sessions: [["tokhash", { userId: "u1" }]],
+    otps: [["9876501234|login", { codeHash: "abc", devCode: "123456" }]],
+    rateLimits: { "iphash": [1, 2, 3] },
+    metrics: { backups: 1 },
+  });
+  const redactedStr = redactSnapshot(raw);
+  for (const forbidden of [
+    "9876501234", "9876505678", "9876509999", "9876504321",
+    "UTRSECRET9988", "PAYOUTREF7766", "REFUNDREF5544",
+    "wa.me/919876501234", "owner@secret.in", "lead@secret.in",
+    "deadbeefhash", "secret-idem-key", "tokhash", "123456", "d1",
+  ]) {
+    assert.ok(!redactedStr.includes(forbidden), `redacted backup leaked: ${forbidden}`);
+  }
+  const parsed = JSON.parse(redactedStr);
+  assert.equal(parsed.redacted, true);
+  assert.deepEqual(parsed.sessions, []);
+  assert.deepEqual(parsed.otps, []);
+  assert.deepEqual(parsed.rateLimits, {});
+  assert.deepEqual(parsed.idempotency, []);
+  assert.equal(parsed.users[0][1].password, null);
+  assert.equal(parsed.vendors[0][1].contactVault, "[redacted]");
+  assert.equal(parsed.notifications[0].waLink, "[redacted]");
+  assert.equal(parsed.payments[0].utr, "••••9988");
+});
+
+test("focused P0-3 HTTP API: artist cancel auth/failover, admin cancel, refund notices, restore rejects redacted", async () => {
+  const { api, admin, salonA, poolId, payment, payout } = confirmedManualUpiApi();
+  // Unauthenticated and non-admin salon blocked from cancelling confirmed pool.
+  assert.equal(api.handle("POST", "/api/pools/cancel", { poolId, reason: "nope" }).status, 401);
+  assert.equal(api.handle("POST", "/api/pools/cancel", { poolId, reason: "nope" }, auth(salonA.token)).status, 403);
+  // Wrong artist blocked from artist-cancel (demo artist uses priya; salonA cannot cancel).
+  assert.equal(api.handle("POST", "/api/assignments/artist-cancel", { poolId, artistId: "priya", reason: "x" }, auth(salonA.token)).status, 403);
+  // Admin can invoke artist-cancel -> backup Neha invited with feeApprovalRequired, payout blocked.
+  const ac1 = api.handle("POST", "/api/assignments/artist-cancel", { poolId, artistId: "priya", reason: "emergency" }, auth(admin.token));
+  assert.equal(ac1.status, 200);
+  assert.equal(ac1.body.pool.assignment.artist.id, "neha");
+  assert.equal(ac1.body.pool.assignment.feeApprovalRequired, true);
+  assert.equal(payout.status, "cancelled_artist_withdrew");
+  assert.ok(ac1.body.pool.notices.some((n) => n.type === "artist_cancelled_backup_invited"));
+  // Admin cancels the assigned pool -> unfilled/cancelled notice + verified refund_pending + redacted backup rejected by restore script.
+  const c = api.handle("POST", "/api/pools/cancel", { poolId, reason: "admin_override" }, auth(admin.token));
+  assert.equal(c.status, 200);
+  assert.equal(payment.status, "refund_pending");
+  assert.equal(payment.verificationState, "verified_owed_refund");
+  assert.ok(c.body.pool.notices.some((n) => n.type === "pool_cancelled"));
+  assert.equal(api.handle("POST", "/api/assignments/artist-cancel", { poolId, artistId: "neha", reason: "late" }, auth(admin.token)).status, 409);
+
+  // Restore drill MUST reject redacted backup format.
+  const red = api.handle("GET", "/api/admin/backup?redact=1", {}, auth(admin.token));
+  const dir = await mkdtemp(join(tmpdir(), "muhurat-red-"));
+  const file = join(dir, "redacted.json");
+  await writeFile(file, JSON.stringify(red.body));
+  const script = fileURLToPath(new URL("../scripts/restore-backup-check.mjs", import.meta.url));
+  await assert.rejects(() => exec(process.execPath, [script, file]), /Unknown backup format/);
+});

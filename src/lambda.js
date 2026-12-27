@@ -13,6 +13,7 @@ import { validateWaitlist, waitlistItems, publicWaitlistLead, adminWaitlistLead,
 import { RuleError } from "./rules.js";
 import { entityChecksum, entityItemsToStore, marshallItem, storageMode,
   storeToEntityItems, unmarshallItem } from "./entity-store.js";
+import { markBackupFailed, markBackupStored, recordDualWriteError, recordDualWriteOk } from "./production.js";
 
 const json = (statusCode, value, headers = {}) => ({
   statusCode,
@@ -431,7 +432,9 @@ export function createHandler(options = {}) {
       const scheduled = event.source === "muhurat.scheduler" || event["detail-type"] === "Scheduled Event";
       const method = scheduled ? "POST" :
         (event.requestContext?.http?.method || event.httpMethod || "GET").toUpperCase();
-      const path = scheduled ? "/api/jobs/run" : (event.rawPath || event.path || "/");
+      const rawPath = scheduled ? "/api/jobs/run" : (event.rawPath || event.path || "/");
+      const path = !scheduled && rawPath === "/api/admin/backup" && event.rawQueryString
+        ? `${rawPath}?${event.rawQueryString}` : rawPath;
       if (!scheduled && method === "OPTIONS") return corsPreflight();
       let body = scheduled ? { now: event.time || undefined } : {};
       // Preserve exact request bytes for Razorpay webhook HMAC verification.
@@ -599,7 +602,9 @@ export function createHandler(options = {}) {
                     console.error("Dual-write entity conflicts", JSON.stringify(conflicts).slice(0, 500));
                   const prior = await persistence.loadEntities();
                   await persistence.saveEntities(items, prior ? prior.version : null);
+                  recordDualWriteOk();
                 } catch (dualError) {
+                  recordDualWriteError(dualError);
                   console.error(JSON.stringify({ event: "dual_write_failed", name: dualError?.name || "Error", at: new Date().toISOString() }));
                 }
               }
@@ -623,16 +628,18 @@ export function createHandler(options = {}) {
         if (result.backupArtifact && result.body?.backup) {
           if (typeof persistence.saveBackup === "function") {
             try {
-              result.body.backup.storage = await persistence.saveBackup(result.backupArtifact);
+              const storage = await persistence.saveBackup(result.backupArtifact);
+              result.body.backup.storage = storage;
               result.body.backup.independentStored = true;
-              const rec = api.store.backupRecords.find((r) => r.id === result.body.backup.id);
-              if (rec) { rec.storage = result.body.backup.storage; rec.independentStored = true; }
+              markBackupStored(api.store, result.body.backup.id, storage);
             } catch (backupErr) {
+              markBackupFailed(api.store, result.body.backup.id, backupErr?.name || "Error");
               result.body.backup.independentStored = false;
               result.body.backup.storage = "backup-write-failed";
               console.error(JSON.stringify({ event: "backup_write_failed", name: backupErr?.name || "Error", at: new Date().toISOString() }));
             }
           } else {
+            markBackupFailed(api.store, result.body.backup.id, "no-backup-writer");
             result.body.backup.independentStored = false;
             result.body.backup.storage = "not-stored-no-backup-writer";
           }

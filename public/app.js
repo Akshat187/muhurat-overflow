@@ -1,6 +1,8 @@
 import { STRINGS } from "./i18n.js";
-import { createDemoApi, backendLooksUnreachable } from "./demo-engine.js";
 import { resolveMapPoint, googlePlaceEmbedUrl, googleDirectionsEmbedUrl, googleDirectionsLink, googlePlaceLink } from "./google-map.js";
+const backendLooksUnreachable = (path, status, body) =>
+  [403, 404, 405, 501].includes(status) || status >= 500 ||
+  (path === "/api/state" && !(body && Array.isArray(body.pools) && Array.isArray(body.vendors)));
 import { derivePoolStage, deriveFee, deriveSalonMoney, deriveNextAppointment, deriveArtistBlocks, deriveLedger, sortedBookings } from "./classical-state.js";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -66,8 +68,8 @@ const API_BASE = location.hostname === "muhurat.amplify.app"
 // the in-browser demo engine so judges can always complete 4/6 -> 6/6.
 // The mode is labelled honestly in the Pool activity panel.
 let demoApi = null;
-const demoCall = (p, body) => {
-  demoApi = demoApi || createDemoApi();
+const demoCall = async (p, body) => {
+  if (!demoApi) { const { createDemoApi } = await import("./demo-engine.js"); demoApi = createDemoApi(); }
   const r = demoApi.handle(body ? "POST" : "GET", p, body || {});
   if (r.status >= 400) throw new Error(r.body.message || r.body.error || "Request failed");
   return r.body;
@@ -906,10 +908,15 @@ function renderDashboards(state) {
     ? `🔒 Artist actions are locked: only ${a.artist.name} can accept/reject this route or edit availability. ${currentUser ? "You are logged in as " + currentUser.role + "." : demoRole ? "You are in Demo " + demoRole + " mode — switch to Demo Artist." : "Switch to the Artist demo role or login as the artist."}`
     : "";
   $("#artistCommitments").innerHTML = a && a.status === "accepted"
-    ? `<ul class="dash-list"><li>${esc(t().phaseConfirmed)} — ${esc(t().commitmentsYes(a.artist?.name || "Artist", inr(a.guaranteeFee)))}</li></ul>`
+    ? `<ul class="dash-list"><li>${esc(t().phaseConfirmed)} — ${esc(t().commitmentsYes(a.artist?.name || "Artist", inr(a.guaranteeFee)))}${artistCanAct ? `<div class="artist-cancel-box"><label>Reason if you must cancel<input id="artistCancelReason" maxlength="200" placeholder="Emergency / illness / travel issue"></label><button type="button" class="danger" data-artist-cancel="${esc(p.id)}" data-artist-id="${esc(a.artist?.id || "")}">Cancel accepted route (try backup)</button></div>` : ""}</li></ul>`
     : a && a.status === "accepted_pending_fee_approval"
-      ? `<ul class="dash-list"><li>${esc(t().acceptedPendingFee)}</li></ul>`
+      ? `<ul class="dash-list"><li>${esc(t().acceptedPendingFee)}${artistCanAct ? `<div class="artist-cancel-box"><label>Reason if you must cancel<input id="artistCancelReason" maxlength="200" placeholder="Emergency / illness / travel issue"></label><button type="button" class="danger" data-artist-cancel="${esc(p.id)}" data-artist-id="${esc(a.artist?.id || "")}">Cancel accepted route (try backup)</button></div>` : ""}</li></ul>`
       : `<p class="hint">${esc(t().commitmentsNone)}</p>`;
+  document.querySelectorAll("[data-artist-cancel]").forEach((b) => b.onclick = async () => {
+    const reason = ($("#artistCancelReason")?.value || "").trim() || "artist_cancelled";
+    try { await withBusy(b, "…", () => api("/api/assignments/artist-cancel", { poolId: b.dataset.artistCancel, artistId: b.dataset.artistId, reason })); setMsg("Route cancellation recorded. Backup invited or salons notified."); await refresh(); }
+    catch (e) { setArtistError("⚠ " + e.message); setMsg("⚠ " + e.message); }
+  });
   $("#artistBackupStatus").innerHTML = `<ul class="dash-list"><li>${esc(artistStatusText(p))}</li></ul>`;
   // TEST payment simulation (no real money): opens only after CONFIRMED.
   const myPayment = p?.assignment?.payments?.find((x) => x.vendorId === salonId);
@@ -976,8 +983,14 @@ function renderDashboards(state) {
   ["#salonLive", "#artistLive", "#adminLive"].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = panel; });
   animateCounters(document);
   $("#adminPools").innerHTML = pools.length
-    ? `<ul class="dash-list">${pools.map((x) => `<li><b>${esc(x.area)}</b> · ${esc(fmtDate(x.date))} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.status] || x.status)}<br>${esc(t().primaryArtist)}: ${x.assignment?.artist ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().backupArtist)}: ${(x.assignment?.rejectedBy || []).length ? esc(x.assignment.artist?.name || t().notAssigned) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().adminGuarantee)}: ${deriveFee(state, x) != null ? inr(deriveFee(state, x)) : "—"}</li>`).join("")}</ul>`
+    ? `<ul class="dash-list">${pools.map((x) => `<li><b>${esc(x.area)}</b> · ${esc(fmtDate(x.date))} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.status] || x.status)}<br>${esc(t().primaryArtist)}: ${x.assignment?.artist ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().backupArtist)}: ${(x.assignment?.rejectedBy || []).length ? esc(x.assignment.artist?.name || t().notAssigned) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().adminGuarantee)}: ${deriveFee(state, x) != null ? inr(deriveFee(state, x)) : "—"}${x.cancellation?.feePolicy ? `<br><small>Cancelled (${esc(x.cancellation.reason)}) · policy: ${esc(x.cancellation.feePolicy)}</small>` : ""}${currentUser?.role === "admin" && ["open", "assigned", "confirmed"].includes(x.status) ? `<div class="hero-cta"><input id="adminCancelReason-${esc(x.id)}" maxlength="200" placeholder="Cancellation reason (after calling parties)"><button type="button" class="danger" data-admin-pool-cancel="${esc(x.id)}">Cancel pool${x.status === "confirmed" ? " (admin)" : ""}</button></div>` : ""}</li>`).join("")}</ul>`
     : `<p class="hint">${esc(t().poolEmpty)}</p>`;
+  document.querySelectorAll("[data-admin-pool-cancel]").forEach((b) => b.onclick = async () => {
+    const pid = b.dataset.adminPoolCancel;
+    const reason = (document.getElementById("adminCancelReason-" + pid)?.value || "").trim() || "admin_cancelled";
+    try { const r = await withBusy(b, "…", () => api("/api/pools/cancel", { poolId: pid, reason })); render(r.state); setMsg("Pool cancelled (" + (r.pool?.cancellation?.feePolicy || "review") + "). Linked payouts blocked."); }
+    catch (e) { setMsg("⚠ " + e.message); }
+  });
   const trustChecklist = `<details class="queue-item" open><summary><b>Manual verification checklist (pilot — not automated KYC) — all 6 steps</b></summary><ol class="checklist-steps"><li>Call / WhatsApp video-call the registered number; confirm shop or artist name, area and owner.</li><li>Open the Maps/Instagram proof link; it must match the claimed business/work. ⚠ Duplicate proof link = check carefully before approving.</li><li>Same phone/email cannot register twice (blocked in code). One person cannot be salon + artist in the same pool (blocked in code).</li><li>Artist: confirm payout UPI belongs to the artist (₹1 penny-drop or statement name) before first payout.</li><li>Before pool lock: call each salon — real customers? Agree the split?</li><li>Approve only then: badge reads “Verified (manual pilot)”.</li></ol></details>`;
   $("#adminVerify").innerHTML = currentUser?.role !== "admin"
     ? `<p class="hint">Login as admin to approve salon and artist profiles. Verification is manual for the pilot — not automated KYC.</p>`
@@ -1013,9 +1026,9 @@ function renderDashboards(state) {
   document.querySelectorAll("[data-wa-retry]").forEach(b=>b.onclick=async()=>{try{await api("/api/notifications/retry",{notificationId:b.dataset.waRetry});await refresh();}catch(e){setMsg("⚠ "+e.message);}});
   const monEl=$("#adminMonitoring");
   if(monEl) monEl.innerHTML = currentUser?.role === "admin" && state.production ? (() => {
-    const prod = state.production, q = prod.whatsappQueue || {}, alerts = prod.health?.checks?.alerts || state.backend?.providers?.alerts || {};
+    const prod = state.production, q = prod.whatsappQueue || {}, dw = prod.dualWrite || { ok: true }, alerts = prod.health?.checks?.alerts || state.backend?.providers?.alerts || {};
     const healthCard = (label, value, cls="") => `<div class="dash-card health-card"><span class="status-badge ${cls}">${esc(label)}</span><b>${esc(value)}</b></div>`;
-    return `<div class="dash-grid summary-cards">${healthCard("Store", prod.health?.checks?.store || "ok", "ok")}${healthCard("Backup", prod.lastBackup ? "Recorded" : "Not recorded yet", prod.lastBackup ? "ok" : "pending")}${healthCard("WhatsApp queue", `${q.queued||0} queued · ${q.retryQueued||0} retry · ${q.failed||0} failed`, q.failed ? "bad" : "pending")}${healthCard("Alarm email/SNS", alerts.snsEmailConfigured ? "Configured" : "Owner pending", alerts.snsEmailConfigured ? "ok" : "pending")}${healthCard("Snapshot size", prod.snapshot ? `${prod.snapshot.kib} KiB · ${prod.snapshot.level}` : "—", prod.snapshot?.level === "ok" ? "ok" : prod.snapshot?.level === "warn" ? "pending" : "bad")}</div>
+    return `<div class="dash-grid summary-cards">${healthCard("Store", prod.health?.checks?.store || "ok", "ok")}${healthCard("Dual-write", dw.ok ? "OK" : `Drift (${dw.failures})`, dw.ok ? "ok" : "bad")}${healthCard("Backup", prod.lastBackup ? (prod.lastBackup.independentStored === false ? "Write failed" : "Recorded") : "Not recorded yet", prod.lastBackup ? (prod.lastBackup.independentStored === false ? "bad" : "ok") : "pending")}${healthCard("WhatsApp queue", `${q.queued||0} queued · ${q.retryQueued||0} retry · ${q.failed||0} failed`, q.failed ? "bad" : "pending")}${healthCard("Alarm email/SNS", alerts.snsEmailConfigured ? "Configured" : "Owner pending", alerts.snsEmailConfigured ? "ok" : "pending")}${healthCard("Snapshot size", prod.snapshot ? `${prod.snapshot.kib} KiB · ${prod.snapshot.level}` : "—", prod.snapshot?.level === "ok" ? "ok" : prod.snapshot?.level === "warn" ? "pending" : "bad")}</div>
     <p class="hint">${esc(prod.snapshot?.label || "")}${prod.snapshot ? ` · ${prod.snapshot.percentOfDynamoLimit}% of 400 KiB DynamoDB item limit · headroom ${Math.round(prod.snapshot.headroomBytes/1024)} KiB · largest: ${esc((prod.snapshot.largest||[]).map(x=>x.key).join(", "))}` : ""}</p>
     <p class="hint">${esc(alerts.label || "CloudWatch alarms record state; SNS/email notification owner-pending")}</p>
     <p>Users ${prod.counts.users} · Vendors ${prod.counts.vendors} · Pools ${prod.counts.pools} · WhatsApp opt-ins ${prod.whatsappOptIns} · Phone verified ${prod.phoneVerified}</p><p class="hint">Payments ${esc(JSON.stringify(prod.paymentsByStatus))} · Notifications ${esc(JSON.stringify(prod.notificationsByStatus))}</p><p class="hint">Metrics OTP sent ${prod.metrics?.otpSent||0}/failed ${prod.metrics?.otpFailed||0} · Orders ${prod.metrics?.ordersCreated||0} · Webhooks ${prod.metrics?.webhooks||0} (dup ${prod.metrics?.webhookDuplicates||0}) · WhatsApp retries ${prod.metrics?.notificationsRetried||0}/failed ${prod.metrics?.notificationsFailed||0} · OSRM ${prod.metrics?.osrmHits||0}/fallback ${prod.metrics?.osrmFallbacks||0} · Backups ${prod.metrics?.backups||0}${prod.lastBackup?` · Last backup ${esc(prod.lastBackup.at)} checksum ${esc(prod.lastBackup.checksumSha256.slice(0,12))}`:""}</p>`;
@@ -1030,11 +1043,12 @@ function renderDashboards(state) {
     : `<p class="hint">Audit activity is visible only to a logged-in admin.</p>`;
   const controls = $("#poolControls");
   if (controls) {
+    const canCancel = p && (["open", "assigned"].includes(p.status) || (p.status === "confirmed" && currentUser?.role === "admin"));
     controls.innerHTML = !p ? "" : ["cancelled", "released", "unfilled"].includes(p.status)
       ? `<button type="button" class="primary" data-pool-recover="1">Recover pool</button>`
-      : p.status !== "confirmed" ? `<button type="button" class="danger" data-pool-cancel="1">Cancel pool</button>` : "";
+      : canCancel ? `<input id="poolCancelReason" maxlength="200" placeholder="Cancellation reason"><button type="button" class="danger" data-pool-cancel="1">Cancel pool</button>` : "";
     const cancelBtn = controls.querySelector("[data-pool-cancel]");
-    if (cancelBtn) cancelBtn.onclick = async () => { try { const r = await api("/api/pools/cancel", { poolId: p.id }); render(r.state); setMsg("Pool cancelled."); } catch (e) { setMsg("⚠ " + e.message); } };
+    if (cancelBtn) cancelBtn.onclick = async () => { try { const reason = ($("#poolCancelReason")?.value || "").trim() || "pool_cancelled"; const r = await api("/api/pools/cancel", { poolId: p.id, reason }); render(r.state); setMsg("Pool cancelled."); } catch (e) { setMsg("⚠ " + e.message); } };
     const recoverBtn = controls.querySelector("[data-pool-recover]");
     if (recoverBtn) recoverBtn.onclick = async () => { try { const r = await api("/api/pools/recover", { poolId: p.id }); render(r.state); setMsg("Pool recovered."); } catch (e) { setMsg("⚠ " + e.message); } };
   }
@@ -1441,6 +1455,7 @@ const otpIdentityInput = () => {
 $("#otpRequestBtn") && ($("#otpRequestBtn").onclick = async () => { try { const r = await api("/api/auth/otp/request", { ...otpIdentityInput(), purpose: "login" }); $("#otpMsg").textContent = r.message + (r.devCode ? " Dev code: " + r.devCode : ""); } catch(e){ $("#otpMsg").textContent = "⚠ " + e.message; } });
 $("#otpLoginBtn") && ($("#otpLoginBtn").onclick = async () => { try { await finishAuth(await api("/api/auth/otp/login", { ...otpIdentityInput(), code: $("#otpCode").value }), "OTP login successful."); } catch(e){ authMsg("⚠ " + e.message); } });
 $("#adminBackupBtn") && ($("#adminBackupBtn").onclick = async () => { if (currentUser?.role !== "admin") { setMsg(t().demoIsolated); return; } try { const r = await api("/api/admin/backup"); const blob = new Blob([JSON.stringify(r,null,2)],{type:"application/json"}); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download="muhurat-backup.json"; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); setMsg("Backup downloaded · checksum " + r.checksumSha256.slice(0,12)); } catch(e){ setMsg("⚠ "+e.message); } });
+$("#adminBackupRedactedBtn") && ($("#adminBackupRedactedBtn").onclick = async () => { if (currentUser?.role !== "admin") { setMsg(t().demoIsolated); return; } try { const r = await api("/api/admin/backup?redact=1"); const blob = new Blob([JSON.stringify(r,null,2)],{type:"application/json"}); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download="muhurat-backup-redacted.json"; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); setMsg("Redacted backup downloaded · checksum " + r.checksumSha256.slice(0,12)); } catch(e){ setMsg("⚠ "+e.message); } });
 $("#adminTravelBtn") && ($("#adminTravelBtn").onclick = async () => { try { const r = await api("/api/travel/match", { poolId: pool?.id }); $("#adminTravel").innerHTML = `<p><b>${r.feasible?"Route feasible on estimate":"Route needs check"}</b> · <span class="status-badge pending">Estimate only</span> ${esc(r.estimateLabel || "Travel estimate only — not live traffic")} · source ${esc(r.routingSource||"estimate")}</p><p class="hint">${esc(r.note || "")} Total travel estimate ${r.summary?.totalTravelMins ?? "?"} min · minimum spare ${r.summary?.minSlackMins ?? "unknown"} min · tight legs ${r.summary?.tightLegs ?? 0} · unknown legs ${r.summary?.unknownLegs ?? 0}</p>` + r.legs.map(l=>`<div class="queue-item"><p><b>${esc(l.from)} → ${esc(l.to)}</b> <span class="status-badge ${l.risk==="comfortable"?"ok":l.risk==="tight"?"pending":"bad"}">${esc((l.risk||"unknown").replaceAll("_"," "))}</span></p><p class="hint">${l.distanceKm ?? "unknown"} km · travel estimate ${l.travelMins ?? "unknown"} min · spare ${l.slackMins ?? "unknown"} min · work ends ${esc(l.workEndsAt || "?")} · latest leave ${esc(l.latestLeaveAt || "unknown")}<br>${esc(l.formula || "")}<br>${esc(l.assumptions || "")}</p></div>`).join(""); } catch(e){ setMsg("⚠ "+e.message); } });
 $("#adminActivityBtn").onclick = () => { showView("pool"); $("#traceCard").scrollIntoView({ behavior: "smooth" }); };
 if ("IntersectionObserver" in window) {
@@ -1656,8 +1671,8 @@ refresh().catch((e) => { document.body.classList.remove("is-loading"); setOfflin
 // Dynamic layer: petals, reveal, tilt, magnetic CTA, animated counters. Reduced-motion safe.
 (() => {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  document.querySelectorAll(".particles").forEach((box) => {
-    for (let i = 0; i < 22; i++) {
+  if (!reduced) document.querySelectorAll(".particles").forEach((box) => {
+    for (let i = 0; i < 10; i++) {
       const el = document.createElement("i");
       el.style.left = (Math.random() * 100) + "%";
       el.style.animationDelay = (-Math.random() * 14) + "s";
@@ -1692,9 +1707,10 @@ refresh().catch((e) => { document.body.classList.remove("is-loading"); setOfflin
         cta.style.transform = Math.hypot(dx,dy) < 180 ? `translate(${dx*.14}px,${dy*.22}px)` : ""; }
     }, { passive: true });
     let ticking=false;
-    addEventListener("scroll", () => { if (ticking) return; ticking=true;
+    const heroImg = document.querySelector(".hero-img");
+    addEventListener("scroll", () => { if (ticking || !heroImg) return; ticking=true;
       requestAnimationFrame(() => { ticking=false;
-        document.documentElement.style.setProperty("--par", (scrollY * 0.08) + "px"); }); }, { passive:true });
+        heroImg.style.setProperty("--par", (scrollY * 0.08) + "px"); }); }, { passive:true });
   }
 })();
 
