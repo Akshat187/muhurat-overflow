@@ -371,9 +371,12 @@
     setStage("match");
     if (msg) msg.textContent = "Artist rejects → backup artist is offered the same route. If backup fee is higher, salons must approve the extra fee first. If no backup, pool is released and verified manual UPI is refund-pending. Never auto-confirmed.";
   };
+  let stageTimers = [];
+  function cancelStageTimers() { stageTimers.forEach(clearTimeout); stageTimers = []; }
   if (start) {
     const oldStart = start.onclick;
     start.onclick = function () {
+      cancelStageTimers();
       setStage("collecting"); if (oldStart) oldStart();
       const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
       const seq = [["ready", "6/6 collected — Ready for approval, not confirmed. Salon A 2 + Salon B 2 + Salon C 2."],
@@ -382,11 +385,11 @@
         ["fee", "Fee split example: ₹4,500 artist fee ÷ 3 salons = ₹1,500 per salon (₹750 per booking). Manual UPI, no escrow."],
         ["confirmed", "Confirmed only after artist accepts AND admin locks the pool. Until then: Ready for approval."]];
       seq.forEach(function ([stage, text], i) {
-        setTimeout(function () { setStage(stage); if (msg) msg.textContent = text; }, reduced ? 0 : 2900 + i * 900);
+        stageTimers.push(setTimeout(function () { setStage(stage); if (msg) msg.textContent = text; }, reduced ? 0 : 2900 + i * 900));
       });
     };
   }
-  if (reset) { const oldReset = reset.onclick; reset.onclick = function () { setStage("collecting"); if (oldReset) oldReset(); }; }
+  if (reset) { const oldReset = reset.onclick; reset.onclick = function () { cancelStageTimers(); setStage("collecting"); if (oldReset) oldReset(); }; }
 
   // Salon result cards: View Profile action (no fake ratings/prices added)
   if (results) {

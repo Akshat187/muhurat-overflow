@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 const js = readFileSync(new URL("../public/redesign.js", import.meta.url), "utf8");
 
 // Same logic as public/redesign.js futureDate/localDateString.
@@ -20,22 +21,20 @@ test("futureDate uses local formatting, not UTC ISO slice", () => {
   assert.doesNotMatch(js, /futureDate\(days\) \{[^}]*toISOString/);
 });
 
-test("Asia/Kolkata near-midnight date does not shift back a day", () => {
-  // 2026-12-27 00:30 IST = 2026-12-26 19:00 UTC.
-  // Old code: local setDate then toISOString() gave 2026-12-26 (+0) / wrong day.
-  // Build the same instant; in TZ=Asia/Kolkata local fields are 27 Dec.
-  const instant = new Date("2026-12-26T19:00:00.000Z");
-  if (process.env.TZ === "Asia/Kolkata") {
-    assert.equal(localDateString(instant), "2026-12-27");
-    assert.equal(futureDateFrom(instant, 14), "2027-01-10");
-    // The old UTC slice would have been one day earlier.
-    assert.equal(instant.toISOString().slice(0, 10), "2026-12-26");
-  } else {
-    // In any timezone, local formatting must match local calendar fields.
-    const expected = instant.getFullYear() + "-" +
-      String(instant.getMonth() + 1).padStart(2, "0") + "-" +
-      String(instant.getDate()).padStart(2, "0");
-    assert.equal(localDateString(instant), expected);
-    assert.equal(futureDateFrom(instant, 0), expected);
-  }
+test("Asia/Kolkata near-midnight date does not shift back a day (explicit TZ, CI-safe)", () => {
+  // Run in a child process with TZ forced, so GitHub Actions (UTC default)
+  // actually exercises the India near-midnight case.
+  const script = `
+    function localDateString(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+    function futureDateFrom(base,days){const d=new Date(base);d.setDate(d.getDate()+days);return localDateString(d);}
+    const instant=new Date("2026-12-26T19:00:00.000Z"); // 2026-12-27 00:30 IST
+    console.log(JSON.stringify({tz:Intl.DateTimeFormat().resolvedOptions().timeZone,local:localDateString(instant),plus14:futureDateFrom(instant,14),utc:instant.toISOString().slice(0,10)}));
+  `;
+  const out = JSON.parse(execFileSync(process.execPath, ["-e", script], {
+    encoding: "utf8", env: { ...process.env, TZ: "Asia/Kolkata" },
+  }));
+  assert.ok(["Asia/Kolkata", "Asia/Calcutta"].includes(out.tz), out.tz);
+  assert.equal(out.local, "2026-12-27");
+  assert.equal(out.plus14, "2027-01-10");
+  assert.equal(out.utc, "2026-12-26");
 });
