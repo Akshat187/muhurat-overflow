@@ -411,3 +411,85 @@ test("focused P0-3 HTTP API: artist cancel auth/failover, admin cancel, refund n
   const script = fileURLToPath(new URL("../scripts/restore-backup-check.mjs", import.meta.url));
   await assert.rejects(() => exec(process.execPath, [script, file]), /Unknown backup format/);
 });
+
+test("remaining fixes: favicon assets, meta CSP without frame-ancestors, map fallback width/height", () => {
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const redesign = readFileSync(new URL("../public/redesign.js", import.meta.url), "utf8");
+  const serverSrc = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const svg = readFileSync(new URL("../public/favicon.svg", import.meta.url), "utf8");
+  const ico = readFileSync(new URL("../public/favicon.ico", import.meta.url));
+  assert.match(html, /<meta name="referrer" content="no-referrer">/);
+  const cspMatch = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
+  assert.ok(cspMatch, "index.html must include meta CSP for Amplify Gen 3");
+  assert.doesNotMatch(cspMatch[1], /frame-ancestors/, "meta CSP must omit frame-ancestors");
+  for (const origin of [
+    "https://sentineltrace.4.188.117.135.sslip.io",
+    "https://checkout.razorpay.com",
+    "https://api.razorpay.com",
+    "https://www.google.com",
+    "https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com",
+  ]) {
+    assert.ok(cspMatch[1].includes(origin), `meta CSP missing ${origin}`);
+  }
+  assert.match(html, /rel="icon" type="image\/svg\+xml" href="favicon\.svg"/);
+  assert.match(html, /rel="icon" href="favicon\.ico"/);
+  assert.match(svg, /<svg/);
+  assert.equal(ico.readUInt16LE(0), 0);
+  assert.equal(ico.readUInt16LE(2), 1);
+  assert.equal(ico.readUInt16LE(4), 1);
+  assert.match(serverSrc, /"\.ico": "image\/x-icon"/);
+  assert.match(redesign, /fb\.width=800;fb\.height=600;fb\.src="assets\/route-map-real\.png"/);
+  assert.match(redesign, /fb\.className = "map-fallback"; fb\.loading = "lazy"; fb\.width = 840; fb\.height = 520;/);
+});
+
+test("remaining fixes: dual-write health persists across cold starts in dual mode and makes 0 calls in snapshot mode", async () => {
+  const { getDualWriteStatus, hydrateDualWriteStatus, monitoring } = await import("../src/production.js");
+  // Reset cleanly for this test.
+  hydrateDualWriteStatus({ ok: true, failures: 0, lastError: null, lastErrorAt: null, lastOkAt: null, persisted: false, storage: "in-memory" });
+  let savedSnap = null;
+  let savedHealth = null;
+  let healthReads = 0;
+  let healthWrites = 0;
+
+  const makeStore = (shouldFail) => ({
+    async load() { return savedSnap; },
+    async loadEntities() { return null; },
+    async save(payload, expected) { savedSnap = { payload, version: expected === null ? 1 : expected + 1 }; },
+    async saveEntities() { if (shouldFail) { const e = new Error("throttle"); e.name = "ProvisionedThroughputExceededException"; throw e; } },
+    async saveBackup() { return "s3://bucket/b.json"; },
+    async sweepOrphanGenerations() { return { scanned: 0, deleted: 0 }; },
+    async loadDualWriteStatus() { healthReads++; return savedHealth ? { ...savedHealth } : null; },
+    async saveDualWriteStatus(st) { healthWrites++; savedHealth = { ...st, persisted: true, storage: "dynamodb-health-item" }; return { ...savedHealth }; },
+  });
+
+  // Snapshot mode: 0 extra health reads/writes ($0/mo).
+  const hSnap = createHandler({ persistenceFor: () => makeStore(false), env: { STORAGE_MODE: "snapshot" } });
+  const rSnap = await hSnap({ source: "muhurat.scheduler", "detail-type": "Scheduled Event", time: "2026-12-20T00:00:00Z" });
+  assert.equal(rSnap.statusCode, 200);
+  assert.equal(healthReads, 0);
+  assert.equal(healthWrites, 0);
+
+  // Dual mode failure persists across simulated cold start.
+  const h1 = createHandler({ persistenceFor: () => makeStore(true), env: { STORAGE_MODE: "dual" } });
+  await h1({ source: "muhurat.scheduler", "detail-type": "Scheduled Event", time: "2026-12-20T01:00:00Z" });
+  assert.equal(savedHealth.ok, false);
+  assert.equal(savedHealth.failures, 1);
+  assert.equal(savedHealth.lastError, "ProvisionedThroughputExceededException");
+  assert.equal(savedHealth.persisted, true);
+
+  // Simulate cold start resetting in-memory state, then second failure accumulates count from DynamoDB.
+  hydrateDualWriteStatus({ ok: true, failures: 0, lastError: null, lastErrorAt: null, lastOkAt: null, persisted: false, storage: "in-memory" });
+  const h2 = createHandler({ persistenceFor: () => makeStore(true), env: { STORAGE_MODE: "dual" } });
+  await h2({ source: "muhurat.scheduler", "detail-type": "Scheduled Event", time: "2026-12-20T02:00:00Z" });
+  assert.equal(savedHealth.ok, false);
+  assert.equal(savedHealth.failures, 2);
+  assert.equal(monitoring(createApi().store).health.checks.dualWritePersisted, true);
+
+  // Simulate cold start then recovery on scheduled tick.
+  hydrateDualWriteStatus({ ok: true, failures: 0, lastError: null, lastErrorAt: null, lastOkAt: null, persisted: false, storage: "in-memory" });
+  const h3 = createHandler({ persistenceFor: () => makeStore(false), env: { STORAGE_MODE: "dual" } });
+  await h3({ source: "muhurat.scheduler", "detail-type": "Scheduled Event", time: "2026-12-20T03:00:00Z" });
+  assert.equal(savedHealth.ok, true);
+  assert.equal(savedHealth.failures, 2);
+  assert.equal(getDualWriteStatus().persisted, true);
+});

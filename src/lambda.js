@@ -13,7 +13,7 @@ import { validateWaitlist, waitlistItems, publicWaitlistLead, adminWaitlistLead,
 import { RuleError } from "./rules.js";
 import { entityChecksum, entityItemsToStore, marshallItem, storageMode,
   storeToEntityItems, unmarshallItem } from "./entity-store.js";
-import { markBackupFailed, markBackupStored, recordDualWriteError, recordDualWriteOk } from "./production.js";
+import { getDualWriteStatus, hydrateDualWriteStatus, markBackupFailed, markBackupStored, recordDualWriteError, recordDualWriteOk } from "./production.js";
 
 const json = (statusCode, value, headers = {}) => ({
   statusCode,
@@ -347,6 +347,44 @@ export function dynamoPersistence(tableName, sessionId, scope = "demo", injected
       }));
       return `dynamodb://${tableName}/${pk}/${artifact.fileName}`;
     },
+    // Persistent dual-write health item in the existing table (no extra AWS
+    // resources or IAM). Read/written only when STORAGE_MODE=dual so current
+    // snapshot mode incurs zero extra DynamoDB calls ($0/mo).
+    async loadDualWriteStatus() {
+      const { sdk, db } = await client();
+      const out = await db.send(new sdk.GetItemCommand({
+        TableName: tableName,
+        Key: { PK: { S: `HEALTH#${scope}` }, SK: { S: "DUALWRITE" } },
+        ConsistentRead: true,
+      }));
+      if (!out.Item) return null;
+      const row = unmarshallItem(out.Item);
+      return {
+        ok: row.ok !== false,
+        failures: Math.max(0, Number(row.failures) || 0),
+        lastError: row.lastError || null,
+        lastErrorAt: row.lastErrorAt || null,
+        lastOkAt: row.lastOkAt || null,
+        persisted: true,
+        storage: "dynamodb-health-item",
+      };
+    },
+    async saveDualWriteStatus(status) {
+      const { sdk, db } = await client();
+      const item = {
+        PK: `HEALTH#${scope}`,
+        SK: "DUALWRITE",
+        entityType: "DUAL_WRITE_HEALTH",
+        ok: status.ok !== false,
+        failures: Math.max(0, Number(status.failures) || 0),
+        lastError: status.lastError ? String(status.lastError).slice(0, 80) : null,
+        lastErrorAt: status.lastErrorAt || null,
+        lastOkAt: status.lastOkAt || null,
+        updatedAt: new Date().toISOString(),
+      };
+      await db.send(new sdk.PutItemCommand({ TableName: tableName, Item: marshallItem(item) }));
+      return { ...item, persisted: true, storage: "dynamodb-health-item" };
+    },
   };
 }
 
@@ -378,6 +416,7 @@ async function bedrockModelOutput(text) {
 export function createHandler(options = {}) {
   const useDynamo = process.env.TABLE_NAME && process.env.DISABLE_DYNAMODB !== "1";
   const env = options.env || process.env;
+  let dualWriteHydratedAt = 0;
   const persistenceFor = (scope, sessionId) => options.persistenceFor ? options.persistenceFor(scope, sessionId) :
     (options.persistence ?? (useDynamo ? dynamoPersistence(process.env.TABLE_NAME, sessionId, scope) : null));
   const invokeBedrock = options.invokeBedrock ??
@@ -570,6 +609,17 @@ export function createHandler(options = {}) {
            typeof persistence.saveEntities !== "function"))
         return json(503, { error: "STORAGE_MODE_NOT_SUPPORTED",
           message: `STORAGE_MODE=${mode} needs entity persistence; refusing to guess` });
+      if (mode === "dual" && typeof persistence.loadDualWriteStatus === "function" &&
+          (scheduled || (method === "GET" && path === "/api/state" && !!headers.authorization)) &&
+          (scheduled || Date.now() - dualWriteHydratedAt > 60_000)) {
+        try {
+          const persistedHealth = await persistence.loadDualWriteStatus();
+          if (persistedHealth) hydrateDualWriteStatus(persistedHealth);
+          dualWriteHydratedAt = Date.now();
+        } catch (healthErr) {
+          console.error(JSON.stringify({ event: "dual_write_health_load_failed", name: healthErr?.name || "Error", at: new Date().toISOString() }));
+        }
+      }
       for (let attempt = 0; attempt < 3; attempt++) {
         let loaded = null, loadedEntities = null;
         if (mode === "entity") loadedEntities = await persistence.loadEntities();
@@ -602,9 +652,33 @@ export function createHandler(options = {}) {
                     console.error("Dual-write entity conflicts", JSON.stringify(conflicts).slice(0, 500));
                   const prior = await persistence.loadEntities();
                   await persistence.saveEntities(items, prior ? prior.version : null);
-                  recordDualWriteOk();
+                  const prevDualOk = getDualWriteStatus().ok;
+                  const nextHealth = recordDualWriteOk();
+                  if ((!prevDualOk || scheduled) && typeof persistence.saveDualWriteStatus === "function") {
+                    try {
+                      const savedHealth = await persistence.saveDualWriteStatus(nextHealth);
+                      hydrateDualWriteStatus(savedHealth || { ...nextHealth, persisted: true });
+                    } catch (healthErr) {
+                      console.error(JSON.stringify({ event: "dual_write_health_save_failed", name: healthErr?.name || "Error", at: new Date().toISOString() }));
+                    }
+                  }
                 } catch (dualError) {
-                  recordDualWriteError(dualError);
+                  if (!dualWriteHydratedAt && typeof persistence.loadDualWriteStatus === "function") {
+                    try {
+                      const persistedHealth = await persistence.loadDualWriteStatus();
+                      if (persistedHealth) hydrateDualWriteStatus(persistedHealth);
+                      dualWriteHydratedAt = Date.now();
+                    } catch { /* keep in-memory state */ }
+                  }
+                  const nextHealth = recordDualWriteError(dualError);
+                  if (typeof persistence.saveDualWriteStatus === "function") {
+                    try {
+                      const savedHealth = await persistence.saveDualWriteStatus(nextHealth);
+                      hydrateDualWriteStatus(savedHealth || { ...nextHealth, persisted: true });
+                    } catch (healthErr) {
+                      console.error(JSON.stringify({ event: "dual_write_health_save_failed", name: healthErr?.name || "Error", at: new Date().toISOString() }));
+                    }
+                  }
                   console.error(JSON.stringify({ event: "dual_write_failed", name: dualError?.name || "Error", at: new Date().toISOString() }));
                 }
               }
