@@ -437,7 +437,7 @@ export function createApi(options = {}) {
         const actor=authenticate(store,normalizedHeaders); const vendorId=decodeURIComponent(revealMatch[1]);
         try{requireRole(actor,["admin"])}catch(e){audit(store,actor,"contact_reveal_denied",vendorId,{reason:"forbidden"});throw e}
         if(!REVEAL_PURPOSES.includes(body.purpose)){audit(store,actor,"contact_reveal_denied",vendorId,{reason:"bad_purpose"});throw new RuleError("BAD_PURPOSE","Valid purpose required")}
-        checkRateLimit(store,"contactReveal",actor.id,new Date(),options.rateLimits);
+        try{checkRateLimit(store,"contactReveal",actor.id,new Date(),options.rateLimits)}catch(e){audit(store,actor,"contact_reveal_denied",vendorId,{reason:"rate_limited",purpose:body.purpose});throw e}
         const vendor=store.vendors.get(vendorId);
         if(!vendor?.contactVault){audit(store,actor,"contact_reveal_denied",vendorId,{reason:"not_found"});const e=new RuleError("NO_CONTACT","Contact not available");e.status=404;throw e}
         try{const phone=await decryptContactKms(vendor.contactVault,{kms:options.kms});audit(store,actor,"contact_revealed",vendorId,{purpose:body.purpose});return ok(200,{phone,purpose:body.purpose})}

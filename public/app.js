@@ -1025,7 +1025,7 @@ function renderDashboards(state) {
     : `<p class="hint">Login as admin for the provider setup checklist. OTP/Razorpay keys and SNS/email are owner-pending.</p>`;
   const auditEl = $("#adminAudit");
   if (auditEl) auditEl.innerHTML = currentUser?.role === "admin" && state.audit?.length
-    ? `<ul class="dash-list">${state.audit.slice(0, 12).map((x) => `<li><b>${esc(x.action)}</b> · ${esc(x.actorRole)} · ${esc(x.target || "")}<br><small>${esc(x.at)}</small></li>`).join("")}</ul>`
+    ? `<ul class="dash-list">${state.audit.slice(0, 50).map((x) => `<li><b>${esc(x.action)}</b> · ${esc(x.actorRole)} · ${esc(x.target || "")}${x.details?.purpose ? ` · purpose: ${esc(x.details.purpose)}` : ""}${x.details?.reason ? ` · reason: ${esc(x.details.reason)}` : ""}<br><small>${esc(x.at)}</small></li>`).join("")}</ul>`
     : `<p class="hint">Audit activity is visible only to a logged-in admin.</p>`;
   const controls = $("#poolControls");
   if (controls) {

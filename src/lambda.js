@@ -49,7 +49,7 @@ export const MUTATING = new Set([
   "/api/vendors", "/api/waitlist", "/api/profile/day-rate", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);
 export const isMutating = (method, path) =>
-  method === "POST" && (MUTATING.has(path) || /^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path));
+  method === "POST" && (MUTATING.has(path) || /^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path) || /^\/api\/admin\/vendors\/[^/]+\/contact\/reveal$/.test(path));
 
 export function sanitizeSessionId(v) {
   const s = String(v || "").trim().toLowerCase();

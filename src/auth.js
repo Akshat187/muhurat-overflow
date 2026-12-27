@@ -20,7 +20,7 @@ export function ensureAuthStore(store) {
 export function audit(store, actor, action, target = null, details = {}) {
   ensureAuthStore(store);
   const entry = {
-    seq: store.audit.length + 1,
+    seq: (store.audit.at(-1)?.seq || 0) + 1,
     at: new Date().toISOString(),
     actorId: actor?.id || null,
     actorRole: actor?.role || "anonymous",
