@@ -93,7 +93,12 @@ export function markPoolUnfilled(store, pool, reason, now = new Date()) {
   return pool.assignment;
 }
 export function demoDate(now = new Date()) {
-  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 14));
+  // India-local calendar date (Asia/Kolkata), independent of server TZ:
+  // around midnight IST the UTC date is still yesterday, which would shift
+  // the demo date one day back. Backend and browser must agree.
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+  const get = (t) => Number(parts.find((x) => x.type === t).value);
+  const d = new Date(Date.UTC(get("year"), get("month") - 1, get("day") + 14));
   const future = d.toISOString().slice(0, 10);
   return future > "2026-12-25" ? future : "2026-12-25";
 }

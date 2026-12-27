@@ -6,7 +6,15 @@
 // When it does not, this engine runs the SAME demo rules in the browser and
 // the UI honestly labels itself "Demo mode (in-browser)".
 // Rules decide money/assignment here too; nothing is faked as live AWS.
-const DEMO_DATE = (() => { const d=new Date(); d.setUTCDate(d.getUTCDate()+14); const f=d.toISOString().slice(0,10); return f>"2026-12-25"?f:"2026-12-25"; })();
+export function demoDate(now = new Date()) {
+  // Same Asia/Kolkata calendar calculation as backend src/rules.js demoDate(),
+  // so browser demo and backend agree around midnight IST in any timezone.
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+  const get = (t) => Number(parts.find((x) => x.type === t).value);
+  const f = new Date(Date.UTC(get("year"), get("month") - 1, get("day") + 14)).toISOString().slice(0, 10);
+  return f > "2026-12-25" ? f : "2026-12-25";
+}
+const DEMO_DATE = demoDate();
 const SLOTS = ["10:00", "13:00", "16:00"];
 const ARTISTS = [
   { id: "priya", name: "Priya (demo artist)", area: "Sector 12", guaranteeFee: 4500, demo: true, rateLabel: "Demo example only — ₹4,500" },
@@ -161,7 +169,7 @@ export function createDemoApi() {
     if (!(b.bufferMins>=15&&b.bufferMins<=90)) throw err("BAD_BUFFER","Safety buffer must be 15–90 minutes");
     if (!pool || pool.date !== b.date || pool.area.toLowerCase() !== String(b.area || "").trim().toLowerCase()) {
       if (pool && counter() > 0 && pool.status === "open" && (pool.date !== b.date))
-        throw err("BAD_DATE", "Demo pool is for 25 Dec 2026, Sector 12");
+        throw err("BAD_DATE", `Demo pool is for ${pool.date}, Sector 12`);
       pool = { id: `${b.date}|${String(b.area).trim().toLowerCase()}|party-makeup`, date: b.date,
         area: String(b.area).trim(), category: "party-makeup", bookings: [], commitments: [], ledger: [], notices: [], status: "open", assignment: null, triggerCount: 0 };
     }
