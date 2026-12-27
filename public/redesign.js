@@ -65,6 +65,17 @@
     landingMap.appendChild(note);
   }
 
+  /* ---- find salons map fallback: real Hyderabad map until a salon is
+         selected (app.js replaces this with the Google embed then) ---- */
+  const findMap = $("#findMap");
+  if (findMap && !findMap.children.length) {
+    const fb = document.createElement("img");
+    fb.className = "map-fallback"; fb.loading = "lazy";
+    fb.src = "assets/find-map-real.png";
+    fb.alt = "Real map of Hyderabad salon areas";
+    findMap.appendChild(fb);
+  }
+
   /* ---- find salons: name search, sort, distance, clear (real results) ---- */
   const findName = $("#findName"), results = $("#findResults"), findMsg = $("#findMsg"),
     sortSel = $("#findSort"), distInput = $("#findDistance"), clearBtn = $("#findClearBtn");

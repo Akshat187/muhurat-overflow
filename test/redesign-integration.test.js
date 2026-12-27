@@ -12,8 +12,11 @@ test("redesign overlay integrated, no feature removed", () => {
     "findMap","waitlistForm","policies","data-lang=\"hi\"","otpRequestBtn","adminWaitlist",
     "shareBtn","printReceiptBtn","customerConsent","sentinel.js"])
     assert.ok(html.includes(s), s);
-  assert.ok(existsSync(new URL("../public/assets/bride-arch.webp", import.meta.url)));
-  assert.ok(existsSync(new URL("../public/assets/artist-makeup.webp", import.meta.url)));
+  for (const f of ["bride-arch.webp","artist-makeup.webp","route-map-real.png","find-map-real.png"])
+    assert.ok(existsSync(new URL("../public/assets/" + f, import.meta.url)), f);
+  assert.ok(html.includes("assets/artist-makeup.webp"));
+  assert.ok(js.includes("assets/route-map-real.png"));
+  assert.ok(js.includes("assets/find-map-real.png"));
 });
 
 test("no invented revenue/analytics/route-fit, Mehndi waitlist only", () => {
