@@ -79,8 +79,28 @@
   /* ---- find salons: name search, sort, distance, clear (real results) ---- */
   const findName = $("#findName"), results = $("#findResults"), findMsg = $("#findMsg"),
     sortSel = $("#findSort"), distInput = $("#findDistance"), clearBtn = $("#findClearBtn");
+  // Stamp each result with its original (best-match) position the first time
+  // it appears, so Clear filters / "Best match" can restore that order even
+  // after a price/name sort. Re-rendered results get fresh stamps in render
+  // order, which is the original order again.
+  let findOriginalCounter = 0;
+  function stampOriginalOrder() {
+    if (!results) return;
+    $$(":scope > li", results).forEach(function (li) {
+      if (li.dataset.findOriginalIndex === undefined)
+        li.dataset.findOriginalIndex = String(findOriginalCounter++);
+    });
+  }
+  function restoreOriginalOrder() {
+    if (!results) return;
+    stampOriginalOrder();
+    $$(":scope > li", results)
+      .sort((a, b) => Number(a.dataset.findOriginalIndex) - Number(b.dataset.findOriginalIndex))
+      .forEach((li) => results.appendChild(li));
+  }
   function applyFindFilters() {
     if (!results) return;
+    stampOriginalOrder();
     const q = (findName?.value || "").trim().toLowerCase();
     const maxKm = parseFloat(distInput?.value || "");
     let visible = 0;
@@ -98,6 +118,8 @@
   if (findName) findName.addEventListener("input", applyFindFilters);
   if (distInput) distInput.addEventListener("input", applyFindFilters);
   if (sortSel && results) sortSel.addEventListener("change", function () {
+    stampOriginalOrder();
+    if (sortSel.value === "default") { restoreOriginalOrder(); applyFindFilters(); return; }
     const rate = (li) => { const m = li.textContent.replace(/,/g, "").match(/₹\s*(\d+)/); return m ? +m[1] : Infinity; };
     const items = $$(":scope > li", results);
     if (sortSel.value === "name") items.sort((a, b) => a.textContent.localeCompare(b.textContent));
@@ -110,6 +132,7 @@
     if (findName) findName.value = "";
     if (distInput) distInput.value = "";
     if (sortSel) sortSel.value = "default";
+    restoreOriginalOrder();
     applyFindFilters();
     if (findMsg) findMsg.textContent = "Filters cleared.";
   };
@@ -403,20 +426,44 @@
      ["Payment reconciliation (UTR)", "adminPayments"], ["Cancellations / notifications", "adminNotifications"],
      ["System health", "adminMonitoring"], ["Audit log", "adminAudit"]]);
 
-  // Registration verification states + save draft (no password saved)
+  // Registration verification states + save draft (no password saved).
+  // Draft is device-only (localStorage, never sent anywhere), expires after
+  // 7 days, and can be cleared any time with "Clear saved draft".
   if (regForm && !$(".verify-states", regForm)) {
+    const DRAFT_KEY = "muhurat-register-draft";
+    const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
     const box = document.createElement("section"); box.className = "verify-states";
-    box.innerHTML = "<h3>After you submit</h3><ol><li>Submitted</li><li>Pending verification (proof review)</li><li>Approved</li><li>Rejected — reason shown, fix and reapply</li></ol><p>Proof link: Instagram/Maps work link, https only. No file upload in pilot, so no file-size limit. Save draft keeps non-password fields on this device only.</p>";
+    box.innerHTML = "<h3>After you submit</h3><ol><li>Submitted</li><li>Pending verification (proof review)</li><li>Approved</li><li>Rejected — reason shown, fix and reapply</li></ol><p>Proof link: Instagram/Maps work link, https only. No file upload in pilot, so no file-size limit.</p><p>Save draft keeps non-password fields <b>on this device only</b> — it is not sent to Muhurat Overflow. A saved draft expires automatically after 7 days. Use Clear saved draft to remove it from this device now.</p>";
+    const status = document.createElement("p"); status.className = "draft-status"; status.setAttribute("aria-live", "polite");
     const save = document.createElement("button"); save.type = "button"; save.textContent = "Save draft on this device";
+    const clearDraft = document.createElement("button"); clearDraft.type = "button"; clearDraft.textContent = "Clear saved draft";
+    function draftExpiryText(expiresAt) {
+      return "Draft saved on this device only (password not saved). Expires " +
+        new Date(expiresAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) + ".";
+    }
     save.onclick = function () {
       const data = {}; new FormData(regForm).forEach((v, k) => { if (k !== "password") data[k] = v; });
-      localStorage.setItem("muhurat-register-draft", JSON.stringify(data));
-      save.textContent = "Draft saved (password not saved)";
+      const savedAt = Date.now(), expiresAt = savedAt + DRAFT_TTL_MS;
+      try {
+        localStorage.setItem(DRAFT_KEY, JSON.stringify({ savedAt, expiresAt, data }));
+        status.textContent = draftExpiryText(expiresAt);
+      } catch (e) { status.textContent = "Draft could not be saved on this device."; }
     };
-    box.appendChild(save); regForm.appendChild(box);
+    clearDraft.onclick = function () {
+      try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* storage unavailable */ }
+      status.textContent = "Saved draft cleared from this device.";
+    };
+    box.appendChild(save); box.appendChild(clearDraft); box.appendChild(status); regForm.appendChild(box);
     try {
-      const draft = JSON.parse(localStorage.getItem("muhurat-register-draft") || "null");
-      if (draft) Object.entries(draft).forEach(([k, v]) => { if (regForm.elements[k] && k !== "password") regForm.elements[k].value = v; });
+      const parsed = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+      // Old drafts had no expiry: do not keep contact details indefinitely.
+      if (parsed && (!parsed.expiresAt || Date.now() > parsed.expiresAt)) {
+        localStorage.removeItem(DRAFT_KEY);
+        status.textContent = "An old saved draft expired and was cleared from this device.";
+      } else if (parsed && parsed.data) {
+        Object.entries(parsed.data).forEach(([k, v]) => { if (regForm.elements[k] && k !== "password") regForm.elements[k].value = v; });
+        status.textContent = draftExpiryText(parsed.expiresAt);
+      }
     } catch (e) { /* ignore bad draft */ }
   }
 })();
