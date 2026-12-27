@@ -16,7 +16,7 @@ test("auth is a dedicated full-screen page, not part of the long home page", () 
   assert.match(css, /body\[data-view="auth"\] \.bottomnav\{display:none!important\}/);
   assert.match(css, /\.auth-shell\{display:grid;[^}]*min-height:100dvh/);
   // Maroon / ivory / gold, real bride image kept
-  assert.match(html, /auth-visual-img" src="assets\/bride-hero\.webp"/);
+  assert.match(html, /auth-visual-img" src="assets\/hero\.webp"/);
   assert.match(css, /\.auth-visual\{[^}]*background:var\(--burgundy\)/);
 });
 
