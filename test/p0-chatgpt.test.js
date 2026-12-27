@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { DEMO_DATE } from "../src/api.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const read = (f) => readFile(new URL("../public/" + f, import.meta.url), "utf8");
@@ -32,9 +33,9 @@ test("ChatGPT P0 core: 4/6 -> 6/6, slot-full rejected, backup reject = unfilled,
   const api = createDemoApi();
   let r = api.handle("POST", "/api/seed", {});
   assert.equal(r.body.pools[0].counter, 4);
-  r = api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12", category: "party-makeup", slot: "10:00", count: 1, pricePer: 5000, idempotencyKey: "p0-full" });
+  r = api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "10:00", count: 1, pricePer: 5000, idempotencyKey: "p0-full" });
   assert.ok(r.status >= 400, "full slot / 7th-style booking rejected");
-  r = api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000, idempotencyKey: "p0-six" });
+  r = api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000, idempotencyKey: "p0-six" });
   assert.equal(r.body.pool.counter, 6);
   assert.equal(r.body.pool.assignment.status, "awaiting_accept", "not confirmed before accept");
   const poolId = r.body.pool.id, first = r.body.pool.assignment.artist.id;

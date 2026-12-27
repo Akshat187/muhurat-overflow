@@ -321,12 +321,21 @@ export function storeToEntityItems(input, { scope = "production", now = new Date
       ...(pending ? { GSI5PK: `${prefix}QUEUE#pending_payout`, GSI5SK: `${payout.createdAt || at}#${payout.id}` } : {}),
       extra: scrubExtra(payout, new Set(["id","poolId","paymentId","artistId","artistName","amount","status","utrHash","utrLast4","paidBy","paidAt"])) });
   }
-  for (const refund of store.refunds || [])
+  for (const refund of store.refunds || []) {
+    const utrHash = refund.utrHash || utrLock(refund.reference, { refundId: refund.id, kind: "refund" });
+    const pending = ["refund_pending", "refund_requested", "pending"].includes(refund.status);
     put({ PK: `${prefix}REFUND#${refund.id}`, SK: "META", entityType: "REFUND", id: refund.id,
-      paymentId: refund.paymentId || null, amountInr: refund.amount ?? null,
-      amountPaise: refund.amountPaise ?? null, status: refund.status,
-      providerRefundId: refund.razorpayRefundId || null,
-      extra: scrubExtra(refund, new Set(["id","paymentId","amount","amountPaise","status","razorpayRefundId"])) });
+      paymentId: refund.paymentId || null, poolId: refund.poolId || null,
+      vendorId: refund.vendorId || null, source: refund.source || null,
+      reason: refund.reason || null, verificationState: refund.verificationState || null,
+      amountInr: refund.amount ?? null, amountPaise: refund.amountPaise ?? null,
+      status: refund.status, providerRefundId: refund.razorpayRefundId || null,
+      utrHash: utrHash || null, utrLast4: refund.utrLast4 || last4(normalizeUtr(refund.reference)),
+      originalPayerConfirmed: !!refund.originalPayerConfirmed,
+      refundedBy: refund.refundedBy || null, refundedAt: refund.refundedAt || null,
+      ...(pending ? { GSI5PK: `${prefix}QUEUE#pending_refund`, GSI5SK: `${refund.createdAt || at}#${refund.id}` } : {}),
+      extra: scrubExtra(refund, new Set(["id","paymentId","poolId","vendorId","source","reason","verificationState","amount","amountPaise","status","razorpayRefundId","utrHash","utrLast4","originalPayerConfirmed","refundedBy","refundedAt"])) });
+  }
 
   // ---- Sessions (hash keys only), OTPs (purpose in PK), idempotency ----
   for (const [tokenHash, session] of store.sessions || []) {
@@ -478,9 +487,14 @@ export function entityItemsToStore(items) {
       status: item.status, reference: null, utrHash: item.utrHash, utrLast4: item.utrLast4,
       paidBy: item.paidBy, paidAt: item.paidAt, createdAt: item.createdAt }, item));
   for (const item of byType("REFUND"))
-    store.refunds.push(merge({ id: item.id, paymentId: item.paymentId, amount: item.amountInr,
+    store.refunds.push(merge({ id: item.id, paymentId: item.paymentId, poolId: item.poolId,
+      vendorId: item.vendorId, source: item.source, reason: item.reason,
+      verificationState: item.verificationState, amount: item.amountInr,
       amountPaise: item.amountPaise, status: item.status,
-      razorpayRefundId: item.providerRefundId, createdAt: item.createdAt }, item));
+      razorpayRefundId: item.providerRefundId, reference: null,
+      utrHash: item.utrHash, utrLast4: item.utrLast4,
+      originalPayerConfirmed: item.originalPayerConfirmed,
+      refundedBy: item.refundedBy, refundedAt: item.refundedAt, createdAt: item.createdAt }, item));
   for (const item of byType("SESSION"))
     store.sessions.set(item.id, { userId: item.userId, createdAt: item.createdAt,
       expiresAt: item.expiresAtIso });
@@ -600,7 +614,33 @@ export function reconcileEntityMigration(input, items, { now = new Date() } = {}
   return { ok: checks.every((c) => c.ok), at: now.toISOString(), checks,
     counts: { items: items.length, users: count("USER"), vendors: count("VENDOR"),
       pools: count("POOL"), bookings: count("BOOKING"), payments: count("PAYMENT"),
-      payouts: count("PAYOUT"), verificationCases, locks: lockPks.length } };
+      payouts: count("PAYOUT"), refunds: count("REFUND"), verificationCases, locks: lockPks.length } };
+}
+
+// Companion reconciliation for P0-3 refund/payout safety (kept separate from
+// reconcileEntityMigration so the existing 16-check migration contract stays exact).
+export function reconcileRefundsAndPayouts(input, items, { now = new Date() } = {}) {
+  const store = toStore(input);
+  const refundRows = items.filter((i) => i.entityType === "REFUND");
+  const payoutRows = items.filter((i) => i.entityType === "PAYOUT");
+  const paymentRows = items.filter((i) => i.entityType === "PAYMENT");
+  const refundedPaymentIds = new Set(paymentRows
+    .filter((p) => ["refund_pending", "refunded", "partially_refunded"].includes(p.status))
+    .map((p) => p.id));
+  const checks = [
+    { name: "refunds_row_count", ok: refundRows.length === (store.refunds || []).length,
+      detail: `${refundRows.length} REFUND rows vs ${(store.refunds || []).length} snapshot refunds` },
+    { name: "refund_totals", ok: refundRows.reduce((s, r) => s + (r.amountInr || 0), 0) ===
+        (store.refunds || []).reduce((s, r) => s + (r.amount || 0), 0),
+      detail: "REFUND totals match snapshot" },
+    { name: "no_payable_payout_for_refunded_payment",
+      ok: !payoutRows.some((p) => p.paymentId && refundedPaymentIds.has(p.paymentId) && p.status === "pending_manual_payout"),
+      detail: "no pending_manual_payout remains linked to refund_pending/refunded payment" },
+    { name: "no_plain_refund_utr",
+      ok: refundRows.every((r) => !r.reference),
+      detail: "REFUND rows carry utrHash + utrLast4 only" },
+  ];
+  return { ok: checks.every((c) => c.ok), at: now.toISOString(), checks };
 }
 
 const canonicalValue = (v) => Array.isArray(v) ? v.map(canonicalValue)

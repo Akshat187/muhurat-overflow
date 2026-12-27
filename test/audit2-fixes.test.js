@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { createApi } from "../src/api.js";
 import { createHandler, chooseSnapshotScope } from "../src/lambda.js";
 import { createRazorpayRefund } from "../src/providers.js";
@@ -172,7 +173,7 @@ test("independent backup artifact: separate Lambda storage, body has no snapshot
   const file = join(dir, savedBackup.fileName);
   await writeFile(file, savedBackup.content);
   const { stdout } = await exec(process.execPath,
-    [new URL("../scripts/restore-backup-check.mjs", import.meta.url).pathname, file]);
+    [fileURLToPath(new URL("../scripts/restore-backup-check.mjs", import.meta.url)), file]);
   const out = JSON.parse(stdout);
   assert.equal(out.ok, true);
   assert.equal(out.isolated, true);

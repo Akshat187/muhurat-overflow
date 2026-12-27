@@ -1,4 +1,5 @@
 import test from "node:test"; import assert from "node:assert/strict"; import fs from "node:fs";
+import { DEMO_DATE } from "../src/api.js";
 import { createStore, seedDemoVendors, addBooking, respondAssignment, eligibleArtists } from "../src/rules.js";
 const html=fs.readFileSync("public/index.html","utf8"), js=fs.readFileSync("public/app.js","utf8"), css=fs.readFileSync("public/style.css","utf8");
 test("P1 homepage has no Admin nav or Demo Admin; admin uses normal login",()=>{
@@ -31,7 +32,7 @@ test("payment tracking breakdown separates fee contribution status ids refund se
 test("conflict prevention: confirmed artist excluded and second accept blocked",()=>{
   const store=createStore(); seedDemoVendors(store);
   const mk=(area)=>{ let pool; for(const [vendorId,slot] of [["demo-salon-a","10:00"],["demo-salon-b","13:00"],["demo-salon-c","16:00"]])
-    pool=addBooking(store,{vendorId,date:"2026-12-25",area,category:"party-makeup",slot,count:2,pricePer:5000}).pool; return pool; };
+    pool=addBooking(store,{vendorId,date:DEMO_DATE,area,category:"party-makeup",slot,count:2,pricePer:5000}).pool; return pool; };
   const first=mk("Sector 12"), second=mk("Sector 13");
   assert.equal(first.assignment.artist.id,"priya"); assert.equal(second.assignment.artist.id,"priya");
   respondAssignment(store,first.id,"priya",true);

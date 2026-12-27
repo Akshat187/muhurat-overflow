@@ -1,4 +1,5 @@
 import test from "node:test";
+import { DEMO_DATE } from "../src/api.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHandler } from "../src/lambda.js";
@@ -28,7 +29,7 @@ test("deploy Lambda persists state through versioned snapshots", async () => {
   const initial = await handler(event("GET", "/api/state"));
   assert.equal(JSON.parse(initial.body).pools[0].counter, 4);
   const booked = await handler(event("POST", "/api/bookings", {
-    vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12",
+    vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12",
     category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000,
   }));
   assert.equal(JSON.parse(booked.body).triggered, true);
@@ -44,7 +45,7 @@ test("deploy Lambda uses Bedrock output only through strict validation", async (
   const handler = createHandler({
     persistence: null,
     invokeBedrock: async () => JSON.stringify({
-      date: "2026-12-25", category: "party-makeup", count: 2, slot: "16:00",
+      date: DEMO_DATE, category: "party-makeup", count: 2, slot: "16:00",
       area: "Sector 12", pricePer: 5000, confidence: 0.95,
     }),
   });

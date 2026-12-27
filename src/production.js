@@ -316,7 +316,7 @@ export function verifyCheckoutPayment(store, actor, input, env = process.env) {
     payment.paidAt = new Date().toISOString(); payment.paidVia = "checkout_signature";
     const pool = store.pools.get(payment.poolId);
     if (!store.payouts.some((x) => x.paymentId === payment.id))
-      if (!store.payouts.some((x) => x.paymentId === payment.id)) store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
+      store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
         artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
         amount: payment.amount, status: "pending_manual_payout", createdAt: payment.paidAt });
   }
@@ -397,8 +397,12 @@ export function handleRazorpayWebhook(store, body, signature, env = process.env,
     refund.status = event === "refund.failed" ? "failed" : (entity.status || (event === "refund.processed" ? "processed" : "pending"));
     refund.webhookEvent = event; refund.reconciledAt = new Date().toISOString();
     if (refund.status === "processed") payment.status = refund.amount >= payment.amount ? "refunded" : "partially_refunded";
-    else if (refund.status === "failed" && payment.status !== "refunded") payment.status = "paid";
-    else if (payment.status === "paid") payment.status = "refund_pending";
+    else if (refund.status === "failed" && payment.status !== "refunded" && payment.provider !== "manual_upi") {
+      const hasOtherProcessed = store.refunds.some((r) => r.id !== refund.id && r.paymentId === payment.id && r.status === "processed");
+      const fallback = refund.previousPaymentStatus && refund.previousPaymentStatus !== "refund_pending"
+        ? refund.previousPaymentStatus : (hasOtherProcessed ? "partially_refunded" : "paid");
+      payment.status = fallback;
+    } else if (payment.status === "paid") payment.status = "refund_pending";
   }
   audit(store, null, "razorpay_webhook", payment.id, { event, status: payment.status });
   return payment;
@@ -407,19 +411,22 @@ export function createRefundRecord(store, actor, input, env = process.env) {
   ensureProductionStore(store);
   const payment = store.payments.find((p) => p.id === input?.paymentId);
   if (!payment) throw err("NO_PAYMENT", "Payment not found", 404);
+  if (payment.provider === "manual_upi")
+    throw err("USE_MANUAL_REFUND", "Manual UPI payments cannot be refunded via Razorpay. Refund manually and record the refund UTR via /api/refunds/mark-refunded.");
   if (!["paid", "partially_refunded", "refund_pending"].includes(payment.status))
     throw err("NOT_PAID", "Only a paid payment can be refunded");
   const amount = Number(input.amount || payment.amount);
   if (!(amount > 0) || amount > payment.amount) throw err("BAD_AMOUNT", "Refund amount must be within paid amount");
   const active = store.refunds.filter((r) => r.paymentId === payment.id &&
-    ["refund_requested", "pending", "processed"].includes(r.status));
+    ["refund_requested", "refund_pending", "pending", "processed", "refunded_manual"].includes(r.status));
   const duplicate = active.find((r) => r.amount === amount);
   if (duplicate) return duplicate; // admin retry / double-click is idempotent
   const already = active.reduce((sum, r) => sum + r.amount, 0);
   if (already + amount > payment.amount)
     throw err("REFUND_EXCEEDS_PAID", "Total refunds cannot exceed the paid amount");
   const configured = providerStatus(env).razorpay.configured;
-  const refund = { id: id(store, "refund"), paymentId: payment.id, amount,
+  const refund = { id: id(store, "refund"), paymentId: payment.id, poolId: payment.poolId,
+    vendorId: payment.vendorId, source: "razorpay", previousPaymentStatus: payment.status, amount,
     amountPaise: Math.round(amount * 100), currency: "INR",
     status: configured ? "refund_requested" : "provider_disabled",
     message: configured ? "Refund requested from Razorpay." :
@@ -427,6 +434,60 @@ export function createRefundRecord(store, actor, input, env = process.env) {
     reason: String(input.reason || "").slice(0, 200), createdAt: new Date().toISOString(), createdBy: actor.id };
   store.refunds.push(refund);
   audit(store, actor, "refund_requested", refund.id, { paymentId: payment.id, amount, status: refund.status });
+  return refund;
+}
+export function markManualRefundPaid(store, actor, input, now = new Date()) {
+  ensureProductionStore(store);
+  const refund = store.refunds.find((r) => r.id === input?.refundId) ||
+    (input?.paymentId ? store.refunds.find((r) => r.paymentId === input.paymentId && ["refund_pending", "refunded_manual"].includes(r.status)) : null);
+  if (!refund) throw err("NO_REFUND", "Refund record not found", 404);
+  const payment = store.payments.find((p) => p.id === refund.paymentId);
+  if (!payment) throw err("NO_PAYMENT", "Payment not found for refund", 404);
+  if (payment.provider !== "manual_upi" && refund.source !== "manual_upi")
+    throw err("NOT_MANUAL_UPI", "Only manual UPI refunds can be marked refunded with a manual UTR.");
+  const utr = normalizeUtr(input?.utr || input?.reference);
+  if (!/^[A-Z0-9]{8,24}$/.test(utr) || utr === "MANUAL")
+    throw err("REFUND_UTR_REQUIRED",
+      "Enter the real refund UTR/reference from your bank/UPI app (8-24 letters/numbers) before marking refunded.");
+  if (input?.originalPayerConfirmed !== true)
+    throw err("ORIGINAL_PAYER_REQUIRED",
+      "Confirm the refund was sent back to the original payer before marking refunded.");
+  if (refund.status === "refunded_manual") {
+    if (utrMatches(refund, utr)) return refund; // idempotent repeat
+    throw err("REFUND_ALREADY_PAID", "Refund already marked refunded with a different UTR. Ledger is append-only; do not edit it.", 409);
+  }
+  const utrUsed = store.refunds.some((x) => x.id !== refund.id && x.status === "refunded_manual" && utrMatches(x, utr)) ||
+    store.payouts.some((x) => x.status === "paid_manual" && utrMatches(x, utr)) ||
+    store.payments.some((x) => x.provider === "manual_upi" && utrMatches(x, utr) && x.status !== "manual_upi_rejected");
+  if (utrUsed)
+    throw err("DUPLICATE_REFUND_UTR", "This UTR is already used for another payment, payout, or refund.", 409);
+  const at = now.toISOString();
+  refund.status = "refunded_manual";
+  refund.source = "manual_upi";
+  refund.reference = utr;
+  refund.utrLast4 = utr.slice(-4);
+  refund.originalPayerConfirmed = true;
+  refund.refundedAt = at;
+  refund.refundedBy = actor?.id || null;
+  if (input?.note) refund.note = String(input.note).slice(0, 200);
+  const totalRefunded = store.refunds
+    .filter((r) => r.paymentId === payment.id && ["refunded_manual", "processed"].includes(r.status))
+    .reduce((sum, r) => sum + Number(r.amount || 0), 0);
+  payment.status = totalRefunded >= payment.amount ? "refunded" : "partially_refunded";
+  payment.refundedAt = at;
+  payment.refundUtrLast4 = utr.slice(-4);
+  payment.seatStatus = "refunded_manual";
+  payment.message = `Refunded manually to original payer (UTR ••••${utr.slice(-4)}).`;
+  for (const payout of store.payouts || []) {
+    if (payout.paymentId === payment.id && payout.status === "pending_manual_payout") {
+      payout.previousStatus = payout.status;
+      payout.status = "blocked_refund_pending";
+      payout.blockedAt = at;
+      payout.blockedReason = "payment_refunded";
+    }
+  }
+  audit(store, actor, "manual_refund_paid", refund.id,
+    { paymentId: payment.id, amount: refund.amount, utrLast4: utr.slice(-4) });
   return refund;
 }
 export async function createRefundAsync(store, actor, input, env = process.env, fetchImpl = globalThis.fetch) {
@@ -474,6 +535,14 @@ export function markPayoutPaid(store, actor, input) {
   ensureProductionStore(store);
   const payout = store.payouts.find((p) => p.id === input?.payoutId);
   if (!payout) throw err("NO_PAYOUT", "Payout not found", 404);
+  if (["blocked_refund_pending", "cancelled_artist_withdrew"].includes(payout.status))
+    throw err("PAYOUT_BLOCKED_REFUND", `Payout is blocked (${payout.status}) and cannot be paid.`, 409);
+  const linkedPayment = payout.paymentId ? store.payments.find((p) => p.id === payout.paymentId) : null;
+  if (linkedPayment && ["refund_pending", "refunded", "partially_refunded"].includes(linkedPayment.status))
+    throw err("PAYOUT_BLOCKED_REFUND", `Payment is ${linkedPayment.status}; payout blocked to prevent paying artist and refunding salon.`, 409);
+  const linkedPool = payout.poolId ? store.pools.get(payout.poolId) : null;
+  if (linkedPool && ["cancelled", "unfilled", "released"].includes(linkedPool.status))
+    throw err("PAYOUT_BLOCKED_REFUND", `Pool is ${linkedPool.status}; payout blocked.`, 409);
   // Admin trust SOP: payout is paid only with the real bank/UPI UTR from
   // the admin's own statement — never on trust, never a placeholder.
   const utr = normalizeUtr(input?.utr || input?.reference);
@@ -484,9 +553,9 @@ export function markPayoutPaid(store, actor, input) {
     if (utrMatches(payout, utr)) return payout; // idempotent repeat
     throw err("PAYOUT_ALREADY_PAID", "Payout already paid with a different UTR. Ledger is append-only; do not edit it.", 409);
   }
-  if (store.payouts.some((x) => x.id !== payout.id && x.status === "paid_manual" &&
-      utrMatches(x, utr)))
-    throw err("DUPLICATE_PAYOUT_UTR", "This payout UTR is already used for another payout.", 409);
+  if (store.payouts.some((x) => x.id !== payout.id && x.status === "paid_manual" && utrMatches(x, utr)) ||
+      (store.refunds || []).some((x) => x.status === "refunded_manual" && utrMatches(x, utr)))
+    throw err("DUPLICATE_PAYOUT_UTR", "This payout UTR is already used for another payout or refund.", 409);
   payout.status = "paid_manual"; payout.paidAt = new Date().toISOString();
   payout.reference = utr; payout.paidBy = actor?.id || null;
   audit(store, actor, "payout_paid_manual", payout.id, { amount: payout.amount, utrLast4: utr.slice(-4) });
@@ -796,16 +865,109 @@ export async function travelMatchAsync(store, input = {}, env = process.env, fet
   return base;
 }
 // ---- Backup + monitoring ----
-export function backupExport(store, actor, serializeStore) {
+let dualWriteHealth = { ok: true, failures: 0, lastError: null, lastErrorAt: null, lastOkAt: null };
+export function recordDualWriteOk(now = new Date()) {
+  dualWriteHealth.ok = true;
+  dualWriteHealth.lastOkAt = now.toISOString();
+}
+export function recordDualWriteError(error, now = new Date()) {
+  dualWriteHealth.ok = false;
+  dualWriteHealth.failures += 1;
+  dualWriteHealth.lastError = String(error?.name || "Error").slice(0, 80);
+  dualWriteHealth.lastErrorAt = now.toISOString();
+}
+export function getDualWriteStatus() {
+  return { ...dualWriteHealth };
+}
+export function redactSnapshot(snapshot) {
+  const data = typeof snapshot === "string" ? JSON.parse(snapshot) : snapshot;
+  const maskLast4 = (v) => { const s = String(v || "").replace(/\D/g, ""); return s.length >= 4 ? "••••••" + s.slice(-4) : (v ? "••••" : ""); };
+  const maskRef = (v) => { const s = String(v || ""); return s.length >= 4 ? "••••" + s.slice(-4) : (v ? "••••" : null); };
+  const maskEmail = (v) => { const s = String(v || ""); const i = s.indexOf("@"); return i > 0 ? `${s.slice(0, Math.min(2, i))}•••${s.slice(i)}` : (s ? "[redacted]" : ""); };
+
+  // Collect every known plaintext phone / UTR / reference across ALL collections
+  // so embedded copies inside audit details, trace entries, pool bookings, notices,
+  // consent slips, payment notes, or waitlist leads are also scrubbed.
+  const secrets = new Set();
+  const track = (v) => {
+    const raw = String(v || "").trim();
+    if (raw.length >= 6) secrets.add(raw);
+    const norm = raw.replace(/[\s-]/g, "");
+    if (norm.length >= 6) {
+      secrets.add(norm);
+      secrets.add(norm.toUpperCase());
+      secrets.add(norm.toLowerCase());
+    }
+    const digits = raw.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
+    if (/^[6-9]\d{9}$/.test(digits)) {
+      secrets.add(digits);
+      secrets.add(`+91${digits}`);
+      secrets.add(`91${digits}`);
+    }
+  };
+  for (const [, u] of data.users || []) track(u?.phone);
+  for (const [, v] of data.vendors || []) track(v?.phone);
+  for (const p of data.payments || []) { track(p?.utr); track(p?.reference); }
+  for (const p of data.payouts || []) { track(p?.reference); track(p?.utr); }
+  for (const r of data.refunds || []) { track(r?.reference); track(r?.utr); }
+  for (const w of data.waitlist || []) track(w?.phone);
+
+  const SENSITIVE_KEY = /^(phone|mobile|utr|reference|password|token|code|walink|contactvault|phonehash|utrhash|salt|digest|secret|identity|devcode)$/i;
+  const EMAIL_KEY = /^(email|emailhash)$/i;
+  const scrubString = (s) => {
+    let out = String(s);
+    out = out.replace(/https?:\/\/wa\.me\/[^\s"')]+/gi, "[redacted-wa-link]");
+    out = out.replace(/(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)/g, "[redacted-phone]");
+    for (const tok of secrets) {
+      if (tok && out.includes(tok)) out = out.split(tok).join("[redacted]");
+    }
+    return out;
+  };
+  const scrubDeep = (val, key = "") => {
+    if (val === null || val === undefined) return val;
+    if (key && SENSITIVE_KEY.test(key)) {
+      if (/^(phone|mobile)$/i.test(key)) return val ? maskLast4(val) : val;
+      if (/^(utr|reference)$/i.test(key)) return val ? maskRef(val) : val;
+      return "[redacted]";
+    }
+    if (key && EMAIL_KEY.test(key)) return val ? (key.toLowerCase() === "emailhash" ? "[redacted]" : maskEmail(val)) : val;
+    if (typeof val === "string") return scrubString(val);
+    if (Array.isArray(val)) return val.map((item) => scrubDeep(item));
+    if (typeof val === "object") {
+      const out = {};
+      for (const [k, v] of Object.entries(val)) out[k] = scrubDeep(v, k);
+      return out;
+    }
+    return val;
+  };
+
+  const scrubbed = scrubDeep(data);
+  const cleanUsers = (scrubbed.users || []).map(([k, u]) => [k, { ...u, phone: u?.phone ? maskLast4(u.phone) : null, phoneMasked: u?.phoneMasked || maskLast4(u?.phone), password: null }]);
+  const cleanVendors = (scrubbed.vendors || []).map(([k, v]) => [k, { ...v, phone: v?.phone ? maskLast4(v.phone) : "", phoneMasked: v?.phoneMasked || maskLast4(v?.phone), contactVault: v?.contactVault ? "[redacted]" : null }]);
+  return JSON.stringify({
+    ...scrubbed,
+    redacted: true,
+    users: cleanUsers,
+    vendors: cleanVendors,
+    sessions: [],
+    otps: [],
+    rateLimits: {},
+    idempotency: [],
+  });
+}
+export function backupExport(store, actor, serializeStore, options = {}) {
   ensureProductionStore(store);
-  const snapshot = serializeStore(store);
-  const backup = { format: "muhurat-overflow-backup-v1", exportedAt: new Date().toISOString(),
+  const rawSnapshot = serializeStore(store);
+  const redacted = options.redact === true;
+  const snapshot = redacted ? redactSnapshot(rawSnapshot) : rawSnapshot;
+  const backup = { format: redacted ? "muhurat-overflow-backup-redacted-v1" : "muhurat-overflow-backup-v1",
+    redacted, exportedAt: new Date().toISOString(),
     exportedBy: actor.id, checksumSha256: sha(snapshot),
     counts: { users: store.users.size, vendors: store.vendors.size, pools: store.pools.size,
       payments: store.payments.length, payouts: store.payouts.length, refunds: store.refunds.length,
       notifications: store.notifications.length, audit: store.audit.length },
     snapshot };
-  audit(store, actor, "backup_exported", null, { checksum: backup.checksumSha256.slice(0, 12) });
+  audit(store, actor, redacted ? "backup_exported_redacted" : "backup_exported", null, { checksum: backup.checksumSha256.slice(0, 12), redacted });
   return backup;
 }
 export function createIndependentBackup(store, serializeStore, now = new Date()) {
@@ -825,24 +987,39 @@ export function scheduledBackupRecord(store, serializeStore, now = new Date()) {
   ensureProductionStore(store);
   const artifact = createIndependentBackup(store, serializeStore, now);
   const record = { id: id(store, "backup"), at: now.toISOString(), scheduled: true,
-    independent: true, storage: "separate-backup-artifact",
+    independent: true, independentStored: false, storage: "pending-storage-write",
     fileName: artifact.fileName, checksumSha256: artifact.checksumSha256, bytes: artifact.bytes,
     counts: artifact.counts,
     restoreTest: "node scripts/restore-backup-check.mjs <downloaded-backup.json>" };
   store.backupRecords.push(record);
   if (store.backupRecords.length > 48) store.backupRecords = store.backupRecords.slice(-48);
-  store.metrics.backups++; store.metrics.backupArtifacts++;
+  store.metrics.backups++;
   audit(store, null, "scheduled_backup_recorded", record.id, { checksum: record.checksumSha256.slice(0, 12), bytes: record.bytes, independent: true });
   // Non-enumerable: Lambda/server storage layer persists this separate
   // artifact; it is never serialized into the API response or main snapshot.
   Object.defineProperty(record, "artifact", { value: artifact, enumerable: false });
   return record;
 }
+export function markBackupStored(store, recordId, storage) {
+  ensureProductionStore(store);
+  const rec = store.backupRecords.find((r) => r.id === recordId);
+  if (rec) { rec.storage = storage; rec.independentStored = true; }
+  store.metrics.backupArtifacts++;
+  return rec || null;
+}
+export function markBackupFailed(store, recordId, reason = "write_failed") {
+  ensureProductionStore(store);
+  const rec = store.backupRecords.find((r) => r.id === recordId);
+  if (rec) { rec.storage = "backup-write-failed"; rec.independentStored = false; rec.backupError = String(reason).slice(0, 120); }
+  return rec || null;
+}
 export function monitoring(store, env = process.env) {
   ensureProductionStore(store);
   const byStatus = (rows) => rows.reduce((m, r) => ((m[r.status] = (m[r.status] || 0) + 1), m), {});
+  const dualWrite = getDualWriteStatus();
   return { ok: true, service: "muhurat-overflow", at: new Date().toISOString(),
     providers: providerStatus(env),
+    dualWrite,
     counts: { users: store.users.size, vendors: store.vendors.size, pools: store.pools.size,
       auditEntries: store.audit.length, traceEntries: store.trace.length },
     poolsByStatus: byStatus([...store.pools.values()]),
@@ -860,6 +1037,7 @@ export function monitoring(store, env = process.env) {
     health: { ok: true, label: "App health panel — provider/SNS owner-pending items are labelled, not hidden",
       checks: { store: "ok", snapshot: snapshotSizeInfo(store, env), providersConfigured: providerStatus(env),
         backup: store.backupRecords.length ? "scheduled artifact recorded" : "no scheduled backup recorded yet",
+        dualWrite: dualWrite.ok ? "ok" : `drift_detected (${dualWrite.lastError})`,
         whatsappQueue: notificationQueueSummary(store),
         alerts: providerStatus(env).alerts } },
     recentAudit: store.audit.slice(-20).reverse() };

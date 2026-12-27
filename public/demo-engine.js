@@ -6,6 +6,15 @@
 // When it does not, this engine runs the SAME demo rules in the browser and
 // the UI honestly labels itself "Demo mode (in-browser)".
 // Rules decide money/assignment here too; nothing is faked as live AWS.
+export function demoDate(now = new Date()) {
+  // Same Asia/Kolkata calendar calculation as backend src/rules.js demoDate(),
+  // so browser demo and backend agree around midnight IST in any timezone.
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+  const get = (t) => Number(parts.find((x) => x.type === t).value);
+  const f = new Date(Date.UTC(get("year"), get("month") - 1, get("day") + 14)).toISOString().slice(0, 10);
+  return f > "2026-12-25" ? f : "2026-12-25";
+}
+const DEMO_DATE = demoDate();
 const SLOTS = ["10:00", "13:00", "16:00"];
 const ARTISTS = [
   { id: "priya", name: "Priya (demo artist)", area: "Sector 12", guaranteeFee: 4500, demo: true, rateLabel: "Demo example only — ₹4,500" },
@@ -81,14 +90,14 @@ export function createDemoApi() {
     vendors: [...vendors.values()].map(pubVendor),
     trace,
     categories: { "party-makeup": { label: "Party Makeup", threshold: 6, guaranteeFee: 4500, slotCapacity: 2, slots: SLOTS, live: true } },
-    demoDate: "2026-12-25",
+    demoDate: DEMO_DATE,
     availability, artists: ARTISTS,
     me: null, audit: [], pilot: { city: "Hyderabad", salons: "5-10", demoSeedLabelled: true },
     backend: { mode: "demo-browser", bedrock: false, auth: false, payments: false, paymentSimulation: true, services: ["Amplify (live)", "API Gateway + Lambda + DynamoDB + Bedrock + EventBridge (AWS backend)"] },
   });
   function seed() {
     vendors = new Map(); trace = []; seq = 0; idem = new Map();
-    availability = { priya: { "2026-12-25": [...SLOTS] }, neha: { "2026-12-25": [...SLOTS] } };
+    availability = { priya: { [DEMO_DATE]: [...SLOTS] }, neha: { [DEMO_DATE]: [...SLOTS] } };
     for (const v of [
       { id: "demo-salon-a", shopName: "Salon A (demo)", area: "Sector 12", type: "salon", dayRate: 9000, lat:17.4156,lng:78.4347 },
       { id: "demo-salon-b", shopName: "Salon B (demo)", area: "Sector 12", type: "salon", dayRate: 11000, lat:17.4239,lng:78.4738 },
@@ -97,7 +106,7 @@ export function createDemoApi() {
     vendors.set("sample-glow", { id: "sample-glow", shopName: "Glow Studio (sample application)", ownerName: "Sample Owner",
       area: "Sector 12", phone: "9800000001", type: "salon", workType: "party-makeup", dayRate: 6000,
       proofLink: "https://www.instagram.com/", status: "pending", demo: true });
-    pool = { id: "2026-12-25|sector 12|party-makeup", date: "2026-12-25", area: "Sector 12",
+    pool = { id: `${DEMO_DATE}|sector 12|party-makeup`, date: DEMO_DATE, area: "Sector 12",
       category: "party-makeup", bookings: [], commitments: [], ledger: [], notices: [], status: "open", assignment: null, triggerCount: 0 };
     addBooking({ vendorId: "demo-salon-a", slot: "10:00", count: 2, pricePer: 5000, date: pool.date, area: pool.area }, "seed-a");
     addBooking({ vendorId: "demo-salon-b", slot: "13:00", count: 2, pricePer: 5000, date: pool.date, area: pool.area }, "seed-b");
@@ -160,7 +169,7 @@ export function createDemoApi() {
     if (!(b.bufferMins>=15&&b.bufferMins<=90)) throw err("BAD_BUFFER","Safety buffer must be 15–90 minutes");
     if (!pool || pool.date !== b.date || pool.area.toLowerCase() !== String(b.area || "").trim().toLowerCase()) {
       if (pool && counter() > 0 && pool.status === "open" && (pool.date !== b.date))
-        throw err("BAD_DATE", "Demo pool is for 25 Dec 2026, Sector 12");
+        throw err("BAD_DATE", `Demo pool is for ${pool.date}, Sector 12`);
       pool = { id: `${b.date}|${String(b.area).trim().toLowerCase()}|party-makeup`, date: b.date,
         area: String(b.area).trim(), category: "party-makeup", bookings: [], commitments: [], ledger: [], notices: [], status: "open", assignment: null, triggerCount: 0 };
     }
@@ -235,11 +244,30 @@ export function createDemoApi() {
           const i = pool.bookings.findIndex((x) => x.vendorId === body.vendorId);
           if (i < 0) throw err("NO_BOOKING", "No booking from this vendor in the pool");
           const [removed] = pool.bookings.splice(i, 1);
+          if (Array.isArray(pool.commitments) && !pool.bookings.some((x) => (x.vendorId || x.vendor) === body.vendorId))
+            pool.commitments = pool.commitments.filter((id) => id !== body.vendorId);
           push("booking_removed", { pool: pool.id, vendor: body.vendorId, count: removed.count });
           return { status: 200, body: { pool: pubPool(), state: state() } };
         }
-        if (path === "/api/pools/cancel") { pool.status = "cancelled"; if (pool.assignment) pool.assignment.phase = "CANCELLED"; push("pool_cancelled", { pool: pool.id }); return { status: 200, body: { pool: pubPool(), state: state() } }; }
-        if (path === "/api/pools/recover") { pool.status = counter() >= 6 ? "assigned" : "open"; if (counter() < 6) { pool.assignment = null; pool.triggerCount = 0; } push("pool_recovered", { pool: pool.id }); return { status: 200, body: { pool: pubPool(), state: state() } }; }
+        if (path === "/api/pools/cancel") {
+          if (["cancelled", "released", "unfilled", "confirmed"].includes(pool.status))
+            throw err("POOL_NOT_CANCELLABLE", `A ${pool.status} pool cannot be cancelled here`);
+          pool.previousStatus = pool.status; pool.status = "cancelled"; pool.cancelledAt = new Date().toISOString();
+          if (pool.assignment) { pool.assignment.status = "cancelled"; pool.assignment.phase = "CANCELLED"; }
+          push("pool_cancelled", { pool: pool.id });
+          return { status: 200, body: { pool: pubPool(), state: state() } };
+        }
+        if (path === "/api/pools/recover") {
+          if (!["cancelled", "released", "unfilled"].includes(pool.status))
+            throw err("POOL_NOT_RECOVERABLE", `A ${pool.status} pool does not need recovery`);
+          if (pool.date < demoDate())
+            throw err("POOL_EXPIRED", "Pool date has passed and cannot be recovered");
+          pool.cancelledAt = null; pool.releasedAt = null; pool.unfilledReason = null;
+          pool.status = counter() >= 6 ? "assigned" : "open";
+          if (counter() < 6) { pool.assignment = null; pool.triggerCount = 0; }
+          push("pool_recovered", { pool: pool.id });
+          return { status: 200, body: { pool: pubPool(), state: state() } };
+        }
         if (path === "/api/parse") return { status: 200, body: parseChat(body.text || "") };
         if (path === "/api/commit-share") {
           if (pool.status !== "open") throw err("POOL_CLOSED", "Pool already locked — commitment is taken before lock");

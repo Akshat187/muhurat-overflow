@@ -1,4 +1,5 @@
 import test from "node:test";
+import { DEMO_DATE } from "../src/api.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createStore, seedDemoVendors, addBooking, cancelBooking, commitShare, splitFee } from "../src/rules.js";
@@ -29,7 +30,7 @@ test("splitFee partial pool 5/6: ₹900/booking, 1800/1800/900, after fee 8200/8
 test("split frozen at lock: cancel after 6/6 blocked, split immutable", () => {
   const api = createApi();
   const poolId = api.state().pools[0].id;
-  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 });
+  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 });
   const a = api.state().pools[0].assignment;
   assert.equal(a.splitFrozen, true);
   assert.ok(Object.isFrozen(a.split) && Object.isFrozen(a.split[0]));
@@ -46,7 +47,7 @@ test("salon commitment tap before lock, idempotent, outsider/locked blocked", ()
   assert.deepEqual(api.state().pools[0].commitments, ["demo-salon-a"]);
   assert.equal(api.handle("POST", "/api/commit-share", { poolId, vendorId: "demo-salon-c" }).body.error, "NOT_IN_POOL");
   assert.ok(api.state().trace.some((x) => x.event === "salon_committed_share" && x.tag === "rules"));
-  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: "2026-12-25", area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 });
+  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 });
   assert.equal(api.handle("POST", "/api/commit-share", { poolId, vendorId: "demo-salon-b" }).body.error, "POOL_CLOSED");
 });
 
@@ -62,7 +63,7 @@ test("demo engine parity: commit-share + booking split + trace tag", () => {
   const demo = createDemoApi();
   const poolId = demo.state().pools[0].id;
   assert.equal(demo.handle("POST", "/api/commit-share", { poolId, vendorId: "demo-salon-b", customerConsent: true }).status, 200);
-  demo.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", slot: "16:00", count: 2, pricePer: 5000, date: "2026-12-25", area: "Sector 12" });
+  demo.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", slot: "16:00", count: 2, pricePer: 5000, date: DEMO_DATE, area: "Sector 12" });
   const p = demo.state().pools[0];
   assert.deepEqual(p.assignment.split.map((x) => x.feeShare), [1500, 1500, 1500]);
   assert.equal(p.assignment.splitFrozen, true);
