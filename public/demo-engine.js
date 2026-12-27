@@ -89,7 +89,7 @@ export function createDemoApi() {
   });
   function seed() {
     vendors = new Map(); trace = []; seq = 0; idem = new Map();
-    availability = { priya: { DEMO_DATE: [...SLOTS] }, neha: { DEMO_DATE: [...SLOTS] } };
+    availability = { priya: { [DEMO_DATE]: [...SLOTS] }, neha: { [DEMO_DATE]: [...SLOTS] } };
     for (const v of [
       { id: "demo-salon-a", shopName: "Salon A (demo)", area: "Sector 12", type: "salon", dayRate: 9000, lat:17.4156,lng:78.4347 },
       { id: "demo-salon-b", shopName: "Salon B (demo)", area: "Sector 12", type: "salon", dayRate: 11000, lat:17.4239,lng:78.4738 },
