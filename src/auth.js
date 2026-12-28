@@ -239,6 +239,7 @@ export function recoverProductionAdmin(store, input = {}, env = process.env, now
 }
 
 const tokenHash = (token) => createHash("sha256").update(String(token)).digest("hex");
+const DUMMY_PASSWORD_RECORD = hashPassword("dummy-password", "00".repeat(16));
 
 export function createSession(store, user, now = new Date(), ttlMs = SESSION_TTL_MS) {
   ensureAuthStore(store);
@@ -255,12 +256,18 @@ export function createSession(store, user, now = new Date(), ttlMs = SESSION_TTL
 
 export function loginUser(store, input, now = new Date()) {
   ensureAuthStore(store);
+  const rawPassword = String(input?.password || "");
+  if (rawPassword.length > 128) {
+    const error = new RuleError("BAD_CREDENTIALS", "Email or password is incorrect");
+    error.status = 401;
+    throw error;
+  }
   const email = emailOf(input?.email);
   const user = [...store.users.values()].find((u) => u.email === email);
-  // Run scrypt against a dummy record for unknown emails too, so response
-  // timing does not reveal whether an account exists.
-  const record = user?.password || hashPassword("dummy-password", "00".repeat(16));
-  const ok = verifyPassword(input?.password || "", record);
+  // Run scrypt once against a precomputed dummy record for unknown emails too,
+  // keeping timing symmetric and preventing 2x CPU cost on bad emails.
+  const record = user?.password || DUMMY_PASSWORD_RECORD;
+  const ok = verifyPassword(rawPassword, record);
   if (!user || !ok) {
     audit(store, null, "account_login_failed", null, { emailDomain: email.split("@")[1] || null });
     const error = new RuleError("BAD_CREDENTIALS", "Email or password is incorrect");

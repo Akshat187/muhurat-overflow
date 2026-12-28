@@ -854,3 +854,50 @@ body.redesign-complete .workspace{min-height:640px}
 .step h3::before,.steps .step::before{content:none!important}
 #view-how .steps .step{position:relative;overflow:visible}
 #view-how .how-photo{width:100%;height:auto;aspect-ratio:648 / 454;max-height:360px;object-fit:cover;object-position:center 55%;border-radius:18px}
+
+/* ==========================================================================
+   Modern Indian Wedding Luxury Polish Pass (28 Dec 2026)
+   Refined tokens harmonized with existing test-guarded brand constants:
+   Deep Burgundy #641329, Dark Wine #390B19, Warm Ivory #FAF5EF,
+   Soft Cream #FFFDF9, Champagne Gold #C69B55, Charcoal #292329.
+   ========================================================================== */
+:root{
+  --lux-burgundy:#641329;--lux-wine:#390B19;--lux-ivory:#FAF5EF;
+  --lux-cream:#FFFDF9;--lux-gold:#C69B55;--lux-charcoal:#292329;
+}
+body.redesign-complete{background:var(--lux-ivory);color:var(--lux-charcoal)}
+body.redesign-complete .card,
+body.redesign-complete .step-card,
+body.redesign-complete .find-results>li,
+body.redesign-complete .wiz-step,
+body.redesign-complete .role-panel,
+body.redesign-complete .party-band,
+body.redesign-complete .artist-profile-preview,
+body.redesign-complete .route-planning{
+  background:var(--lux-cream);
+  border-color:rgba(198,155,85,.32);
+  box-shadow:0 12px 32px rgba(57,11,25,.055);
+}
+body.redesign-complete .scroll-story{
+  background:linear-gradient(155deg,var(--lux-burgundy) 0%,var(--lux-wine) 100%);
+  border-color:rgba(198,155,85,.5);
+}
+.workspace>.ws-sidebar{background:linear-gradient(180deg,var(--lux-burgundy) 0%,var(--lux-wine) 100%)}
+#view-admin .ws-sidebar{background:linear-gradient(180deg,#4A1021 0%,#280812 100%)}
+body.redesign-complete footer{background:linear-gradient(180deg,var(--lux-burgundy) 0%,var(--lux-wine) 100%)}
+.forgot-pw-note{font-size:12.5px;margin:4px 0 0;color:var(--muted2)}
+.forgot-pw-note a{color:var(--lux-burgundy);font-weight:600;text-decoration:underline;text-underline-offset:2px}
+/* Ensure crisp card/table layout on tablet & 430px phones */
+@media(max-width:430px){
+  body.redesign-complete .hero{padding:20px 16px}
+  body.redesign-complete .workspace>.ws-main{padding:14px 12px 24px}
+  .register-progress{grid-template-columns:1fr 1fr!important}
+  .auth-demo-actions{display:grid;grid-template-columns:1fr;gap:8px}
+}
+@media(min-width:600px) and (max-width:960px){
+  body.redesign-complete .hero>.hero-img{max-width:340px!important}
+}
+@media(min-width:768px) and (max-width:960px){
+  #howSteps,#benefits{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+  .calc-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+}
