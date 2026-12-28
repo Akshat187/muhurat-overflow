@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createApi, DEMO_DATE } from "../src/api.js";
 import { CATEGORY_REGISTRY } from "../src/categories.js";
@@ -56,14 +57,15 @@ const artifact = createIndependentBackup(api.store, serializeStore, new Date("20
 const dir = await mkdtemp(join(tmpdir(), "muhurat-drill-"));
 const file = join(dir, "backup.json");
 await writeFile(file, artifact.content);
-const { stdout } = await exec(process.execPath, [new URL("./restore-backup-check.mjs", import.meta.url).pathname, file]);
+const restoreScript = fileURLToPath(new URL("./restore-backup-check.mjs", import.meta.url));
+const { stdout } = await exec(process.execPath, [restoreScript, file]);
 const restored = JSON.parse(stdout);
 check("restore-local-ok", restored.ok && restored.isolated && restored.monitoringOk, restored.counts);
 const tampered = JSON.parse(artifact.content);
 tampered.snapshot = tampered.snapshot.replace("TESTUTR11223344", "TESTUTR00000000");
 await writeFile(file, JSON.stringify(tampered));
 let tamperBlocked = false;
-try { await exec(process.execPath, [new URL("./restore-backup-check.mjs", import.meta.url).pathname, file]); }
+try { await exec(process.execPath, [restoreScript, file]); }
 catch { tamperBlocked = true; }
 check("restore-tamper-fails-closed", tamperBlocked, "checksum");
 
