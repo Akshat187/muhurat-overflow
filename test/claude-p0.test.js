@@ -92,7 +92,7 @@ test("P0 Lambda handler runs the same booking flow and scheduler event", async (
   assert.equal(JSON.parse(state.body).pools[0].counter, 4);
   const booked = await handler({
     rawPath: "/api/bookings", requestContext: { http: { method: "POST" } },
-    headers: { "Idempotency-Key": "lambda-c" },
+    headers: { "Idempotency-Key": "lambda-c", "x-demo-session": "11111111-1111-4111-8111-111111111111" },
     body: JSON.stringify({ vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 }),
   });
   assert.equal(booked.statusCode, 201);

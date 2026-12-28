@@ -45,7 +45,7 @@ function applyLang(next) {
   localStorage.setItem("muhurat-lang", lang);
   document.documentElement.lang = lang;
   document.title = t().title;
-  document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t()[el.dataset.i18n]; });
+  document.querySelectorAll("[data-i18n]").forEach((el) => { const v = t()[el.dataset.i18n]; if (typeof v === "string") el.textContent = v; });
   if (typeof syncTopBanner === "function") syncTopBanner();
   document.querySelectorAll("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
   updateDateHint(); renderRoles(); if (typeof renderDemoBanner === "function") renderDemoBanner();
@@ -805,7 +805,7 @@ function renderDashboards(state) {
   if (p) selectedDashboardPoolId = p.id;
   const selectorHtml = ownPools.length > 1
     ? `<label>Pool (route & payment below are for this pool)<select data-dashboard-pool>${ownPools.map((x) =>
-        `<option value="${esc(x.id)}" ${x.id === p?.id ? "selected" : ""}>${esc(fmtDate(x.date))} · ${esc(x.area)} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.status] || x.status)}</option>`).join("")}</select></label>`
+        `<option value="${esc(x.id)}" ${x.id === p?.id ? "selected" : ""}>${esc(fmtDate(x.date))} · ${esc(x.area)} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.displayStatus || x.status] || x.status)}</option>`).join("")}</select></label>`
     : p ? `<p class="hint">Pool: ${esc(fmtDate(p.date))} · ${esc(p.area)} · ${p.counter}/${p.threshold}</p>` : "";
   ["#salonPoolSelector", "#artistPoolSelector"].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = selectorHtml; });
   document.querySelectorAll("[data-dashboard-pool]").forEach((sel) => sel.onchange = () => {
@@ -914,7 +914,7 @@ function renderDashboards(state) {
     catch (e) { if (e.kind !== "session_expired") setMsg("⚠ " + humanError(e)); }
   });
   $("#salonPoolStatus").innerHTML = salonPools.length
-    ? `<ul class="dash-list">${salonPools.map((x) => `<li>${x.id === p?.id ? "▶ " : ""}<b>${esc(fmtDate(x.date))}</b> · ${esc(x.area)} · ${x.counter}/${x.threshold} · ${esc(t().contributed)}: ${x.bookings.filter((b) => b.vendorId === salonId).reduce((n, b) => n + b.count, 0)} · ${esc(t().seatsLeftLabel)}: ${Math.max(0, x.threshold - x.counter)} · ${esc(t().poolStatusMap[x.status] || x.status)}</li>`).join("")}</ul>`
+    ? `<ul class="dash-list">${salonPools.map((x) => `<li>${x.id === p?.id ? "▶ " : ""}<b>${esc(fmtDate(x.date))}</b> · ${esc(x.area)} · ${x.counter}/${x.threshold} · ${esc(t().contributed)}: ${x.bookings.filter((b) => b.vendorId === salonId).reduce((n, b) => n + b.count, 0)} · ${esc(t().seatsLeftLabel)}: ${Math.max(0, x.threshold - x.counter)} · ${esc(t().poolStatusMap[x.displayStatus || x.status] || x.status)}</li>`).join("")}</ul>`
     : `<p class="hint">${esc(t().poolEmpty)}</p>`;
   $("#salonBookings").innerHTML = mine.length
     ? `<div class="table-wrap"><table><thead><tr><th scope="col">${t().slot}</th><th scope="col">${t().extraBookings}</th><th scope="col">${t().revenue} (${t().grossLabel})</th></tr></thead><tbody>${mine.map((x) => `<tr><td data-label="${t().slot}"><span>${esc(x.slot)}</span></td><td data-label="${t().extraBookings}">${esc(t().partyMakeups(x.count))}</td><td data-label="${t().revenue}">${inr(x.count * x.pricePer)}</td></tr>`).join("")}</tbody></table></div>`
@@ -1025,7 +1025,7 @@ function renderDashboards(state) {
   ["#salonLive", "#artistLive", "#adminLive"].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = panel; });
   animateCounters(document);
   $("#adminPools").innerHTML = pools.length
-    ? `<ul class="dash-list">${pools.map((x) => `<li><b>${esc(x.area)}</b> · ${esc(fmtDate(x.date))} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.status] || x.status)}<br>${esc(t().primaryArtist)}: ${x.assignment?.artist ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().backupArtist)}: ${(x.assignment?.rejectedBy || []).length ? esc(x.assignment.artist?.name || t().notAssigned) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().adminGuarantee)}: ${deriveFee(state, x) != null ? inr(deriveFee(state, x)) : "—"}${x.cancellation?.feePolicy ? `<br><small>Cancelled (${esc(x.cancellation.reason)}) · policy: ${esc(x.cancellation.feePolicy)}</small>` : ""}${currentUser?.role === "admin" && ["open", "assigned", "confirmed"].includes(x.status) ? `<div class="hero-cta"><input id="adminCancelReason-${esc(x.id)}" aria-label="Cancellation reason" maxlength="200" placeholder="Cancellation reason (after calling parties)"><button type="button" class="danger" data-admin-pool-cancel="${esc(x.id)}">Cancel pool${x.status === "confirmed" ? " (admin)" : ""}</button></div>` : ""}</li>`).join("")}</ul>`
+    ? `<ul class="dash-list">${pools.map((x) => `<li><b>${esc(x.area)}</b> · ${esc(fmtDate(x.date))} · ${x.counter}/${x.threshold} · ${esc(t().poolStatusMap[x.displayStatus || x.status] || x.status)}<br>${esc(t().primaryArtist)}: ${x.assignment?.artist ? esc(x.assignment.artist.name) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().backupArtist)}: ${(x.assignment?.rejectedBy || []).length ? esc(x.assignment.artist?.name || t().notAssigned) + " (" + esc(t().assignStatus[x.assignment.status] || x.assignment.status) + ")" : esc(t().notAssigned)} · ${esc(t().adminGuarantee)}: ${deriveFee(state, x) != null ? inr(deriveFee(state, x)) : "—"}${x.cancellation?.feePolicy ? `<br><small>Cancelled (${esc(x.cancellation.reason)}) · policy: ${esc(x.cancellation.feePolicy)}</small>` : ""}${currentUser?.role === "admin" && ["open", "assigned", "confirmed"].includes(x.status) ? `<div class="hero-cta"><input id="adminCancelReason-${esc(x.id)}" aria-label="Cancellation reason" maxlength="200" placeholder="Cancellation reason (after calling parties)"><button type="button" class="danger" data-admin-pool-cancel="${esc(x.id)}">Cancel pool${x.status === "confirmed" ? " (admin)" : ""}</button></div>` : ""}</li>`).join("")}</ul>`
     : `<p class="hint">${esc(t().poolEmpty)}</p>`;
   document.querySelectorAll("[data-admin-pool-cancel]").forEach((b) => b.onclick = async () => {
     const pid = b.dataset.adminPoolCancel;
@@ -1108,8 +1108,12 @@ function renderDashboards(state) {
 }
 function render(state) {
   document.body.classList.remove("is-loading");
-  state = { pools: [], vendors: [], trace: [], ...state }; lastState = state; pool = state.pools[0] || null; if ("me" in state) currentUser = state.me; renderAccount();
+  state = { pools: [], vendors: [], trace: [], ...state }; lastState = state; pool = state.pools.find((x) => !x.expired && ["open","assigned","confirmed"].includes(x.status)) || state.pools.find((x) => !x.expired) || state.pools[0] || null; if ("me" in state) currentUser = state.me; renderAccount();
   const mode = state.backend?.mode || (demoApi ? "demo-browser" : "local");
+  const prov = state.backend?.providers;
+  const provEl = $("#providerStatusText");
+  if (provEl && prov) provEl.textContent = [prov.otp, prov.razorpay, prov.whatsapp, prov.bedrock, prov.mehndi]
+    .filter(Boolean).map((x) => x.label).join(" · ");
   $("#backendMode").textContent = mode === "aws" || mode === "aws-lambda-memory" ? "🟢 " + t().backendLive
     : mode === "demo-browser" ? "🟡 " + t().backendDemo : "⚪ " + t().backendLocal;
   $("#traceList").innerHTML = state.trace.length ? state.trace.map((x) =>
@@ -1125,6 +1129,8 @@ function render(state) {
   renderDashboards(state);
   restoreDraft(false);
   if (typeof updateRoutePreview === "function") updateRoutePreview();
+  const poolTitle = $("#poolTitle");
+  if (poolTitle) poolTitle.textContent = pool ? t().ticketTitle(fmtDate(pool.date), pool.area) : t().ticketTitle(fmtDate(state.demoDate), "Sector 12");
   if (!pool) {
     $("#seatStamp").textContent = t().seatsLeft(6);
     $("#seats").innerHTML = ["A", "B", "C"].flatMap((L) => [1, 2].map((n) => `<div class="seat empty">${L}·${n}</div>`)).join("");
@@ -1143,8 +1149,8 @@ function render(state) {
   $("#bar").setAttribute("aria-label", t().progressLabel(pool.counter, pool.threshold));
   $("#counterText").textContent = pool.status === "open"
     ? t().needMore(pool.threshold - pool.counter, pool.area, fmtDate(pool.date), inr(4500))
-    : t().poolStatusMap[pool.status] || pool.status;
-  $("#stickySummary").textContent = `${pool.counter}/${pool.threshold} · ${t().poolStatusMap[pool.status] || pool.status}`;
+    : t().poolStatusMap[pool.displayStatus || pool.status] || pool.status;
+  $("#stickySummary").textContent = `${pool.counter}/${pool.threshold} · ${t().poolStatusMap[pool.displayStatus || pool.status] || pool.status}`;
   $("#seatsLeftBig").textContent = t().seatsLeft(Math.max(0, pool.threshold - pool.counter));
   $("#poolMeta").textContent = t().poolMeta(fmtDate(pool.date), pool.area);
   $("#moreNeeded").textContent = t().moreNeeded(Math.max(0, pool.threshold - pool.counter));
@@ -1177,7 +1183,7 @@ function render(state) {
     : t().totalsNote(inr(30000), inr(4500), inr(25500));
   $("#moneyPays").textContent = inr(share.feeShare);
   $("#moneyKeeps").textContent = inr(share.keeps);
-  $("#poolReceipt").innerHTML = `<h3>${esc(t().receiptTitle)}</h3><p>${esc(pool.area)} · ${esc(fmtDate(pool.date))} · ${pool.counter}/${pool.threshold} · ${esc(t().poolStatusMap[pool.status] || pool.status)}</p>` +
+  $("#poolReceipt").innerHTML = `<h3>${esc(t().receiptTitle)}</h3><p>${esc(pool.area)} · ${esc(fmtDate(pool.date))} · ${pool.counter}/${pool.threshold} · ${esc(t().poolStatusMap[pool.displayStatus || pool.status] || pool.status)}</p>` +
     (pool.assignment?.artist ? `<p>${esc(pool.assignment.artist.name)} · ${t().fullDayGuarantee} ${inr(pool.assignment.guaranteeFee)}</p>` : "") +
     (pool.assignment ? pool.assignment.split.map((x) => `<p>${esc(x.vendor)}: ${inr(x.revenue)} − ${inr(x.feeShare)} = <b>${inr(x.keeps)}</b> ${esc(t().moneyKeeps)}</p>`).join("")
       : `<p>${inr(10000)} − ${inr(1500)} = <b>${inr(8500)}</b> ${esc(t().moneyKeeps)} (projected)</p>`) +
@@ -1797,6 +1803,7 @@ refresh().catch((e) => { document.body.classList.remove("is-loading"); setOfflin
 // Salon / Artist role cards: login cards jump to register with role chosen; register cards sync the role select.
 function syncRegisterRole(role) {
   const sel = $("#registerRole"); if (sel) sel.value = role;
+  const rate = document.querySelector('#registerForm [name="dayRate"]'); if (rate) rate.required = role === "artist";
   document.querySelectorAll("[data-register-role]").forEach((b) => {
     const on = b.dataset.registerRole === role;
     b.classList.toggle("is-selected", on); b.setAttribute("aria-pressed", String(on));
@@ -1807,6 +1814,7 @@ function syncRegisterRole(role) {
   });
 }
 document.querySelectorAll("[data-register-role]").forEach((b) => b.onclick = () => syncRegisterRole(b.dataset.registerRole));
+syncRegisterRole(document.querySelector("#registerRole")?.value || "salon");
 document.querySelectorAll("[data-role-choice]").forEach((b) => b.onclick = () => {
   syncRegisterRole(b.dataset.roleChoice);
   document.querySelectorAll("[data-role-choice]").forEach((x) => {

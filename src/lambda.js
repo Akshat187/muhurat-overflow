@@ -645,7 +645,47 @@ export function createHandler(options = {}) {
           ? createApi({ store: entityItemsToStore(loadedEntities.items), mode: "aws", scope, env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null })
           : loaded ? createApi({ snapshot: loaded.payload, mode: "aws", scope, env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null })
           : createApi({ mode: "aws", scope, env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null });
-        const result = await api.handleAsync(method, path, body, headers, rawBody);
+        // Waitlist leads live in WAITLIST# rows outside the snapshot/entity
+        // manifest. For backup export / scheduled backup only, load them
+        // into the in-memory store so the backup includes them, then
+        // restore the prior value before any persistence save below so
+        // they are not duplicated into snapshot/entity state.
+        const wantsBackup = scheduled || (method === "GET" && path.startsWith("/api/admin/backup"));
+        const priorWaitlist = api.store.waitlist;
+        if (wantsBackup && (options.waitlistDb || (useDynamo && !options.persistence && !options.persistenceFor))) {
+          let sdk, db;
+          if (options.waitlistDb) ({ sdk, db } = options.waitlistDb);
+          else {
+            sdk = await import("@aws-sdk/client-dynamodb");
+            if (!globalThis.__muhuratWaitlistDb) globalThis.__muhuratWaitlistDb = new sdk.DynamoDBClient({});
+            db = globalThis.__muhuratWaitlistDb;
+          }
+          const waitlistTable = env.TABLE_NAME || process.env.TABLE_NAME;
+          const pages = await Promise.all(WAITLIST_CATEGORY_IDS.map(async (categoryId) => {
+            const rows = []; let startKey;
+            do {
+              const out = await db.send(new sdk.QueryCommand({
+                TableName: waitlistTable, ConsistentRead: true,
+                KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
+                ExpressionAttributeValues: { ":pk": { S: `WAITLIST#${categoryId}` }, ":sk": { S: "LEAD#" } },
+                ...(startKey ? { ExclusiveStartKey: startKey } : {}),
+              }));
+              for (const raw of out.Items || []) {
+                const { PK, SK, entityType, ...lead } = unmarshallItem(raw);
+                rows.push(lead);
+              }
+              startKey = out.LastEvaluatedKey;
+            } while (startKey);
+            return rows;
+          }));
+          api.store.waitlist = pages.flat();
+        }
+        let result;
+        try {
+          result = await api.handleAsync(method, path, body, headers, rawBody);
+        } finally {
+          api.store.waitlist = priorWaitlist;
+        }
         if ((!loaded && !loadedEntities) || isMutating(method, path)) {
           try {
             if (mode === "entity") {

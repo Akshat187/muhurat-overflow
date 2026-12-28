@@ -12,7 +12,7 @@ import { STRINGS } from "../public/i18n.js";
 const POOL = `${DEMO_DATE}|sector 12|party-makeup`;
 function confirmedApi() {
   const api = createApi({ mode: "aws" });
-  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 });
+  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 }, { "x-demo-session": "11111111-1111-4111-8111-111111111111" });
   api.handle("POST", "/api/accept", { poolId: POOL, artistId: "priya" });
   return api;
 }
@@ -45,7 +45,7 @@ test("availability calendar: slot off blocks accept, backup path works", () => {
   const saved = api.handle("POST", "/api/availability", { artistId: "priya", date: DEMO_DATE, slots: ["10:00", "13:00"] });
   assert.equal(saved.status, 200);
   assert.deepEqual(api.state().availability.priya[DEMO_DATE], ["10:00", "13:00"]);
-  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 });
+  api.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 }, { "x-demo-session": "11111111-1111-4111-8111-111111111111" });
   const blocked = api.handle("POST", "/api/accept", { poolId: POOL, artistId: "priya" });
   assert.equal(blocked.status, 422);
   assert.equal(blocked.body.error, "ARTIST_UNAVAILABLE");
@@ -59,9 +59,9 @@ test("double-booking: artist CONFIRMED same date cannot accept second pool", () 
   // Second pool same date, different area, fill to 6/6 -> confirmed Priya is
   // excluded by eligibility, backup Neha is invited instead.
   const base = { date: DEMO_DATE, area: "Sector 99", category: "party-makeup", pricePer: 5000 };
-  api.handle("POST", "/api/bookings", { ...base, vendorId: "demo-salon-a", slot: "10:00", count: 2 });
-  api.handle("POST", "/api/bookings", { ...base, vendorId: "demo-salon-b", slot: "13:00", count: 2 });
-  api.handle("POST", "/api/bookings", { ...base, vendorId: "demo-salon-c", slot: "16:00", count: 2 });
+  api.handle("POST", "/api/bookings", { ...base, vendorId: "demo-salon-a", slot: "10:00", count: 2 }, { "x-demo-session": "11111111-1111-4111-8111-111111111111" });
+  api.handle("POST", "/api/bookings", { ...base, vendorId: "demo-salon-b", slot: "13:00", count: 2 }, { "x-demo-session": "11111111-1111-4111-8111-111111111111" });
+  api.handle("POST", "/api/bookings", { ...base, vendorId: "demo-salon-c", slot: "16:00", count: 2 }, { "x-demo-session": "11111111-1111-4111-8111-111111111111" });
   const blocked = api.handle("POST", "/api/accept", { poolId: `${DEMO_DATE}|sector 99|party-makeup`, artistId: "priya" });
   assert.equal(blocked.status, 422);
   assert.equal(blocked.body.error, "WRONG_ARTIST");
@@ -89,7 +89,7 @@ test("savings calculator: alone vs pool numbers", () => {
 test("demo engine parity: availability block + payment simulation", () => {
   const demo = createDemoApi();
   demo.handle("POST", "/api/availability", { artistId: "priya", date: DEMO_DATE, slots: ["10:00", "13:00"] });
-  demo.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", slot: "16:00", count: 2, pricePer: 5000 });
+  demo.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", slot: "16:00", count: 2, pricePer: 5000 }, { "x-demo-session": "11111111-1111-4111-8111-111111111111" });
   const blocked = demo.handle("POST", "/api/accept", { poolId: POOL, artistId: "priya" });
   assert.equal(blocked.status, 422);
   assert.equal(blocked.body.error, "ARTIST_UNAVAILABLE");

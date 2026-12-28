@@ -81,7 +81,7 @@
       <p><b data-i18n="supervisedPilot">Supervised pilot-ready workflow — not general production yet</b></p>
       <p class="status-offline-note" role="status">Offline / preview demo mode: live backend is unreachable from this browser. Showing labelled sample data only.</p>
       <div><span class="status-badge ok" data-i18n="statusLiveTitle">Live now</span><span data-i18n="statusLiveText">Pool, backup artist, fee approval, real Salon/Artist accounts and labelled demo</span></div>
-      <div><span class="status-badge pending" data-i18n="statusPendingTitle">Pending owner setup</span><span data-i18n="statusPendingText">OTP delivery, Razorpay gateway/real settlement and WhatsApp auto-send are disabled until owner keys/setup</span></div>
+      <div><span class="status-badge pending" data-i18n="statusPendingTitle">Pending owner setup</span><span id="providerStatusText">OTP delivery, Razorpay gateway/real settlement and WhatsApp auto-send are disabled until owner keys/setup</span></div>
     </section>
     <p class="next-strip"><b>Your next step:</b><span>See the pooling demo below, then register free for the Hyderabad supervised pilot. Party Makeup live · Mehndi waitlist only.</span></p>
     <section class="demo-entry" id="judgeDemoPath" aria-label="Judge demo path">
@@ -158,7 +158,7 @@
   </section>
   <div class="pool-grid">
   <section class="card ticket" id="poolCard">
-    <div class="t-head"><b data-i18n="ticketTitle"></b><span class="stamp" id="seatStamp"></span></div><p class="hint pool-source-label" id="poolSourceLabel">Pool card below: seeded sample/demo pool from the API (for example 4/6) — not a real customer booking. The animation above is a separate illustrative demo starting at 0/6. Real bookings appear only in your logged-in workspace.</p>
+    <div class="t-head"><b id="poolTitle"></b><span class="stamp" id="seatStamp"></span></div><p class="hint pool-source-label" id="poolSourceLabel">Pool card below: seeded sample/demo pool from the API (for example 4/6) — not a real customer booking. The animation above is a separate illustrative demo starting at 0/6. Real bookings appear only in your logged-in workspace.</p>
     <div class="t-body">
     <h2 class="visually-hidden" data-i18n="demoRole"></h2>
     <div id="roles" class="roles"></div>
@@ -476,7 +476,7 @@
             </div>
             <div class="pair">
               <label>Day rate (₹) — required for artists, optional for salons<input name="dayRate" type="number" min="1" placeholder="Enter your own day rate"><small class="hint" data-i18n="artistRateOwn"></small></label>
-              <label>Maps / Instagram proof link (https://…)<input name="proofLink" type="url" placeholder="https://www.instagram.com/yourshop"><small class="hint">Required for verification. Certificate not required — proof of work required.</small></label>
+              <label>Maps / Instagram proof link (https://…)<input name="proofLink" type="url" required placeholder="https://www.instagram.com/yourshop"><small class="hint">Required for verification. Certificate not required — proof of work required.</small></label>
             </div>
             <div class="pair"><label>Artist category<select name="artistCategory"><option value="party-makeup">Party Makeup</option><option value="mehndi">Mehndi (Coming next)</option></select></label><label>Experience years (artist-declared)<input name="experienceYears" type="number" min="0"></label></div>
 <div class="pair"><label>Guest minutes<input name="guestMinutes" type="number" min="1"></label><label>Bridal minutes<input name="bridalMinutes" type="number" min="1"></label></div>

@@ -8,7 +8,7 @@ import { createDemoApi, backendLooksUnreachable } from "../public/demo-engine.js
 test("backend trace: seq + AWS service on every event, accept traced", () => {
   const api = createApi({ mode: "aws" });
   const r = api.handle("POST", "/api/bookings",
-    { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 }, {});
+    { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 }, { "x-demo-session": "11111111-1111-4111-8111-111111111111" });
   assert.equal(r.body.triggered, true);
   api.handle("POST", "/api/accept", { poolId: r.body.pool.id, artistId: "priya" }, {});
   const st = api.handle("GET", "/api/state").body;
