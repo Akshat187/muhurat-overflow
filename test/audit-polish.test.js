@@ -48,7 +48,7 @@ test("shareable pool link carries area/date/slot/count/session and prefills vali
 
 test("printable receipt: print CSS hides chrome, receipt shows status/artist/split", () => {
   assert.match(css, /@media print\{[\s\S]*?\.marquee[\s\S]*?#poolReceipt\{border/);
-  assert.match(app, /poolStatusMap\[pool\.status\]/);
+  assert.match(app, /poolStatusMap\[pool\.displayStatus \|\| pool\.status\]/);
   assert.match(html, /id="printReceiptBtn"/);
   assert.match(app, /printReceiptBtn"\)\.onclick = \(\) => window\.print\(\)/);
 });
@@ -97,7 +97,7 @@ test("PII: public state masks phones, no full phone/email of others leaks", () =
   const anon = api.handle("GET", "/api/state", {}, {}).body;
   const text = JSON.stringify(anon);
   assert.ok(!text.includes("9812345607"), "full phone must not leak");
-  assert.ok(text.includes("••••••5607"), "masked phone shown");
+  assert.ok(!text.includes("5607"), "pending vendor hidden from public state");
   assert.ok(!text.includes("s7@example.com"), "other user email must not leak");
   assert.equal(anon.me, null);
 });

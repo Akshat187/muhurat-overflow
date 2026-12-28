@@ -70,6 +70,12 @@ export function providerStatus(env = process.env) {
       state: "manual_opt_in_only", label: "WhatsApp manual opt-in only — no auto-send; admin retry queue tracks failed manual sends" },
     routing: { provider: env.OSRM_ENABLED === "0" ? "area-coordinates-fallback" : "osrm-road-no-traffic", fallback: "area-coordinates-fallback",
       label: "Travel is an estimate only, not live traffic" },
+    bedrock: { configured: env.USE_BEDROCK === "1",
+      state: env.USE_BEDROCK === "1" ? "configured" : "off_labelled_local_parser",
+      label: env.USE_BEDROCK === "1" ? "Bedrock parsing configured (language only)"
+        : "Bedrock OFF — labelled local parser only; rules decide money" },
+    mehndi: { configured: false, state: "off_waitlist_only",
+      label: "Mehndi OFF — waitlist only until real artist profiles verified and owner enables" },
     alerts: { cloudWatchAlarms: "configured_infra", snsEmailConfigured: snsConfigured,
       state: snsConfigured ? "configured" : "owner_pending",
       label: snsConfigured ? "CloudWatch alarms + SNS/email configured" : "CloudWatch alarms record state; SNS/email notification owner-pending" },
@@ -959,11 +965,13 @@ export function redactSnapshot(snapshot) {
   const scrubbed = scrubDeep(data);
   const cleanUsers = (scrubbed.users || []).map(([k, u]) => [k, { ...u, phone: u?.phone ? maskLast4(u.phone) : null, phoneMasked: u?.phoneMasked || maskLast4(u?.phone), password: null }]);
   const cleanVendors = (scrubbed.vendors || []).map(([k, v]) => [k, { ...v, phone: v?.phone ? maskLast4(v.phone) : "", phoneMasked: v?.phoneMasked || maskLast4(v?.phone), contactVault: v?.contactVault ? "[redacted]" : null }]);
+  const cleanWaitlist = (scrubbed.waitlist || []).map((w) => ({ ...w, name: w?.name ? "[redacted]" : null, phoneLast4: w?.phoneLast4 ? "••••" : null }));
   return JSON.stringify({
     ...scrubbed,
     redacted: true,
     users: cleanUsers,
     vendors: cleanVendors,
+    waitlist: cleanWaitlist,
     sessions: [],
     otps: [],
     rateLimits: {},
@@ -1011,7 +1019,7 @@ export function createIndependentBackup(store, serializeStore, now = new Date())
   const snapshot = serializeStore(store);
   const counts = { users: store.users.size, vendors: store.vendors.size, pools: store.pools.size,
     payments: store.payments.length, payouts: store.payouts.length, refunds: store.refunds.length,
-    notifications: store.notifications.length, audit: store.audit.length };
+    notifications: store.notifications.length, audit: store.audit.length, waitlist: (store.waitlist || []).length };
   const backup = { format: "muhurat-overflow-backup-v1", exportedAt: now.toISOString(),
     exportedBy: "scheduled-job", checksumSha256: sha(snapshot), counts, snapshot };
   const content = JSON.stringify(backup);

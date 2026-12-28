@@ -196,7 +196,7 @@ test("demo fallback fail-safe: real account actions never run on demo data", asy
   assert.match(html, /Illustration \(example data, not live bookings\)/);
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
   assert.match(readme, /caf3cf88/);
-  assert.match(readme, /Tests \*\*291\/291\*\*/);
+  assert.doesNotMatch(readme, /291\/291/); // no stale hard-coded test count
   assert.match(readme, /9g03ws5rdo/);
   assert.match(readme, /STORAGE_MODE=entity/);
 });
