@@ -79,11 +79,14 @@ export function createDemoApi() {
       counter: total, threshold: 6, seatsLeft: Math.max(0, 6 - total),
       openSlots: SLOTS.filter((s) => pool.bookings.filter((x) => x.slot === s).reduce((n, x) => n + x.count, 0) < 2),
       cutoffAt: cutoff.toISOString(), timeline: ["open", "assigned", "confirmed"],
-      routeLegs: pool.bookings.slice(0,-1).map((a,i)=>{const b=pool.bookings[i+1];
+      routeLegs: (() => {
+        const sorted = [...pool.bookings].sort((x, y) => timeMins(x.startTime || x.slot) - timeMins(y.startTime || y.slot));
+        return sorted.slice(0, -1).map((a, i) => {
+          const b = sorted[i + 1];
         if([a.lat,a.lng,b.lat,b.lng].some(x=>x===null||x===undefined))
           return{fromVendor:a.vendor,toVendor:b.vendor,travelMins:null,distanceKm:null,travelSource:"unknown-location",needsManualVerification:true,latestDepartureTime:null};
         const rad=d=>d*Math.PI/180,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng);const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2;const km=Math.round(6371*2*Math.asin(Math.sqrt(h))*10)/10;const travel=Math.max(1,Math.ceil(km/25*60));const buffer=Math.max(Number(a.bufferMins??15),Number(b.bufferMins??15),15);
-        return{fromVendor:a.vendor,toVendor:b.vendor,travelMins:travel,distanceKm:km,travelSource:"area-coordinates-fallback",latestDepartureTime:minsTime(timeMins(b.startTime||b.slot)-travel-buffer)};}) };
+        return{fromVendor:a.vendor,toVendor:b.vendor,travelMins:travel,distanceKm:km,travelSource:"area-coordinates-fallback",latestDepartureTime:minsTime(timeMins(b.startTime||b.slot)-travel-buffer)};}); })() };
   };
   const state = () => ({
     pools: pool ? [pubPool()] : [],
@@ -168,8 +171,8 @@ export function createDemoApi() {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.startTime)) throw err("BAD_START_TIME","Appointment start time must be HH:MM (24-hour)");
     if (!(b.bufferMins>=15&&b.bufferMins<=90)) throw err("BAD_BUFFER","Safety buffer must be 15–90 minutes");
     if (!pool || pool.date !== b.date || pool.area.toLowerCase() !== String(b.area || "").trim().toLowerCase()) {
-      if (pool && counter() > 0 && pool.status === "open" && (pool.date !== b.date))
-        throw err("BAD_DATE", `Demo pool is for ${pool.date}, Sector 12`);
+      if (pool && counter() > 0 && pool.status === "open")
+        throw err(pool.date !== b.date ? "BAD_DATE" : "BAD_AREA", `Demo pool is for ${pool.date}, ${pool.area}`);
       pool = { id: `${b.date}|${String(b.area).trim().toLowerCase()}|party-makeup`, date: b.date,
         area: String(b.area).trim(), category: "party-makeup", bookings: [], commitments: [], ledger: [], notices: [], status: "open", assignment: null, triggerCount: 0 };
     }
@@ -221,7 +224,9 @@ export function createDemoApi() {
     if (/\b10\s*(am|:00)?\b/.test(t)) slot = "10:00";
     else if (/\b1\s*(pm|:00)?\b/.test(t) || /\b13:00\b/.test(t)) slot = "13:00";
     else if (/\b4\s*(pm|:00)?\b/.test(t) || /\b16:00\b/.test(t)) slot = "16:00";
-    const year = new Date().getFullYear();
+    const nowD = new Date();
+    let year = nowD.getFullYear();
+    if (dm && months[dm[2]] < nowD.getMonth() + 1) year += 1;
     const out = { date: dm ? `${year}-${String(months[dm[2]]).padStart(2, "0")}-${String(dm[1]).padStart(2, "0")}` : null,
       category: /makeup/.test(t) ? "party-makeup" : null, count: count ? Number(count[1]) : null, slot,
       area: area ? area[0].replace(/\s+/g, " ").replace(/sector/i, "Sector") : null,
@@ -241,12 +246,13 @@ export function createDemoApi() {
         if (path === "/api/bookings") return { status: 201, body: addBooking(body, body.idempotencyKey) };
         if (path === "/api/bookings/cancel") {
           if (pool.status !== "open") throw err("POOL_CLOSED", "Pool already reached 6/6 — bookings cannot be removed now");
-          const i = pool.bookings.findIndex((x) => x.vendorId === body.vendorId);
-          if (i < 0) throw err("NO_BOOKING", "No booking from this vendor in the pool");
-          const [removed] = pool.bookings.splice(i, 1);
-          if (Array.isArray(pool.commitments) && !pool.bookings.some((x) => (x.vendorId || x.vendor) === body.vendorId))
+          const removed = pool.bookings.filter((x) => x.vendorId === body.vendorId);
+          if (!removed.length) throw err("NO_BOOKING", "No booking from this vendor in the pool");
+          const removedCount = removed.reduce((s, x) => s + x.count, 0);
+          pool.bookings = pool.bookings.filter((x) => x.vendorId !== body.vendorId);
+          if (Array.isArray(pool.commitments))
             pool.commitments = pool.commitments.filter((id) => id !== body.vendorId);
-          push("booking_removed", { pool: pool.id, vendor: body.vendorId, count: removed.count });
+          push("booking_removed", { pool: pool.id, vendor: body.vendorId, count: removedCount });
           return { status: 200, body: { pool: pubPool(), state: state() } };
         }
         if (path === "/api/pools/cancel") {
@@ -263,8 +269,12 @@ export function createDemoApi() {
           if (pool.date < demoDate())
             throw err("POOL_EXPIRED", "Pool date has passed and cannot be recovered");
           pool.cancelledAt = null; pool.releasedAt = null; pool.unfilledReason = null;
-          pool.status = counter() >= 6 ? "assigned" : "open";
-          if (counter() < 6) { pool.assignment = null; pool.triggerCount = 0; }
+          if (counter() >= 6) {
+            pool.status = "assigned";
+            pool.assignment = pool.assignment?.artist
+              ? { ...pool.assignment, status: "awaiting_accept", phase: "INVITED" }
+              : buildAssignment(ARTISTS[0], pool.assignment || null);
+          } else { pool.status = "open"; pool.assignment = null; pool.triggerCount = 0; }
           push("pool_recovered", { pool: pool.id });
           return { status: 200, body: { pool: pubPool(), state: state() } };
         }

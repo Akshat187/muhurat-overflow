@@ -240,12 +240,14 @@ const toast = (m) => {
   box.appendChild(el);
   setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 380); }, 3200);
 };
+const safeHttpsHref = (u) => /^https:\/\//i.test(String(u || "").trim()) ? String(u).trim() : null;
 const setMsg = (m) => {
   const el = $("#msg"); el.textContent = m || "";
   const isError = /^(⚠|🔒)/.test(m || "");
   el.className = m ? (isError ? "msg-error" : "msg-success") : "";
   el.setAttribute("role", isError ? "alert" : "status");
   if (!isError) toast(m); // errors stay beside the form; no duplicate toast covering it
+  if (isError && el.closest("[hidden]")) toast(m); // surface errors when #view-pool is hidden
 };
 async function withBusy(btn, busyLabel, fn) {
   const old = btn.textContent; btn.disabled = true; btn.textContent = busyLabel;
@@ -262,7 +264,8 @@ function artistStatusText(p) {
   if (!p) return t().collectingNext;
   const a = p.assignment;
   if (!a) return t().collectingNext;
-  if (a.status === "accepted") return `${a.artist.name} — ${t().phaseConfirmed}. ${t().artistConfirmedNext}`;
+  if (a.status === "accepted" && p.status === "confirmed") return `${a.artist.name} — ${t().phaseConfirmed}. ${t().artistConfirmedNext}`;
+  if (a.status === "accepted") return `${a.artist.name} — ${t().phaseInvited}. Pending final confirmation.`;
   if (a.status === "accepted_pending_fee_approval") return `${a.artist.name} — ${t().acceptedPendingFee}`;
   if (a.status === "unfilled" || !a.artist) return t().noArtistNext;
   if ((a.rejectedBy || []).length) return `${t().backupArtist}: ${a.artist.name} — ${t().phaseInvited}. ${t().backupPendingNext}${a.feeApprovalRequired && !a.feeApproval?.approved ? " " + t().backupFeeNote(inr(a.guaranteeFee)) : ""}`;
@@ -302,7 +305,7 @@ function renderVendors(vendors) {
     <li class="salon-card"><img class="salon-photo" loading="lazy" width="${vendorImgs[i%vendorImgs.length][1]}" height="${vendorImgs[i%vendorImgs.length][2]}" src="${vendorImgs[i%vendorImgs.length][0]}" alt="Beauty salon and makeup work">
       <div class="vhead"><b>${esc(v.shopName)}</b>${badgeFor(v)}</div>
       <div class="vmeta">${esc(v.area)} · ${esc(v.type)} · ${esc(v.workType)}${v.dayRate ? ` · ${inr(v.dayRate)}${t().perDay}${v.type === "artist" ? (v.demo ? " (demo example only)" : " (artist-set pilot rate)") : ""}` : ""} · ${t().phoneMasked}: ${esc(v.phoneMasked)}
-      ${v.proofLink ? ` · <a href="${esc(v.proofLink)}" target="_blank" rel="noopener noreferrer">Maps/Instagram</a>` : ""}${v.duplicateProof && currentUser?.role === "admin" ? ` · <span class="status-badge bad">⚠ Duplicate proof link — check before approving</span>` : ""}</div>
+      ${safeHttpsHref(v.proofLink) ? ` · <a href="${esc(safeHttpsHref(v.proofLink))}" target="_blank" rel="noopener noreferrer">Maps/Instagram</a>` : ""}${v.duplicateProof && currentUser?.role === "admin" ? ` · <span class="status-badge bad">⚠ Duplicate proof link — check before approving</span>` : ""}</div>
       ${v.status === "pending" && currentUser?.role === "admin" ? `<div class="vactions">
         <button type="button" class="primary" data-approve="${esc(v.id)}">${t().approve}</button>
         <button type="button" class="danger" data-reject-vendor="${esc(v.id)}">${t().rejectVendor}</button></div>` : ""}
@@ -326,12 +329,13 @@ function feeApprovalBanner(p) {
   const newShare = a.split?.[0] || { feeShare: 1600, keeps: 8400 };
   return `<div class="fee-approval" role="alert"><b>⚠ ${esc(t().feeApprovalTitle)}</b>
     <p>${esc(t().feeApprovalText(inr(a.feeApproval.previousFee), inr(a.guaranteeFee), inr(oldShare.feeShare), inr(newShare.feeShare), inr(oldShare.keeps), inr(newShare.keeps)))}</p>
-    <button type="button" class="primary" data-approve-fee="1">${esc(t().approveFeeBtn)}</button></div>`;
+    <button type="button" class="primary" data-approve-fee="1" data-pool-id="${esc(p.id)}">${esc(t().approveFeeBtn)}</button></div>`;
 }
 function bindFeeApproval() {
   document.querySelectorAll("[data-approve-fee]").forEach((b) => b.onclick = async () => {
     try {
-      await withBusy(b, "…", () => api("/api/approve-fee", { poolId: pool.id, vendorId: currentUser?.role === "salon" ? currentUser.vendorId : undefined }));
+      const targetPoolId = b.dataset.poolId || selectedDashboardPoolId || pool?.id;
+      await withBusy(b, "…", () => api("/api/approve-fee", { poolId: targetPoolId, vendorId: currentUser?.role === "salon" ? currentUser.vendorId : undefined }));
       setMsg(t().feeApprovedMsg); await refresh();
     } catch (e) { setMsg("⚠ " + e.message); }
   });
@@ -457,9 +461,9 @@ function routeTimelineHtml(p) {
   const legs = stops.map((r, i) => {
     const leg = (p.routeLegs || [])[i - 1];
     const travel = i === 0 ? "Start here" : leg?.needsManualVerification || leg?.travelMins === null ? t().locationUnknownRoute
-      : leg ? `Auto travel ${leg.travelMins} min · ${leg.travelSource} · ${leg.distanceKm ?? "?"} km · ${t().latestDeparture} ${leg.latestDepartureTime || "—"} · no live traffic`
+      : leg ? `Auto travel ${leg.travelMins} min · ${esc(leg.travelSource || "estimate")} · ${leg.distanceKm ?? "?"} km · ${t().latestDeparture} ${esc(leg.latestDepartureTime || "—")} · no live traffic`
       : "Auto travel by OSRM · area fallback · no live traffic";
-    return `<li class="route-stop ${a?.status === "accepted" ? "confirmed" : "reserved"}"><span class="route-dot">${i + 1}</span><div><b>${esc(r.startTime || r.slot)}–${esc(r.endTime || "")} · ${esc(r.vendor)}</b><small>${r.count} party makeups · ${r.count * (r.durationMins || 60)} min work · ${travel} · ${r.bufferMins ?? 15} min buffer</small></div><span class="route-state">${stage.artistState === "confirmed" ? "Confirmed" : stage.artistState === "invited" ? "Reserved" : "Collecting"}</span></li>`;
+    return `<li class="route-stop ${stage.confirmed ? "confirmed" : "reserved"}"><span class="route-dot">${i + 1}</span><div><b>${esc(r.startTime || r.slot)}–${esc(r.endTime || "")} · ${esc(r.vendor)}</b><small>${r.count} party makeups · ${r.count * (r.durationMins || 60)} min work · ${travel} · ${r.bufferMins ?? 15} min buffer</small></div><span class="route-state">${stage.confirmed ? "Confirmed" : stage.artistState === "invited" ? "Reserved" : "Collecting"}</span></li>`;
   }).join("");
   const travelBlocks = deriveArtistBlocks(p).filter((b) => b.kind === "travel");
   const legCards = travelBlocks.map((b, i) => b.unknown
@@ -474,7 +478,7 @@ function routeTimelineHtml(p) {
 // pastel appointment blocks, thin lines. All values derive from the same
 // selected pool in the same state via classical-state.js — no mock data.
 const PASTELS = ["pastel-sage", "pastel-rose", "pastel-lilac", "pastel-cream"];
-const stageChip = (stage) => stage.artistState === "confirmed"
+const stageChip = (stage) => stage.confirmed
   ? `<span class="classical-chip ok">${esc(t().phaseConfirmed || "Confirmed")}</span>`
   : stage.artistState === "invited" ? `<span class="classical-chip pending">${esc(t().phaseInvited || "Artist invited")}</span>`
   : stage.artistState === "accepted-pending-fee" ? `<span class="classical-chip pending">${esc(t().acceptedPendingFee)}</span>`
@@ -584,7 +588,7 @@ function classicalLedgerHtml(state, p, fee, prefix, viewerSalonId = null) {
       <td data-label="${esc(t().classicalExpected)}">${row.expected != null ? inr(row.expected) : "—"}${stage.paymentDue ? "" : `<small>${esc(t().classicalPerSalonProjected)}</small>`}</td>
       <td data-label="UTR">${pay?.utr || pay?.utrLast4 ? "••••" + esc(String(pay.utr || pay.utrLast4).slice(-4)) : "—"}</td>
       <td data-label="${esc(t().status)}"><button type="button" class="classical-status-btn" data-pay-history="${esc(historyId)}" aria-expanded="false" aria-controls="${esc(historyId)}">${esc(payStatusLabel(row, stage))} ▾</button></td>
-      <td data-label="${esc(t().classicalHistory)}">${canSeeProof && pay?.proofLink ? `<a href="${esc(pay.proofLink)}" target="_blank" rel="noopener noreferrer">Proof</a> · ` : ""}Screenshot is not proof</td></tr>
+      <td data-label="${esc(t().classicalHistory)}">${canSeeProof && safeHttpsHref(pay?.proofLink) ? `<a href="${esc(safeHttpsHref(pay.proofLink))}" target="_blank" rel="noopener noreferrer">Proof</a> · ` : ""}Screenshot is not proof</td></tr>
       <tr class="classical-history-row" id="${esc(historyId)}" hidden><td colspan="5"><b>${esc(t().classicalHistory)} — ${esc(row.vendor)}</b><ul>${history.map((h) => `<li>${esc(h)}</li>`).join("")}</ul></td></tr>`;
   }).join("");
   return `<div class="classical-head"><div><h3 class="classical-title">${esc(t().classicalLedger)}</h3>
@@ -849,15 +853,18 @@ function renderDashboards(state) {
   const myKeeps = mySplit ? mySplit.keeps : myGross - myShare;
   $("#salonWho").textContent = mine.length ? t().salonWho(mine[0].vendor) : "";
   const activePools = pools.filter((x) => ["open", "assigned", "confirmed"].includes(x.status) && x.bookings.some((b) => b.vendorId === salonId)).length;
+  const myPoolPaid = (poolRow) => {
+    if (poolRow.assignment?.payments?.find((y) => y.vendorId === salonId)?.status === "PAID_SIMULATION") return true;
+    return (state.payments || []).some((y) => y.poolId === poolRow.id && y.vendorId === salonId && ["paid", "paid_manual_upi"].includes(y.status));
+  };
   const pendingActions = [...new Set(salonPools.flatMap((x) => [
     x.status === "open" && !(x.commitments || []).includes(salonId) ? "Commit share" : "",
     x.assignment?.feeApprovalRequired && !x.assignment.feeApproval?.approved ? "Approve revised fee" : "",
-    x.status === "confirmed" && x.assignment?.payments?.find((y) => y.vendorId === salonId)?.status !== "PAID_SIMULATION" ? "Payment" : "",
+    x.status === "confirmed" && !myPoolPaid(x) ? "Payment" : "",
   ]))].filter(Boolean);
   const totalKeeps = salonPools.reduce((n, x) => {
-    const split = x.assignment?.split?.find((y) => y.vendorId === salonId);
-    const gross = x.bookings.filter((b) => b.vendorId === salonId).reduce((m, b) => m + b.count * b.pricePer, 0);
-    return n + (split ? split.keeps : gross); }, 0);
+    const row = deriveSalonMoney(x, fee).find((y) => y.vendorId === salonId);
+    return n + (row?.keeps ?? row?.gross ?? 0); }, 0);
   $("#salonSummary").innerHTML =
     card(activePools || (p && mine.length ? 1 : 0), "Active pools") + card(myCount, "Bookings pooled") +
     card(inr(salonPools.length ? totalKeeps : myKeeps), "Expected after artist fee (all your pools)") + card(pendingActions.length ? pendingActions.join(", ") : "None", "Pending actions");
@@ -962,20 +969,23 @@ function renderDashboards(state) {
   $("#artistBackupStatus").innerHTML = `<ul class="dash-list"><li>${esc(artistStatusText(p))}</li></ul>`;
   // TEST payment simulation (no real money): opens only after CONFIRMED.
   const myPayment = p?.assignment?.payments?.find((x) => x.vendorId === salonId);
+  const myRealPaid = (state.payments || []).find((x) => x.poolId === p?.id && x.vendorId === salonId && ["paid", "paid_manual_upi"].includes(x.status));
   $("#salonPaySim").innerHTML = !p?.assignment || p.status !== "confirmed"
     ? `<p class="hint">${esc(t().paySimPending)} · ${esc(t().paySimNote)}</p>`
-    : myPayment?.status === "PAID_SIMULATION"
-      ? `<p class="hint"><span class="status-badge simulated">SIMULATED</span> ✓ ${esc(t().paySimPaid)} (${inr(myPayment.amount)})</p>`
-      : myPayment ? `<button type="button" class="primary" data-pay-sim="${esc(salonId)}">${esc(t().paySimBtn(inr(myPayment.amount)))}</button>` +
-        (state.backend?.providers?.razorpay?.configured && currentUser ? ` <button type="button" class="primary" data-pay-real="${esc(salonId)}">Pay ${esc(inr(myPayment.amount))} with Razorpay</button>` : ` <button type="button" disabled aria-disabled="true" title="Owner Razorpay keys pending">Real payment disabled — keys pending</button><p class="hint"><span class="status-badge pending">Disabled</span> Owner Razorpay keys pending — SIMULATED only: no money moved, no gateway, no settlement.</p>`)
-      : `<p class="hint">${esc(t().paySimPending)}</p>`;
+    : myRealPaid
+      ? `<p class="hint"><span class="status-badge ok">${myRealPaid.provider === "manual_upi" ? "VERIFIED MANUAL UPI" : "PAID"}</span> ✓ ${esc(inr(myRealPaid.amount))} (${esc(myRealPaid.status.replaceAll("_", " "))})</p>`
+      : myPayment?.status === "PAID_SIMULATION"
+        ? `<p class="hint"><span class="status-badge simulated">SIMULATED</span> ✓ ${esc(t().paySimPaid)} (${inr(myPayment.amount)})</p>`
+        : myPayment ? `<button type="button" class="primary" data-pay-sim="${esc(salonId)}" data-pool-id="${esc(p.id)}">${esc(t().paySimBtn(inr(myPayment.amount)))}</button>` +
+          (state.backend?.providers?.razorpay?.configured && currentUser ? ` <button type="button" class="primary" data-pay-real="${esc(salonId)}" data-pool-id="${esc(p.id)}">Pay ${esc(inr(myPayment.amount))} with Razorpay</button>` : ` <button type="button" disabled aria-disabled="true" title="Owner Razorpay keys pending">Real payment disabled — keys pending</button><p class="hint"><span class="status-badge pending">Disabled</span> Owner Razorpay keys pending — SIMULATED only: no money moved, no gateway, no settlement.</p>`)
+        : `<p class="hint">${esc(t().paySimPending)}</p>`;
   document.querySelectorAll("[data-pay-sim]").forEach((b) => b.onclick = async () => {
-    try { await withBusy(b, "…", () => api("/api/pay-simulation", { poolId: pool.id, vendorId: b.dataset.paySim })); setMsg(t().paySimPaid); await refresh(); }
+    try { await withBusy(b, "…", () => api("/api/pay-simulation", { poolId: b.dataset.poolId || selectedDashboardPoolId || pool?.id, vendorId: b.dataset.paySim })); setMsg(t().paySimPaid); await refresh(); }
     catch (e) { setMsg("⚠ " + e.message); }
   });
   document.querySelectorAll("[data-pay-real]").forEach((b) => b.onclick = async () => {
     try {
-      const r = await api("/api/payments/order", { poolId: pool.id, vendorId: b.dataset.payReal });
+      const r = await api("/api/payments/order", { poolId: b.dataset.poolId || selectedDashboardPoolId || pool?.id, vendorId: b.dataset.payReal });
       const pay = r.payment;
       if (!pay.checkout) { setMsg("⚠ " + (pay.message || "Payment not available")); return; }
       await new Promise((resolve, reject) => { if (window.Razorpay) return resolve();
@@ -1002,8 +1012,9 @@ function renderDashboards(state) {
       <button type="button" data-avail-save="${esc(artist.id)}" ${canEdit ? "" : "disabled aria-disabled=\"true\""}>${esc(t().availSave)}</button></div>`;
   }).join("");
   document.querySelectorAll("[data-avail-save]").forEach((b) => b.onclick = async () => {
-    const slots = [...document.querySelectorAll(`[data-avail-artist="${b.dataset.availSave}"]:checked`)].map((x) => x.value);
-    try { await withBusy(b, "…", () => api("/api/availability", { artistId: b.dataset.availSave, date: document.querySelector(`[data-avail-date="${b.dataset.availSave}"]`)?.value || futureLocalDate(14), slots })); setArtistError(""); setMsg(t().availSaved); await refresh(); }
+    const safeId = CSS.escape(b.dataset.availSave);
+    const slots = [...document.querySelectorAll(`[data-avail-artist="${safeId}"]:checked`)].map((x) => x.value);
+    try { await withBusy(b, "…", () => api("/api/availability", { artistId: b.dataset.availSave, date: document.querySelector(`[data-avail-date="${safeId}"]`)?.value || futureLocalDate(14), slots })); setArtistError(""); setMsg(t().availSaved); await refresh(); }
     catch (e) { setArtistError("⚠ " + e.message); setMsg("⚠ " + e.message); await refresh().catch(() => {}); }
   });
   const pending = vendors.filter((v) => v.status === "pending");
@@ -1063,7 +1074,7 @@ function renderDashboards(state) {
   if(payEl) payEl.innerHTML = currentUser?.role!=="admin" ? `<p class="hint">Login as admin for payments.</p>` :
     `<p class="hint"><span class="status-badge ${state.backend?.providers?.razorpay?.configured?"ok":"pending"}">${state.backend?.providers?.razorpay?.configured?"Razorpay configured":"Real payment disabled"}</span> ${esc(state.backend?.providers?.razorpay?.label || "Owner Razorpay keys pending — no money taken")} · <span class="status-badge ${state.backend?.providers?.otp?.configured?"ok":"pending"}">${state.backend?.providers?.otp?.configured?"OTP configured":"OTP disabled"}</span> ${esc(state.backend?.providers?.otp?.label || "Owner SMS keys pending")}</p>`+
     `<p class="hint"><span class="status-badge ${state.backend?.providers?.manualUpi?.configured?"ok":"pending"}">${state.backend?.providers?.manualUpi?.configured?"Manual UPI ready":"Manual UPI disabled"}</span> ${esc(state.backend?.providers?.manualUpi?.label || "Owner sets MANUAL_UPI_ID; admin verifies UTR manually, not a gateway.")}</p>`+
-    ((state.payments||[]).map(x=>`<div class="queue-item"><p>${esc(x.vendor)} · ${inr(x.amount)} · <b>${esc(x.status)}</b>${x.provider==="manual_upi"?` · Manual UPI (not gateway) · ${esc(x.paymentReference||"")} · seat ${esc(x.seatStatus||"")} · deadline ${esc(x.verificationDeadlineAt||"")} · UTR ${esc(x.utr||x.utrLast4||"")}${x.proofLink?` · <a href="${esc(x.proofLink)}" target="_blank" rel="noopener noreferrer">Proof</a>`:""}`:""}</p>${x.status==="manual_upi_pending_verification"?`<p class="hint">Screenshot is NOT proof. In your bank/UPI statement match all four: UTR, exact amount, payer name/handle, timestamp. Reject reused UTR or amount mismatch.</p><div class="hero-cta"><button type="button" class="primary" data-upi-verify="${esc(x.id)}">Verify UPI payment</button><button type="button" class="danger" data-upi-reject="${esc(x.id)}">Reject proof</button></div>`:""}</div>`).join("")||`<p class="hint">No payment orders yet.</p>`)+
+    ((state.payments||[]).map(x=>`<div class="queue-item"><p>${esc(x.vendor)} · ${inr(x.amount)} · <b>${esc(x.status)}</b>${x.provider==="manual_upi"?` · Manual UPI (not gateway) · ${esc(x.paymentReference||"")} · seat ${esc(x.seatStatus||"")} · deadline ${esc(x.verificationDeadlineAt||"")} · UTR ${esc(x.utrLast4 ? "••••"+x.utrLast4 : (x.utr||""))}${safeHttpsHref(x.proofLink)?` · <a href="${esc(safeHttpsHref(x.proofLink))}" target="_blank" rel="noopener noreferrer">Proof</a>`:""}`:""}</p>${x.status==="manual_upi_pending_verification"?`<p class="hint">Screenshot is NOT proof. In your bank/UPI statement match all four: UTR, exact amount, payer name/handle, timestamp. Reject reused UTR or amount mismatch.</p><div class="hero-cta"><button type="button" class="primary" data-upi-verify="${esc(x.id)}">Verify UPI payment</button><button type="button" class="danger" data-upi-reject="${esc(x.id)}">Reject proof</button></div>`:""}</div>`).join("")||`<p class="hint">No payment orders yet.</p>`)+
     (state.payouts||[]).map(x=>`<div class="queue-item"><p>Payout ${esc(x.artistName||"artist")} · ${inr(x.amount)} · <b>${esc(x.status)}</b>${x.status==="paid_manual"?` · UTR …${esc(String(x.reference||"").slice(-4))}`:""}</p>${x.status!=="paid_manual"?`<p class="hint">Pay the artist first, then enter the real UTR from your bank/UPI app. No UTR = cannot mark paid.</p><label>Payout UTR / reference<input id="payoutUtr-${esc(x.id)}" maxlength="24" placeholder="Bank/UPI UTR number"></label> <button type="button" class="primary" data-payout-paid="${esc(x.id)}">Mark paid with UTR</button>`:""}</div>`).join("")+
     (state.refunds||[]).map(x=>`<div class="queue-item"><p>Refund ${inr(x.amount)} · <b>${esc(x.status)}</b>${x.verificationState==="unverified_check_statement_before_refund"?` · <span class="status-badge pending">Check bank statement first</span>`:""}${x.utrLast4?` · UTR …${esc(x.utrLast4)}`:""}</p>${x.status==="refund_pending"&&(x.source==="manual_upi"||!x.razorpayRefundId)?`<p class="hint">Refund manually to original payer first, then enter the real refund UTR.</p><label>Refund UTR / reference<input id="refundUtr-${esc(x.id)}" maxlength="24" placeholder="Bank/UPI refund UTR"></label><label class="check"><input type="checkbox" id="refundOrig-${esc(x.id)}"> Confirmed sent back to original payer</label><button type="button" class="primary" data-refund-paid="${esc(x.id)}">Mark refunded with UTR</button>`:""}</div>`).join("");
   document.querySelectorAll("[data-refund-paid]").forEach(b=>b.onclick=async()=>{try{const rid=b.dataset.refundPaid;const utr=document.getElementById("refundUtr-"+rid)?.value||"";const originalPayerConfirmed=!!document.getElementById("refundOrig-"+rid)?.checked;await api("/api/refunds/mark-refunded",{refundId:rid,utr,originalPayerConfirmed});setMsg("Manual refund marked paid with UTR.");await refresh();}catch(e){setMsg("⚠ "+e.message);}});
@@ -1073,7 +1084,7 @@ function renderDashboards(state) {
   const waLabel = (x) => ({queued_manual_send:"Queued — manual send",retry_queued_manual_send:"Retry queued — manual send",failed_manual:"Failed — retry limit reached",sent_manual:"Sent manually"}[x.status] || x.status);
   const notEl=$("#adminNotifications");
   if(notEl) notEl.innerHTML = currentUser?.role!=="admin" ? `<p class="hint">Login as admin for WhatsApp queue.</p>` :
-    ((state.notifications||[]).filter(x=>x.channel!=="in_app"&&x.waLink).map(x=>`<div class="queue-item"><p>${esc(x.template)} · ${esc(x.phoneMasked)} · <span class="status-badge ${x.status==="sent_manual"?"ok":x.status==="failed_manual"?"bad":"pending"}">${esc(waLabel(x))}</span> <a href="${esc(x.waLink)}" target="_blank" rel="noopener noreferrer">Open wa.me</a></p><p class="hint">Attempts ${x.attempts||0}/${x.maxAttempts||3}${x.nextRetryAt?` · next retry ${esc(x.nextRetryAt)}`:""}${x.lastAttemptAt?` · last attempt ${esc(x.lastAttemptAt)}`:""}${x.failureReason?` · failure: ${esc(x.failureReason)}`:""}<br>${esc(x.message)}</p>${x.status!=="sent_manual"?`<div class="hero-cta"><button type="button" data-wa-sent="${esc(x.id)}">Mark sent</button><button type="button" data-wa-failed="${esc(x.id)}">Mark failed</button>${(x.attempts||0)<(x.maxAttempts||3)?`<button type="button" data-wa-retry="${esc(x.id)}">Retry queue</button>`:""}</div>`:""}</div>`).join("")||`<p class="hint">Queue empty. Only opted-in users are queued; nothing auto-sends.</p>`);
+    ((state.notifications||[]).filter(x=>x.channel!=="in_app").map(x=>`<div class="queue-item"><p>${esc(x.template)} · ${esc(x.phoneMasked)} · <span class="status-badge ${x.status==="sent_manual"?"ok":x.status==="failed_manual"?"bad":"pending"}">${esc(waLabel(x))}</span>${safeHttpsHref(x.waLink)?` <a href="${esc(safeHttpsHref(x.waLink))}" target="_blank" rel="noopener noreferrer">Open wa.me</a>`:""}</p><p class="hint">Attempts ${x.attempts||0}/${x.maxAttempts||3}${x.nextRetryAt?` · next retry ${esc(x.nextRetryAt)}`:""}${x.lastAttemptAt?` · last attempt ${esc(x.lastAttemptAt)}`:""}${x.failureReason?` · failure: ${esc(x.failureReason)}`:""}<br>${esc(x.message)}</p>${x.status!=="sent_manual"?`<div class="hero-cta"><button type="button" data-wa-sent="${esc(x.id)}">Mark sent</button><button type="button" data-wa-failed="${esc(x.id)}">Mark failed</button>${(x.attempts||0)<(x.maxAttempts||3)?`<button type="button" data-wa-retry="${esc(x.id)}">Retry queue</button>`:""}</div>`:""}</div>`).join("")||`<p class="hint">Queue empty. Only opted-in users are queued; nothing auto-sends.</p>`);
   document.querySelectorAll("[data-wa-sent]").forEach(b=>b.onclick=async()=>{try{await api("/api/notifications/mark-sent",{notificationId:b.dataset.waSent});await refresh();}catch(e){setMsg("⚠ "+e.message);}});
   document.querySelectorAll("[data-wa-failed]").forEach(b=>b.onclick=async()=>{try{await api("/api/notifications/mark-failed",{notificationId:b.dataset.waFailed,reason:"Manual WhatsApp send failed"});await refresh();}catch(e){setMsg("⚠ "+e.message);}});
   document.querySelectorAll("[data-wa-retry]").forEach(b=>b.onclick=async()=>{try{await api("/api/notifications/retry",{notificationId:b.dataset.waRetry});await refresh();}catch(e){setMsg("⚠ "+e.message);}});
@@ -1307,15 +1318,17 @@ $("#joinForm").onsubmit = async (e) => {
   } catch (err) { setMsg("⚠ " + err.message); }
 };
 const respond = async (ok, btn) => {
-  if (!canActAsArtist(pool?.assignment?.artist?.id)) {
-    const m = `🔒 Only ${pool?.assignment?.artist?.name || "the assigned artist"} can ${ok ? "accept" : "reject"} this route.`;
+  const targetPool = (lastState?.pools || []).find((x) => x.id === selectedDashboardPoolId) || pool;
+  if (!canActAsArtist(targetPool?.assignment?.artist?.id)) {
+    const m = `🔒 Only ${targetPool?.assignment?.artist?.name || "the assigned artist"} can ${ok ? "accept" : "reject"} this route.`;
     setArtistError(m); setMsg(m); return;
   }
   try {
     setArtistError("");
-    await withBusy(btn, "…", () => api(ok ? "/api/accept" : "/api/reject", { poolId: pool.id, artistId: pool.assignment.artist.id }));
+    await withBusy(btn, "…", () => api(ok ? "/api/accept" : "/api/reject", { poolId: targetPool.id, artistId: targetPool.assignment.artist.id }));
     await refresh();
-    setMsg(!ok ? t().rejected : pool?.assignment?.status === "accepted_pending_fee_approval" ? t().acceptedPendingFee : t().accepted);
+    const updated = (lastState?.pools || []).find((x) => x.id === targetPool.id) || pool;
+    setMsg(!ok ? t().rejected : updated?.assignment?.status === "accepted_pending_fee_approval" ? t().acceptedPendingFee : t().accepted);
   } catch (e) {
     const m = `⚠ ${ok ? "Could not accept route" : "Could not reject route"}: ${e.message}`;
     setArtistError(m); setMsg(m);
@@ -1529,7 +1542,7 @@ $("#findService").onchange = () => { if (lastFind) renderFind(lastFind); };
 $("#findBtn").onclick = () => runFind().catch((e) => { $("#findMsg").textContent = "⚠ " + e.message; });
 $("#stickySummary").onclick = () => { showView("pool"); $("#poolCard").scrollIntoView({ behavior: "smooth" }); };
 $("#adminSeedBtn").onclick = () => seed().catch((e) => setMsg("⚠ " + e.message));
-$("#adminResetBtn").onclick = async () => { render(await api("/api/reset", {})); setMsg(""); };
+$("#adminResetBtn").onclick = async () => { try { render(await api("/api/reset", {})); setMsg(""); } catch (e) { setMsg("⚠ " + humanError(e)); } };
 const otpIdentityInput = () => {
   const otp = lastState?.backend?.providers?.otp || {};
   return otp.emailConfigured && $("#otpEmail")?.value
@@ -1539,9 +1552,9 @@ const otpIdentityInput = () => {
 };
 $("#otpRequestBtn") && ($("#otpRequestBtn").onclick = async () => { try { const r = await api("/api/auth/otp/request", { ...otpIdentityInput(), purpose: "login" }); $("#otpMsg").textContent = r.message + (r.devCode ? " Dev code: " + r.devCode : ""); } catch(e){ $("#otpMsg").textContent = "⚠ " + e.message; } });
 $("#otpLoginBtn") && ($("#otpLoginBtn").onclick = async () => { try { await finishAuth(await api("/api/auth/otp/login", { ...otpIdentityInput(), code: $("#otpCode").value }), "OTP login successful."); } catch(e){ authMsg("⚠ " + e.message); } });
-$("#adminBackupBtn") && ($("#adminBackupBtn").onclick = async () => { if (currentUser?.role !== "admin") { setMsg(t().demoIsolated); return; } try { const r = await api("/api/admin/backup"); const blob = new Blob([JSON.stringify(r,null,2)],{type:"application/json"}); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download="muhurat-backup.json"; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); setMsg("Backup downloaded · checksum " + r.checksumSha256.slice(0,12)); } catch(e){ setMsg("⚠ "+e.message); } });
-$("#adminBackupRedactedBtn") && ($("#adminBackupRedactedBtn").onclick = async () => { if (currentUser?.role !== "admin") { setMsg(t().demoIsolated); return; } try { const r = await api("/api/admin/backup?redact=1"); const blob = new Blob([JSON.stringify(r,null,2)],{type:"application/json"}); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download="muhurat-backup-redacted.json"; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); setMsg("Redacted backup downloaded · checksum " + r.checksumSha256.slice(0,12)); } catch(e){ setMsg("⚠ "+e.message); } });
-$("#adminTravelBtn") && ($("#adminTravelBtn").onclick = async () => { try { const r = await api("/api/travel/match", { poolId: pool?.id }); $("#adminTravel").innerHTML = `<p><b>${r.feasible?"Route feasible on estimate":"Route needs check"}</b> · <span class="status-badge pending">Estimate only</span> ${esc(r.estimateLabel || "Travel estimate only — not live traffic")} · source ${esc(r.routingSource||"estimate")}</p><p class="hint">${esc(r.note || "")} Total travel estimate ${r.summary?.totalTravelMins ?? "?"} min · minimum spare ${r.summary?.minSlackMins ?? "unknown"} min · tight legs ${r.summary?.tightLegs ?? 0} · unknown legs ${r.summary?.unknownLegs ?? 0}</p>` + r.legs.map(l=>`<div class="queue-item"><p><b>${esc(l.from)} → ${esc(l.to)}</b> <span class="status-badge ${l.risk==="comfortable"?"ok":l.risk==="tight"?"pending":"bad"}">${esc((l.risk||"unknown").replaceAll("_"," "))}</span></p><p class="hint">${l.distanceKm ?? "unknown"} km · travel estimate ${l.travelMins ?? "unknown"} min · spare ${l.slackMins ?? "unknown"} min · work ends ${esc(l.workEndsAt || "?")} · latest leave ${esc(l.latestLeaveAt || "unknown")}<br>${esc(l.formula || "")}<br>${esc(l.assumptions || "")}</p></div>`).join(""); } catch(e){ setMsg("⚠ "+e.message); } });
+$("#adminBackupBtn") && ($("#adminBackupBtn").onclick = async () => { if (currentUser?.role !== "admin") { setMsg(t().demoIsolated); return; } try { const r = await api("/api/admin/backup"); const blob = new Blob([JSON.stringify(r,null,2)],{type:"application/json"}); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download="muhurat-backup.json"; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); setMsg("Backup downloaded · checksum " + String(r.checksumSha256 || "").slice(0,12)); } catch(e){ setMsg("⚠ "+e.message); } });
+$("#adminBackupRedactedBtn") && ($("#adminBackupRedactedBtn").onclick = async () => { if (currentUser?.role !== "admin") { setMsg(t().demoIsolated); return; } try { const r = await api("/api/admin/backup?redact=1"); const blob = new Blob([JSON.stringify(r,null,2)],{type:"application/json"}); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download="muhurat-backup-redacted.json"; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); setMsg("Redacted backup downloaded · checksum " + String(r.checksumSha256 || "").slice(0,12)); } catch(e){ setMsg("⚠ "+e.message); } });
+$("#adminTravelBtn") && ($("#adminTravelBtn").onclick = async () => { try { const r = await api("/api/travel/match", { poolId: selectedDashboardPoolId || pool?.id }); $("#adminTravel").innerHTML = `<p><b>${r.feasible?"Route feasible on estimate":"Route needs check"}</b> · <span class="status-badge pending">Estimate only</span> ${esc(r.estimateLabel || "Travel estimate only — not live traffic")} · source ${esc(r.routingSource||"estimate")}</p><p class="hint">${esc(r.note || "")} Total travel estimate ${r.summary?.totalTravelMins ?? "?"} min · minimum spare ${r.summary?.minSlackMins ?? "unknown"} min · tight legs ${r.summary?.tightLegs ?? 0} · unknown legs ${r.summary?.unknownLegs ?? 0}</p>` + (r.legs||[]).map(l=>`<div class="queue-item"><p><b>${esc(l.from)} → ${esc(l.to)}</b> <span class="status-badge ${l.risk==="comfortable"?"ok":l.risk==="tight"?"pending":"bad"}">${esc((l.risk||"unknown").replaceAll("_"," "))}</span></p><p class="hint">${l.distanceKm ?? "unknown"} km · travel estimate ${l.travelMins ?? "unknown"} min · spare ${l.slackMins ?? "unknown"} min · work ends ${esc(l.workEndsAt || "?")} · latest leave ${esc(l.latestLeaveAt || "unknown")}<br>${esc(l.formula || "")}<br>${esc(l.assumptions || "")}</p></div>`).join(""); } catch(e){ setMsg("⚠ "+e.message); } });
 $("#adminActivityBtn").onclick = () => { showView("pool"); $("#traceCard").scrollIntoView({ behavior: "smooth" }); };
 if ("IntersectionObserver" in window) {
   new IntersectionObserver(([e]) => { $("#stickySummary").classList.toggle("hide", e.isIntersecting); }, { threshold: 0.25 }).observe($("#poolCard"));
@@ -1646,8 +1659,9 @@ $("#registerForm").onsubmit = async (e) => {
   const body = Object.fromEntries(["role", "name", "email", "phone", "area", "shopName", "proofLink", "password"].map((k) => [k, f.get(k)])); body.whatsappOptIn = f.get("whatsappOptIn") === "on";
   const rawRate = String(f.get("dayRate") ?? "").trim();
   body.dayRate = rawRate === "" ? null : Number(rawRate);
-  body.artistProfile = { category: f.get("artistCategory"), experienceYears: Number(f.get("experienceYears"))||null, guestMinutes: Number(f.get("guestMinutes"))||null, bridalMinutes: Number(f.get("bridalMinutes"))||null, guestsPerHour: Number(f.get("guestsPerHour"))||null, maxGuestsPerDay: Number(f.get("maxGuestsPerDay"))||null, teamSize: Number(f.get("teamSize"))||null, perGuestPrice: Number(f.get("perGuestPrice"))||null, bridalPrice: Number(f.get("bridalPrice"))||null, areas: f.get("areasCovered"), languages: f.get("languages"), specialisations: f.get("specialisations") };
-  const btn = e.target.querySelector("button[type=submit], button");
+  const numOrNull = (v) => { const s = String(v ?? "").trim(); return s === "" ? null : Number(s); };
+  body.artistProfile = { category: f.get("artistCategory"), experienceYears: numOrNull(f.get("experienceYears")), guestMinutes: numOrNull(f.get("guestMinutes")), bridalMinutes: numOrNull(f.get("bridalMinutes")), guestsPerHour: numOrNull(f.get("guestsPerHour")), maxGuestsPerDay: numOrNull(f.get("maxGuestsPerDay")), teamSize: numOrNull(f.get("teamSize")), perGuestPrice: numOrNull(f.get("perGuestPrice")), bridalPrice: numOrNull(f.get("bridalPrice")), areas: f.get("areasCovered"), languages: f.get("languages"), specialisations: f.get("specialisations") };
+  const btn = e.target.querySelector('button[type="submit"]');
   try { await withBusy(btn, t().creatingAccount, async () => {
     const res = await api("/api/auth/register", body);
     try { localStorage.removeItem("muhurat-register-draft"); } catch {}

@@ -12,6 +12,7 @@ export const AREA_COORDS = {
   "sector 12": [17.4156, 78.4347], "hyderabad": [17.3850, 78.4867],
 };
 export function validCoord(lat, lng) {
+  if (typeof lat === "boolean" || typeof lng === "boolean") return false;
   return lat !== null && lat !== undefined && lat !== "" && lng !== null && lng !== undefined && lng !== ""
     && Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))
     && Number(lat) >= -90 && Number(lat) <= 90 && Number(lng) >= -180 && Number(lng) <= 180;

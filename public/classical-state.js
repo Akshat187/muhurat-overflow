@@ -9,8 +9,10 @@ export const minsOf = (hhmm) => {
   const [h, m] = String(hhmm || "0:0").split(":").map(Number);
   return (h || 0) * 60 + (m || 0);
 };
-export const timeOf = (mins) =>
-  `${String(Math.floor(mins / 60) % 24).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
+export const timeOf = (mins) => {
+  const m = ((Math.round(mins) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+};
 
 export function derivePoolStage(pool) {
   const counter = pool?.counter ?? 0;
@@ -60,10 +62,12 @@ export function deriveSalonMoney(pool, fee) {
   }
   const split = pool?.assignment?.split || [];
   return [...byVendor.values()].map((row) => {
-    const s = split.find((x) => x.vendorId === row.vendorId);
-    const share = s ? s.feeShare
+    const matches = split.filter((x) => x.vendorId === row.vendorId);
+    const share = matches.length ? matches.reduce((n, x) => n + x.feeShare, 0)
       : fee != null && pool?.threshold ? Math.round(fee * row.count / pool.threshold) : null;
-    return { ...row, share, keeps: s ? s.keeps : share != null ? row.gross - share : null, projected: !s };
+    const keeps = matches.length ? matches.reduce((n, x) => n + x.keeps, 0)
+      : share != null ? row.gross - share : null;
+    return { ...row, share, keeps, projected: !matches.length };
   });
 }
 

@@ -14,10 +14,15 @@ export const assertManifestSafe = (items=[]) => {
 };
 export class ReservationError extends Error { constructor(code,msg,status=409){super(msg);this.code=code;this.status=status;} }
 const hash = s => createHash("sha256").update(String(s)).digest("hex");
-export const istDates = (startMs,endMs) => {
-  const dates=[]; let t=startMs;
-  while (t<endMs) { const d=new Date(t+5.5*3600e3).toISOString().slice(0,10);
-    if(!dates.includes(d))dates.push(d); t+=3600e3; }
+export const istDates = (startMs, endMs) => {
+  if (!(endMs > startMs)) return [];
+  const dayStr = (ms) => new Date(ms + 5.5 * 3600e3).toISOString().slice(0, 10);
+  const first = dayStr(startMs);
+  const last = dayStr(endMs - 1);
+  const dates = [];
+  let cur = new Date(first + "T00:00:00Z").getTime();
+  const stop = new Date(last + "T00:00:00Z").getTime();
+  while (cur <= stop) { dates.push(new Date(cur).toISOString().slice(0, 10)); cur += 86400e3; }
   return dates;
 };
 export class InMemoryReservationAdapter {
@@ -55,7 +60,9 @@ export function createReservationService(adapter,{holdMin=10,now=()=>Date.now()}
     for(const id of resourceIds){ const r=await adapter.get(`RESOURCE#${id}`,"META");
       if(!r) throw new ReservationError("NO_RESOURCE",`Resource ${id} not found`,404);
       if(r.status!=="ACTIVE"||r.verified!==true) throw new ReservationError("RESOURCE_NOT_ACTIVE",`Resource ${id} not active/verified`);
-      if(r.resourceType==="TEAM"){ if(new Set(r.memberResourceIds).size!==r.memberResourceIds.length)
+      if(r.resourceType==="TEAM"){ if(!Array.isArray(r.memberResourceIds)||!r.memberResourceIds.length)
+          throw new ReservationError("BAD_TEAM","Team requires non-empty memberResourceIds",422);
+        if(new Set(r.memberResourceIds).size!==r.memberResourceIds.length)
           throw new ReservationError("DUPLICATE_TEAM_MEMBER","Team lists a member twice",422);
         for(const m of r.memberResourceIds){ const mr=await adapter.get(`RESOURCE#${m}`,"META");
           if(!mr||mr.status!=="ACTIVE"||mr.verified!==true) throw new ReservationError("RESOURCE_NOT_ACTIVE",`Team member ${m} not active/verified`);
@@ -68,6 +75,7 @@ export function createReservationService(adapter,{holdMin=10,now=()=>Date.now()}
   async function reserve({resourceIds,startAt,endAt,bufferBeforeMin=0,bufferAfterMin=0,bookingRef=null,idempotencyKey}){
     if(!idempotencyKey) throw new ReservationError("IDEMPOTENCY_REQUIRED","idempotencyKey required",422);
     const members=await expand(resourceIds);
+    if(Number(bufferBeforeMin)<0||Number(bufferAfterMin)<0) throw new ReservationError("BAD_BUFFER","Buffers must be non-negative",422);
     const effStart=startAt-bufferBeforeMin*60e3, effEnd=endAt+bufferAfterMin*60e3;
     if(!(effEnd>effStart)) throw new ReservationError("BAD_INTERVAL","Interval must be positive",422);
     const dates=istDates(effStart,effEnd);
@@ -76,7 +84,7 @@ export function createReservationService(adapter,{holdMin=10,now=()=>Date.now()}
     const prior=await adapter.get(idemPk,"RESERVE");
     if(prior){ if(prior.requestHash!==requestHash) throw new ReservationError("IDEMPOTENCY_KEY_REUSED","Key reused with different payload");
       return {...await adapter.get(`RESERVATION#${prior.reservationId}`,"META"),duplicate:true}; }
-    const itemCount=members.length*dates.length+members.length+2;
+    const itemCount=2*members.length*dates.length+2;
     if(itemCount>90) throw new ReservationError("RESERVATION_TOO_LARGE","Too large; manual handling",422);
     for(let attempt=0;attempt<3;attempt++){
       const t=now(), holdExpiresAt=t+holdMin*60e3, id=randomUUID();
@@ -94,7 +102,7 @@ export function createReservationService(adapter,{holdMin=10,now=()=>Date.now()}
       const reservation={reservationId:id,memberIds:members,bookingRef,startAtMs:effStart,endAtMs:effEnd,
         state:"HOLD",holdExpiresAt,createdAt:t,schemaVersion:1};
       ops.push({type:"put",PK:`RESERVATION#${id}`,SK:"META",condition:"notExists",item:reservation});
-      for(const m of members) ops.push({type:"put",PK:`RESRESOURCE#${m}`,SK:`${dates[0]}#${effStart}#${id}`,
+      for(const m of members) for(const d of dates) ops.push({type:"put",PK:`RESRESOURCE#${m}`,SK:`${d}#${effStart}#${id}`,
         condition:"notExists",item:{startAtMs:effStart,endAtMs:effEnd,state:"HOLD",holdExpiresAt,bookingRef,updatedAt:t}});
       ops.push({type:"put",PK:idemPk,SK:"RESERVE",condition:"notExists",
         item:{reservationId:id,requestHash,createdAt:t,expiresAt:Math.floor(t/1000)+7*86400}});
@@ -111,7 +119,10 @@ export function createReservationService(adapter,{holdMin=10,now=()=>Date.now()}
     const r=await adapter.get(`RESERVATION#${id}`,"META");
     if(!r) throw new ReservationError("NO_RESERVATION","Reservation not found",404);
     if(r.state===to) return {...r,duplicate:true};
-    if(["RELEASED","EXPIRED"].includes(r.state)) return {...r,duplicate:true};
+    if(["RELEASED","EXPIRED"].includes(r.state)) {
+      if(to==="CONFIRMED") throw new ReservationError("INVALID_TRANSITION",`Cannot confirm ${r.state} reservation`);
+      return {...r,duplicate:true};
+    }
     const t=now();
     if(to==="CONFIRMED"&&!(r.state==="HOLD"&&r.holdExpiresAt>t))
       throw new ReservationError("HOLD_EXPIRED","Hold expired; re-reserve required");
@@ -122,7 +133,7 @@ export function createReservationService(adapter,{holdMin=10,now=()=>Date.now()}
     ops.push({type:"put",PK:`RESERVATION#${id}`,SK:"META",condition:"state",
       states:to==="CONFIRMED"?["HOLD"]:["HOLD","CONFIRMED"],holdValid:to==="CONFIRMED",now:t,
       item:{...r,state:to,updatedAt:t}});
-    for(const m of r.memberIds) ops.push({type:"put",PK:`RESRESOURCE#${m}`,SK:`${dates[0]}#${r.startAtMs}#${id}`,
+    for(const m of r.memberIds) for(const d of dates) ops.push({type:"put",PK:`RESRESOURCE#${m}`,SK:`${d}#${r.startAtMs}#${id}`,
       item:{startAtMs:r.startAtMs,endAtMs:r.endAtMs,state:to,holdExpiresAt:r.holdExpiresAt,bookingRef:r.bookingRef,updatedAt:t}});
     await adapter.transact(ops); audit.push({type:to.toLowerCase(),id,at:t});
     return {...r,state:to};
@@ -137,7 +148,7 @@ export function createReservationService(adapter,{holdMin=10,now=()=>Date.now()}
     audit,
     // Saga reconciliation: booking pending + reservation state -> action
     reconcile(booking,reservation){
-      if(booking.bookingState==="CONFIRMED") return "none";
+      if(booking.bookingState==="CONFIRMED") return (!reservation||["RELEASED","EXPIRED"].includes(reservation.state))?"flag_confirmed_without_reservation":"none";
       if(!reservation||["RELEASED","EXPIRED"].includes(reservation.state)) return "mark_reservation_lost";
       if(reservation.state==="CONFIRMED") return "mark_booking_confirmed";
       if(reservation.state==="HOLD"&&reservation.holdExpiresAt<=now()) return "mark_reservation_lost";
