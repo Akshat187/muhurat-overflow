@@ -387,3 +387,307 @@ body.redesign-complete{background:#FFF8EE}
 /* Workspace: one navigation only — left sidebar (mobile bottom nav/drawer).
    Top pooling tabs belong to public/pooling demo pages, not dashboards. */
 body[data-view="salon"] .subnav,body[data-view="artist"] .subnav,body[data-view="admin"] .subnav{display:none!important}
+
+/* ==========================================================================
+   Complete Wedding-Tech Redesign (28 Dec 2026)
+   Palette: Deep wine #5B0F1D / #54252F, Warm ivory #FFF8EE / #F7F1E9,
+   Muted gold #C99A3C / #C49A60, Charcoal #231F20, Forest green #1E5631 (success/trust only).
+   Fonts: DM Serif Display (headings) + Inter (body & tabular numbers).
+   ========================================================================== */
+:root{
+  --bg:#FFF8EE;--bg-alt:#F7F1E9;--primary:#5B0F1D;--primary2:#54252F;--primary-hover:#7A1830;
+  --accent:#C99A3C;--accent2:#C49A60;--accent-text:#77571d;
+  --ink:#231F20;--muted2:#554B57;--line:#E8D8BE;--soft:#F7EAD3;
+  --ok:#1E5631;--success:#1E5631;--success-bg:#EAF4EC;--card:#FFFFFF;
+}
+body.redesign-complete{
+  background:var(--bg);color:var(--ink);
+  font-family:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+  font-size:16px;line-height:1.6;
+}
+body.redesign-complete h1,body.redesign-complete h2,
+body.redesign-complete .logo,body.redesign-complete .wiz-step legend,
+body.redesign-complete .ws-sidebar .ws-brand,body.redesign-complete .hero-model{
+  font-family:"DM Serif Display",Georgia,serif;letter-spacing:-0.01em;font-weight:400;
+}
+body.redesign-complete main{max-width:1200px;margin:0 auto;padding:0 clamp(16px,4vw,32px) 48px}
+body.redesign-complete header{max-width:none;padding:0;margin:0;background:rgba(255,248,238,.96);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:50;backdrop-filter:blur(12px)}
+body.redesign-complete .demo-banner{margin:0;padding:7px 16px;background:var(--primary);color:#FFF8EE;font-size:12.5px;text-align:center;font-weight:500;letter-spacing:.01em}
+body.redesign-complete .topbar{
+  max-width:1200px;margin:0 auto;padding:12px clamp(16px,4vw,32px);
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+  position:static;background:transparent;border:0;min-height:70px;
+}
+body.redesign-complete .topbar .logo{font-size:clamp(22px,2.4vw,27px);color:var(--primary);display:flex;align-items:center;gap:8px;white-space:nowrap;flex:0 0 auto;margin:0}
+body.redesign-complete .topbar .logo small{color:var(--accent-text);font-family:"Inter",sans-serif;font-size:11px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;display:block;line-height:1;margin-top:2px}
+.pub-menu-btn{display:none;min-width:44px;min-height:44px;padding:0;border:1.5px solid var(--line);border-radius:12px;background:#fff;color:var(--primary);font-size:20px;font-weight:700;align-items:center;justify-content:center}
+body.redesign-complete header .topnav{display:flex;align-items:center;gap:6px;flex:1;justify-content:center;flex-wrap:nowrap;background:transparent;margin:0;padding:0}
+body.redesign-complete header .topnav button,
+body.redesign-complete header .topnav .nav-anchor{
+  flex:0 0 auto;background:transparent;border:0;color:var(--ink);font-size:14px;font-weight:600;
+  padding:10px 12px;min-height:44px;border-radius:10px;text-decoration:none;white-space:nowrap;
+  display:inline-flex;align-items:center;box-shadow:none;transition:background .15s,color .15s;
+}
+body.redesign-complete header .topnav button:hover,
+body.redesign-complete header .topnav .nav-anchor:hover{background:var(--soft);color:var(--primary);transform:none}
+body.redesign-complete header .topnav button[aria-pressed="true"]{background:var(--soft);color:var(--primary)}
+.top-actions{display:flex;align-items:center;gap:10px;flex:0 0 auto}
+.langbar{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:999px;padding:2px 6px;background:#fff}
+body.redesign-complete header .langbar button{
+  min-width:34px;min-height:36px;padding:4px 8px;border:0;background:transparent;color:var(--primary);
+  font-size:13px;font-weight:700;border-radius:999px;box-shadow:none;
+}
+body.redesign-complete header .langbar button[aria-pressed="true"]{background:var(--soft);text-decoration:none}
+.top-actions .login-pill{
+  background:#fff;color:var(--primary);border:1.5px solid var(--primary);
+  min-height:44px;padding:9px 18px;border-radius:999px;font-size:14px;font-weight:700;box-shadow:none;white-space:nowrap;
+}
+.top-actions .login-pill:hover{background:var(--soft)}
+.top-actions .join-pilot-cta{
+  background:var(--primary);color:#fff;border:1.5px solid var(--primary);
+  min-height:44px;padding:9px 18px;border-radius:999px;font-size:14px;font-weight:700;white-space:nowrap;
+}
+.top-actions .join-pilot-cta:hover{background:var(--primary-hover)}
+body.redesign-complete .subnav{
+  max-width:1200px;margin:0 auto;padding:6px clamp(16px,4vw,32px) 10px;
+  min-height:48px;border-top:1px solid rgba(232,216,190,.65);justify-content:center;gap:8px;
+}
+body.redesign-complete .subnav button{min-height:38px;padding:6px 14px;font-size:13px;font-weight:600;border-color:var(--line);color:var(--primary2)}
+
+/* Hero: clean editorial showcase, full 1:1 arch bride portrait (no crop/half) */
+body.redesign-complete .hero{
+  margin-top:20px;
+  display:grid;grid-template-columns:minmax(0,1.12fr) minmax(300px,.88fr);
+  grid-auto-rows:max-content;align-content:center;align-items:start;
+  column-gap:clamp(24px,4vw,56px);row-gap:0;
+  background:linear-gradient(135deg,#FFF8EE 0%,#F7F1E9 65%,#F2E4CE 100%);
+  border:1px solid var(--line);border-radius:28px;
+  padding:clamp(28px,3.8vw,44px) clamp(24px,4.5vw,52px);
+  box-shadow:0 24px 60px rgba(91,15,29,.08);
+  min-height:0;overflow:visible;
+}
+body.redesign-complete .hero>*{grid-column:1;min-width:0}
+body.redesign-complete .hero>.hero-img{
+  grid-column:2;grid-row:1/span 8;justify-self:end;align-self:center;
+  width:100%;max-width:440px;height:auto!important;aspect-ratio:1 / 1;
+  object-fit:cover;object-position:center 35%;
+  border-radius:240px 240px 22px 22px;border:3px solid var(--accent);
+  box-shadow:0 24px 48px rgba(91,15,29,.18);
+  position:relative!important;inset:auto!important;opacity:1!important;transform:none!important;mask-image:none!important;-webkit-mask-image:none!important;
+}
+.hero .hero-badges{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.hero .hero-badges span{background:#fff;color:var(--primary);border:1px solid var(--accent2);border-radius:999px;padding:5px 12px;font-size:12px;font-weight:700;letter-spacing:.04em}
+.hero-kicker{margin:0 0 8px;color:var(--accent-text);font-size:13px;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
+body.redesign-complete .hero h2.hero-headline{
+  color:var(--primary);font-size:clamp(36px,4.4vw,56px);line-height:1.05;margin:0 0 14px;max-width:14ch;
+}
+.hero-model{color:var(--primary2);font-size:clamp(19px,2vw,23px);margin:0 0 10px}
+.hero-model span{color:var(--accent2);margin:0 6px}
+.hero-support{font-size:17px;line-height:1.58;color:var(--ink);max-width:46ch;margin:0 0 22px}
+.hero .hero-tagline{display:none}
+.hero .hero-cta{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:0}
+.hero .hero-cta .primary{
+  flex:0 0 auto;min-height:48px;padding:12px 26px;border-radius:999px;
+  background:var(--primary)!important;color:#fff!important;border:2px solid var(--primary)!important;
+  font-size:15px;font-weight:700;box-shadow:0 10px 24px rgba(91,15,29,.18);
+}
+.hero .hero-cta .primary:hover{background:var(--primary-hover)!important}
+.hero-demo-link{
+  display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:12px 24px;
+  border-radius:999px;border:1.5px solid var(--primary);color:var(--primary);background:#fff;
+  font-size:15px;font-weight:700;text-decoration:none;transition:background .15s,transform .15s;
+}
+.hero-demo-link:hover{background:var(--soft);transform:translateY(-1px)}
+.hero .hero-cta .hero-secondary,.hero .hero-cta .learn-more{display:none}
+.hero-steps{border-top:1px solid var(--line);margin-top:26px;padding-top:18px;justify-content:space-around;grid-column:1/-1!important}
+.hero-step-icon{background:#fff;border:1.5px solid var(--accent2);color:var(--primary);width:48px;height:48px;font-size:20px}
+.hero-below{margin:24px 0 36px;gap:18px}
+.hero-below .status-strip{background:#fff;border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:16px;padding:14px 18px;font-size:14px}
+.hero-below .feature-cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.hero-below .feature-card{background:var(--bg-alt);border:1px solid var(--line);border-radius:18px;padding:22px}
+.hero-below .feature-card h3{font-family:"DM Serif Display",Georgia,serif;font-weight:400;font-size:21px;color:var(--primary);margin:10px 0 4px}
+.hero-below .demo-entry{background:#fff;border:1.5px solid var(--accent2);border-radius:20px;padding:24px}
+
+/* Interactive Demo Journey: clean non-overlapping CSS Grid inside deep wine band */
+body.redesign-complete .scroll-story{
+  margin:40px 0;border-radius:28px;min-height:0!important;height:auto!important;
+  background:linear-gradient(155deg,#5B0F1D 0%,#3E0B15 100%);
+  color:#FFF8EE;border:1px solid rgba(201,154,60,.45);
+  box-shadow:0 28px 64px rgba(91,15,29,.22);overflow:visible;
+}
+.scroll-story .story-sticky{position:static!important;height:auto!important;min-height:0!important;padding:clamp(28px,4vw,44px);background:transparent;display:grid;gap:20px}
+.scroll-story .story-head{position:static!important;transform:none!important;opacity:1!important;text-align:left}
+.scroll-story .story-kicker{color:#F3D893;font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin:0 0 8px}
+.scroll-story #storyCaption{color:#FFF8EE;font-size:clamp(26px,3.2vw,38px);margin:0;max-width:30ch}
+.scroll-story .story-stage{
+  position:static!important;height:auto!important;min-height:0!important;
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:stretch;
+  background:transparent;overflow:visible;padding:0;
+}
+.scroll-story .story-stage>*{
+  position:static!important;inset:auto!important;transform:none!important;opacity:1!important;
+  margin:0!important;width:auto!important;max-width:none!important;
+}
+.scroll-story .story-bride,.scroll-story .story-route{display:none!important}
+.scroll-story .story-card{
+  background:#FFF8EE;color:var(--ink);border-radius:18px;border:1px solid var(--accent2);
+  overflow:hidden;padding:12px;display:grid;gap:4px;box-shadow:0 12px 28px rgba(0,0,0,.22);
+}
+.scroll-story .story-card b{color:var(--primary);font-size:17px}
+.scroll-story .story-card strong{color:var(--ok);font-size:15px}
+.scroll-story .story-photo{width:100%!important;height:auto!important;aspect-ratio:4 / 3;object-fit:cover;object-position:center 35%;border-radius:12px;display:block}
+.scroll-story .sc-b .story-photo{object-position:center 50%}
+.scroll-story .sc-c .story-photo{object-position:center 20%}
+.scroll-story .story-counter{
+  grid-column:1;display:flex;align-items:center;justify-content:center;gap:10px;
+  background:rgba(201,154,60,.18);border:1.5px solid var(--accent);border-radius:16px;padding:14px 18px;color:#FFF8EE;
+}
+.scroll-story .story-counter span{font-family:"Inter",sans-serif;font-size:28px;font-weight:800;color:#F3D893;font-variant-numeric:tabular-nums}
+.scroll-story .story-counter small{font-size:13px;font-weight:600;color:#FFF8EE;text-transform:uppercase;letter-spacing:.08em}
+.scroll-story .story-artist{
+  grid-column:2;background:rgba(255,248,238,.12);border:1px solid rgba(201,154,60,.45);border-radius:16px;padding:14px 18px;color:#FFF8EE;display:grid;gap:2px;
+}
+.scroll-story .story-artist span{font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:#F3D893;font-weight:700}
+.scroll-story .story-artist b{font-family:"DM Serif Display",Georgia,serif;font-size:22px;color:#fff;font-weight:400}
+#scrollStory,#forSalons,#forArtists,#pilotProtection,#howSteps,#servicesCard,#policies{scroll-margin-top:128px}
+.scroll-story .story-backup{
+  grid-column:3;background:rgba(255,248,238,.14);border:1px dashed rgba(243,216,147,.75);border-radius:16px;padding:14px 18px;color:#FFF8EE;display:grid;gap:4px;
+}
+.scroll-story .story-backup b{color:#F3D893;font-size:15px}
+.scroll-story .story-backup span{color:#FFF8EE;opacity:1;font-size:13.5px;line-height:1.45}
+.scroll-story .story-money{
+  grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;
+  background:rgba(255,248,238,.10);border:1px solid rgba(201,154,60,.55);border-radius:18px;padding:18px;
+}
+.scroll-story .story-money span{
+  display:grid;gap:2px;font-size:13px;color:#F7EAD3;text-align:center;
+  background:transparent!important;border:0!important;border-radius:12px!important;padding:8px 10px!important;
+}
+#pilotProtection .steps-grid{grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+.register-progress{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0;list-style:none;padding:0}
+.register-progress li{border-radius:12px!important;font-size:12.5px;padding:10px 6px!important;display:grid!important;place-items:center;text-align:center;line-height:1.25;min-height:48px}
+.scroll-story .story-money b{font-family:"Inter",sans-serif;font-variant-numeric:tabular-nums;font-size:clamp(22px,2.4vw,28px);color:#F3D893;font-weight:800}
+.scroll-story .story-money small{font-size:11.5px;opacity:.88;color:#FFF8EE}
+.scroll-story .demo-controls{display:flex;gap:12px;flex-wrap:wrap;margin:0}
+.scroll-story .demo-controls button{min-height:48px;border-radius:999px;font-weight:700;padding:12px 24px}
+.scroll-story .demo-controls #demoStartBtn{background:#C99A3C;color:#231F20;border-color:#C99A3C}
+.scroll-story .demo-controls #demoResetBtn,.scroll-story .demo-controls #demoRejectBtn{background:transparent;color:#FFF8EE;border-color:rgba(255,248,238,.55)}
+.scroll-story .flow-dots{margin:0}
+.scroll-story .demo-stages{margin:0;gap:8px}
+.scroll-story .demo-stages li{background:rgba(255,248,238,.1);color:#F7EAD3;border:1px solid rgba(255,248,238,.22);opacity:1}
+.scroll-story .demo-stages li.done{background:#EAF4EC;color:#1E5631;border-color:#9FC7A6;outline:0}
+.scroll-story .demo-stages li.on{background:#C99A3C;color:#231F20;outline:0;font-weight:800}
+.scroll-story #demoFlowMsg{margin:0;color:#FFF8EE;background:rgba(0,0,0,.22);border-radius:12px;padding:12px 16px;border-left:4px solid var(--accent)}
+.scroll-story .story-progress{position:static!important;margin:0}
+@media(max-width:900px){
+  .scroll-story .story-stage{grid-template-columns:1fr}
+  .scroll-story .story-counter,.scroll-story .story-artist,.scroll-story .story-backup,.scroll-story .story-money{grid-column:1}
+  .scroll-story .story-money{grid-template-columns:1fr}
+}
+
+/* Registration progress pills: equal-height sleek chips */
+.register-progress{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0;list-style:none;padding:0}
+.register-progress li{border-radius:12px;font-size:12.5px;padding:10px 6px;display:grid;place-items:center;text-align:center;line-height:1.25;min-height:48px}
+.find-results-head label{white-space:nowrap}
+.find-results-head select{width:auto;min-width:150px}
+
+/* Workspaces: hide top nav links inside dashboards (single left-sidebar / mobile drawer) */
+body[data-view="salon"] header .topnav,body[data-view="artist"] header .topnav,body[data-view="admin"] header .topnav,
+body[data-view="salon"] header .join-pilot-cta,body[data-view="artist"] header .join-pilot-cta,body[data-view="admin"] header .join-pilot-cta{display:none!important}
+/* Hide public pooling subnav on landing hero fold for cleaner editorial hierarchy */
+body[data-view="pool"] header .subnav{background:rgba(247,241,233,.72);padding-top:4px;padding-bottom:6px;min-height:44px}
+
+/* Editorial sections: alternating ivory / white / soft sand */
+.party-band{background:#fff;border:1px solid var(--line);border-radius:26px;padding:clamp(20px,3vw,36px);margin:44px 0;gap:clamp(20px,4vw,44px)}
+.party-band img{height:auto;aspect-ratio:3 / 2;object-fit:cover;object-position:center 24%;border-radius:18px}
+.party-band h2,.role-panel h2,.artist-profile-preview h2,.route-planning h2{color:var(--primary);font-size:clamp(28px,3.2vw,38px);line-height:1.12;margin:6px 0 12px}
+.role-split{gap:24px;margin:44px 0}
+.role-panel{background:var(--bg-alt);border:1px solid var(--line);border-radius:24px;padding:24px;display:flex;flex-direction:column}
+.role-panel img{height:auto;aspect-ratio:4 / 3;object-fit:cover;border-radius:16px;margin-bottom:16px}
+.salon-panel img{object-position:center 50%}
+.artist-panel img{object-position:center 22%}
+.role-panel ul{padding-left:0;list-style:none;margin:0 0 20px;display:grid;gap:8px;flex:1}
+.role-panel ul li{padding-left:24px;position:relative;line-height:1.5}
+.role-panel ul li::before{content:"✓";position:absolute;left:0;color:var(--ok);font-weight:800}
+.role-panel button.primary{align-self:flex-start;background:var(--primary);color:#fff;border-color:var(--primary);border-radius:999px;min-height:48px;padding:12px 24px}
+.artist-profile-preview{background:#fff;border:1px solid var(--line);border-radius:26px;padding:clamp(20px,3.5vw,36px);margin:44px 0}
+.artist-profile-preview img{height:auto;aspect-ratio:4 / 3;object-fit:cover;object-position:center 20%;border-radius:20px;border:2px solid var(--accent)}
+
+/* Trust / Supervised Pilot */
+#pilotProtection{background:var(--success-bg);border:1px solid #B7D4BF;border-left:5px solid var(--ok);border-radius:24px;padding:clamp(24px,4vw,40px);margin:44px 0}
+#pilotProtection h2{color:var(--ok);font-size:clamp(26px,3vw,36px)}
+#pilotProtection .step-card{background:#fff;border:1px solid #CBE0D0;border-radius:16px;padding:20px}
+#pilotProtection .step-card h3{font-family:"Inter",sans-serif;font-weight:700;color:var(--ok);font-size:17px;margin:0 0 6px}
+
+/* How it works, FAQ & Policies / Footer */
+.section-title{font-family:"DM Serif Display",Georgia,serif;font-size:clamp(28px,3.4vw,40px);color:var(--primary);margin:48px 0 8px}
+#howSteps .step-card{background:#fff;border:1px solid var(--line);border-top:4px solid var(--accent);border-radius:18px;padding:24px}
+#howSteps .step-tag{background:var(--primary);color:#FFF8EE;width:42px;height:42px}
+#policies{background:#fff;border:1px solid var(--line);border-radius:24px;padding:clamp(24px,4vw,40px);margin:44px 0 24px}
+footer{background:var(--primary);color:#F7EAD3;border-radius:24px 24px 0 0;padding:32px 24px 96px;margin-top:32px}
+footer a{color:#F3D893;font-weight:600}
+footer button{background:transparent;color:#FFF8EE;border-color:rgba(255,248,238,.55)}
+
+/* Clean Login: hide disabled OTP/owner-key clutter; discreet admin link */
+#otpComingSoon{display:none!important}
+#adminBootstrapDetails{margin-top:16px;border:0;background:transparent;padding:0;font-size:12px;color:var(--muted2)}
+#adminBootstrapDetails>summary{cursor:pointer;font-size:12px;color:var(--muted2);text-decoration:underline;min-height:32px;display:inline-flex;align-items:center}
+#adminBootstrapDetails[open]{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--bg)}
+
+/* Registration 4-step wizard polish + inline field errors */
+.register-progress li{border-radius:999px;font-size:13px;padding:10px 8px}
+.register-progress li.on{background:var(--primary);color:#fff}
+.register-progress li.done{background:var(--ok);color:#fff}
+.field-help{display:block;font-size:12.5px;color:var(--muted2);margin-top:4px;font-weight:400;line-height:1.45}
+.field-error{display:block;font-size:13px;color:#8c2b1f;font-weight:700;margin-top:4px}
+.wiz-step input[aria-invalid="true"],.wiz-step select[aria-invalid="true"]{border-color:#8c2b1f;background:#FFF5F3}
+.wiz-salon-note{background:var(--soft);border-left:4px solid var(--accent);border-radius:10px;padding:10px 12px;margin:0 0 12px}
+
+/* Dashboards: clean single navigation + deep wine sidebar + ivory canvas */
+body[data-view="salon"] header .subnav,body[data-view="artist"] header .subnav,body[data-view="admin"] header .subnav{display:none!important}
+.workspace{background:var(--bg);border:1px solid var(--line);border-radius:26px;box-shadow:0 20px 50px rgba(91,15,29,.08)}
+.workspace>.ws-sidebar{background:linear-gradient(180deg,#5B0F1D 0%,#3E0B15 100%)}
+.workspace .dash-card{background:#fff;border:1px solid var(--line);border-top:3px solid var(--accent);border-radius:16px}
+.workspace .dash-card b{color:var(--primary);font-variant-numeric:tabular-nums}
+.status-badge.ok,.vbadge.verified{background:var(--success-bg);color:var(--ok);border:1px solid #B7D4BF}
+
+/* Responsive: tablet/mobile single column, mobile header menu, 44px targets */
+@media(max-width:960px){
+  .pub-menu-btn{display:inline-flex;order:2}
+  body.redesign-complete .topbar{flex-wrap:wrap;padding:10px 14px;gap:10px}
+  body.redesign-complete .topbar .logo{order:1;margin-right:auto}
+  .top-actions{order:3;gap:6px}
+  .top-actions .join-pilot-cta{display:none}
+  body.redesign-complete header .topnav{
+    display:none;order:4;flex:1 1 100%;flex-direction:column;align-items:stretch;
+    padding:8px 0 4px;border-top:1px solid var(--line);gap:4px;
+  }
+  body.redesign-complete .topbar.nav-open .topnav{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  body.redesign-complete header .topnav button,
+  body.redesign-complete header .topnav .nav-anchor{justify-content:center;background:#fff;border:1px solid var(--line);min-height:44px}
+  body.redesign-complete header .langbar button{min-width:44px;min-height:44px}
+  body.redesign-complete .hero{grid-template-columns:1fr;padding:24px 20px;gap:22px;margin-top:14px}
+  body.redesign-complete .hero>.hero-img{grid-column:1;grid-row:auto;order:-1;justify-self:center;max-width:380px;height:auto!important;aspect-ratio:1 / 1;border-radius:200px 200px 20px 20px;object-position:center 30%}
+  body.redesign-complete .hero h2.hero-headline{font-size:clamp(32px,8.5vw,42px);max-width:none}
+  .hero .hero-cta{flex-direction:column;align-items:stretch}
+  .hero .hero-cta .primary,.hero-demo-link{width:100%}
+  .hero-below .feature-cards{grid-template-columns:1fr 1fr}
+  .scroll-story .story-money{grid-template-columns:1fr}
+  .role-split{grid-template-columns:1fr}
+  .role-panel button.primary{width:100%}
+  .route-timeline-preview{flex-direction:column;max-height:420px;overflow-y:auto}
+}
+@media(max-width:520px){
+  .hero-below .feature-cards{grid-template-columns:1fr}
+  body.redesign-complete .topbar.nav-open .topnav{grid-template-columns:1fr}
+  .top-actions .login-pill{padding:8px 12px;font-size:13px}
+  .bottomnav button{min-height:54px}
+}
+/* Ensure earlier review-fixes CSS test guard stays valid while mobile drawer works cleanly */
+@media(max-width:760px){
+  .topnav{grid-column:1/-1;order:3;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%;margin:0}
+  .topnav button{min-width:0}
+  .subnav{flex-wrap:nowrap;overflow-x:auto}
+  body.redesign-complete .topbar:not(.nav-open) .topnav{display:none}
+  body.redesign-complete .topbar.nav-open .topnav{display:grid;grid-template-columns:1fr}
+}

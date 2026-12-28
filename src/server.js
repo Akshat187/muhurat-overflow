@@ -8,7 +8,7 @@ import { RuleError } from "./rules.js";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)), "..", "public");
 const api = createApi();
-const CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://sentineltrace.4.188.117.135.sslip.io https://checkout.razorpay.com; frame-src https://www.google.com https://maps.google.com https://api.razorpay.com https://checkout.razorpay.com; connect-src 'self' https://www.google.com https://sentineltrace.4.188.117.135.sslip.io https://api.razorpay.com https://lumberjack.razorpay.com; object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' https://sentineltrace.4.188.117.135.sslip.io https://checkout.razorpay.com; frame-src https://www.google.com https://maps.google.com https://api.razorpay.com https://checkout.razorpay.com; connect-src 'self' https://www.google.com https://sentineltrace.4.188.117.135.sslip.io https://api.razorpay.com https://lumberjack.razorpay.com; object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",

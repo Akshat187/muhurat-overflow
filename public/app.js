@@ -1257,7 +1257,8 @@ $("#joinForm").onsubmit = async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const body = Object.fromEntries(["shopName", "ownerName", "area", "phone", "type", "workType", "proofLink"].map((k) => [k, f.get(k)]));
-  body.dayRate = Number(f.get("dayRate"));
+  const rawRate = String(f.get("dayRate") ?? "").trim();
+  body.dayRate = rawRate === "" ? null : Number(rawRate);
   try {
     const r = await withBusy($("#joinBtn"), t().joining, () => api("/api/vendors", body));
     render(r.state); setMsg(t().joined); e.target.reset();
@@ -1580,7 +1581,8 @@ $("#recoverAdminBtn") && ($("#recoverAdminBtn").onclick = async (e) => {
 $("#registerForm").onsubmit = async (e) => {
   e.preventDefault(); const f = new FormData(e.target);
   const body = Object.fromEntries(["role", "name", "email", "phone", "area", "shopName", "proofLink", "password"].map((k) => [k, f.get(k)])); body.whatsappOptIn = f.get("whatsappOptIn") === "on";
-  body.dayRate = Number(f.get("dayRate"));
+  const rawRate = String(f.get("dayRate") ?? "").trim();
+  body.dayRate = rawRate === "" ? null : Number(rawRate);
   body.artistProfile = { category: f.get("artistCategory"), experienceYears: Number(f.get("experienceYears"))||null, guestMinutes: Number(f.get("guestMinutes"))||null, bridalMinutes: Number(f.get("bridalMinutes"))||null, guestsPerHour: Number(f.get("guestsPerHour"))||null, maxGuestsPerDay: Number(f.get("maxGuestsPerDay"))||null, teamSize: Number(f.get("teamSize"))||null, perGuestPrice: Number(f.get("perGuestPrice"))||null, bridalPrice: Number(f.get("bridalPrice"))||null, areas: f.get("areasCovered"), languages: f.get("languages"), specialisations: f.get("specialisations") };
   const btn = e.target.querySelector("button[type=submit], button");
   try { await withBusy(btn, t().creatingAccount, async () => {
