@@ -19,7 +19,7 @@
 <div id="appSkeleton" class="app-skeleton" aria-hidden="true"><div class="sk-hero"><i></i><i></i><i></i></div><div class="sk-grid"><i></i><i></i><i></i><i></i></div></div>
 <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 <header>
-  <p class="demo-banner" role="status"><span class="banner-full" data-i18n="demoBanner">Supervised pilot-ready workflow · Live AWS backend · demo data labelled · OTP and real payments disabled until owner setup</span><span class="banner-short" data-i18n="demoBannerShort">Supervised pilot · demo labelled · OTP/real payments disabled</span></p>
+  <p class="demo-banner" role="status"><span class="banner-full" data-i18n="demoBanner">Supervised pilot-ready workflow · checking backend status · demo data labelled · OTP and real payments disabled until owner setup</span><span class="banner-short" data-i18n="demoBannerShort">Supervised pilot · checking backend · demo labelled</span></p>
   <p class="offline-banner" id="offlineBanner" role="alert" hidden><span data-i18n="offlineBanner"></span> <button type="button" id="retryBtn" data-i18n="retry"></button></p>
   <p class="demo-account-banner" id="demoAccountBanner" role="status" hidden><span id="demoAccountText"></span> <button type="button" id="exitDemoBtn" data-i18n="exitDemo"></button> <button type="button" id="demoRegisterBtn" class="primary" data-i18n="registerRealAccount"></button></p>
   <div class="topbar">
@@ -79,6 +79,7 @@
   <section class="hero-below" aria-label="Pilot status and demo">
     <section class="status-strip" aria-label="Live now and pending owner setup">
       <p><b data-i18n="supervisedPilot">Supervised pilot-ready workflow — not general production yet</b></p>
+      <p class="status-offline-note" role="status">Offline / preview demo mode: live backend is unreachable from this browser. Showing labelled sample data only.</p>
       <div><span class="status-badge ok" data-i18n="statusLiveTitle">Live now</span><span data-i18n="statusLiveText">Pool, backup artist, fee approval, real Salon/Artist accounts and labelled demo</span></div>
       <div><span class="status-badge pending" data-i18n="statusPendingTitle">Pending owner setup</span><span data-i18n="statusPendingText">OTP delivery, Razorpay gateway/real settlement and WhatsApp auto-send are disabled until owner keys/setup</span></div>
     </section>

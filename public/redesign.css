@@ -731,12 +731,19 @@ button.primary:hover,
 }
 .subnav button[data-judge-demo]:hover{background:#F7EAD3!important;color:#5B0F1D!important}
 footer .footer-demo button,footer button[data-judge-demo-footer]{
-  color:#FFF8EE!important;border:1.5px solid rgba(243,216,147,.8)!important;
-  background:rgba(255,248,238,.08)!important;border-radius:999px;padding:10px 20px;min-height:44px;
-  text-decoration:none!important;font-weight:700;
+  background:#FFF8EE!important;color:#5B0F1D!important;
+  border:2px solid #C99A3C!important;border-radius:999px;padding:10px 22px;min-height:44px;
+  font-size:14px;font-weight:700;text-decoration:none!important;opacity:1!important;box-shadow:none!important;
 }
-footer .footer-demo button:hover{background:rgba(255,248,238,.18)!important;color:#FFF8EE!important}
+footer .footer-demo button:hover,footer button[data-judge-demo-footer]:hover{
+  background:#F7EAD3!important;color:#5B0F1D!important;border-color:#F3D893!important;
+}
+footer .footer-demo button:focus-visible,footer button[data-judge-demo-footer]:focus-visible{
+  outline:3px solid #F3D893!important;outline-offset:3px!important;
+}
 footer a{color:#F3D893!important}
+.status-offline-note{display:none;margin:8px 0 0;padding:8px 12px;background:#FFF3D6;color:#5C3A00;border:1px solid #D9A441;border-radius:10px;font-size:13.5px;font-weight:700}
+body.offline-demo .status-offline-note{display:block}
 body.offline-demo .demo-banner{background:#5C3A00!important;color:#FFF8EE!important}
 body.redesign-complete .demo-account-banner{
   background:#1E5631!important;color:#FFF8EE!important;margin:0;border-radius:0;
