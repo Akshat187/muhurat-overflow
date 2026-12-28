@@ -657,7 +657,7 @@ function renderOtpVisibility(state) {
   const section = $("#otpSection"), soon = $("#otpComingSoon");
   if (section) section.hidden = !configured;
   if (soon) {
-    soon.hidden = configured;
+    soon.hidden = true; // disabled OTP is not shown publicly; section appears only when configured
     if (!configured) soon.innerHTML = `<span class="status-badge pending">OTP disabled</span> ${esc(otp.label || "OTP disabled — owner email/SMS keys pending; no OTP is sent yet. Please use password login.")}`;
   }
   const emailWrap = $("#otpEmailWrap"), phoneWrap = $("#otpPhoneWrap"), note = $("#otpChannelNote");
@@ -1333,7 +1333,7 @@ function showView(name, push = true) {
   // admin uses the same login page as everyone else.
   if (name === "auth-claim") {
     setAuthTab("login"); name = "auth";
-    const d = $("#adminBootstrapDetails"); if (d) d.open = true;
+    const d = $("#adminBootstrapDetails"); if (d) { d.hidden = false; d.open = true; }
     history.replaceState(null, "", "#auth");
   } else if (typeof name === "string" && name.startsWith("auth-")) { setAuthTab(name.slice(5)); name = "auth"; }
   view = ["pool", "vendor", "find", "how", "salon", "artist", "admin", "auth"].includes(name) ? name : "pool";
@@ -1425,9 +1425,9 @@ function renderFind(vendors) {
   lastFind = vendors;
   const svc = $("#findService")?.value || "party-makeup";
   const shown = vendors.filter((v) => (v.workType || "party-makeup") === svc && (!$("#verifiedOnly")?.checked || v.status === "approved"));
-  const findImgs=[["assets/salon-room.webp",736,515],["assets/party.webp",800,1000],["assets/artist-close.webp",736,560]];
+  const findImgs=[["assets/salon-room.webp",736,515],["assets/party.webp",800,1000],["assets/artist-close.webp",736,560],["assets/salon-a.webp",1000,750],["assets/bride-detail.webp",648,454],["assets/salon-artist.webp",940,604]];
   $("#findResults").innerHTML = shown.length ? shown.map((v,i) => `
-    <li class="salon-card"><img class="salon-photo" loading="lazy" width="${findImgs[i%3][1]}" height="${findImgs[i%3][2]}" src="${findImgs[i%3][0]}" alt="Salon, party makeup guests and makeup artist">
+    <li class="salon-card"><img class="salon-photo" loading="lazy" width="${findImgs[i%findImgs.length][1]}" height="${findImgs[i%findImgs.length][2]}" src="${findImgs[i%findImgs.length][0]}" alt="Salon, party makeup guests and makeup artist">
       <div class="vhead"><b>${esc(v.shopName)}</b>${badgeFor(v)}</div>
       <div class="price">${inr(v.dayRate)}${t().perDay}</div>
       <div class="vmeta">${esc(v.area)} · ${esc(v.type)} · ${esc(v.workType)}${v.distanceKm !== null && v.distanceKm !== undefined ? ` · ${esc(t().kmAway(v.distanceKm))}` : ""}<br>${esc(t().noReviews)}${pool && pool.area === v.area ? `<br>${esc(t().poolAvail(pool.counter, pool.threshold))}` : ""}</div>
@@ -1748,6 +1748,10 @@ function syncRegisterRole(role) {
   });
 }
 document.querySelectorAll("[data-register-role]").forEach((b) => b.onclick = () => syncRegisterRole(b.dataset.registerRole));
+// Day rate is the artist's own rate: required for artists, optional for salons.
+const syncDayRateRequired = () => { const r = $("#registerRole")?.value; const d = document.querySelector('#registerForm input[name="dayRate"]'); if (d) d.required = r === "artist"; };
+document.querySelectorAll("[data-register-role]").forEach((b) => b.addEventListener("click", syncDayRateRequired));
+syncDayRateRequired();
 document.querySelectorAll("[data-role-choice]").forEach((b) => b.onclick = () => {
   syncRegisterRole(b.dataset.roleChoice);
   document.querySelectorAll("[data-role-choice]").forEach((x) => {
