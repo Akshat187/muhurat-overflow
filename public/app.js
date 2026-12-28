@@ -82,7 +82,19 @@ const humanError = (e) => e?.kind === "session_expired" ? t().sessionExpiredText
   : e?.kind === "slow" ? t().slowNetwork : e?.kind === "backend" ? t().backendUnavailable
   : e?.kind === "invalid" ? t().invalidCredentials
   : /fetch|network|abort|unreachable|required for real/i.test(e?.message || "") ? t().humanError : (e?.message || t().humanError);
-function setOfflineDemo(on) { offlineDemo = on; const b = $("#offlineBanner"); if (b) b.hidden = !on; document.body.classList.toggle("offline-demo", on); }
+function setOfflineDemo(on) {
+  offlineDemo = on;
+  const b = $("#offlineBanner"); if (b) b.hidden = !on;
+  document.body.classList.toggle("offline-demo", on);
+  const full = document.querySelector(".demo-banner .banner-full");
+  const short = document.querySelector(".demo-banner .banner-short");
+  if (full) full.textContent = on
+    ? "Demo mode (offline / backend unreachable) · sample data only · OTP and real payments disabled"
+    : (t().demoBanner || "");
+  if (short) short.textContent = on
+    ? "Demo mode (offline) · sample data only"
+    : (t().demoBannerShort || "");
+}
 // Session-expiry draft safety: booking/payment inputs are kept only in this
 // browser tab (sessionStorage), restored after re-login, never auto-submitted.
 const DRAFT_KEY = "muhurat-form-draft";
@@ -204,9 +216,13 @@ const api = async (p, body, opts = {}, attempt = 0) => {
 const toast = (m) => {
   if (!m) return;
   const box = $("#toastRegion"); if (!box) return;
+  // Deduplicate identical messages and cap visible toasts to 2 so mobile UI stays unobstructed.
+  const existing = [...box.querySelectorAll(".toast")];
+  if (existing.some((x) => x.textContent === m)) return;
+  while (box.children.length >= 2) box.firstElementChild?.remove();
   const el = document.createElement("div"); el.className = "toast"; el.textContent = m;
   box.appendChild(el);
-  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 380); }, 3600);
+  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 380); }, 3200);
 };
 const setMsg = (m) => {
   const el = $("#msg"); el.textContent = m || "";

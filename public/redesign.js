@@ -451,7 +451,12 @@
       dash.dataset.roleMatch = !roleName || mine === roleName ? "1" : "0";
     });
     const profile = $('[data-bottom="profile"]');
-    if (profile && roleName) profile.textContent = roleName[0].toUpperCase() + roleName.slice(1);
+    if (profile && roleName) {
+      const icon = $(".bottom-icon", profile);
+      const label = roleName[0].toUpperCase() + roleName.slice(1);
+      profile.textContent = label;
+      if (icon) profile.prepend(icon);
+    }
     // If a workspace view is open that does not match the signed/demo role, go to correct one
     if (["salon", "artist", "admin"].includes(roleName)) {
       ["salon", "artist", "admin"].forEach(function (r) {
@@ -511,9 +516,17 @@
     enhance(); new MutationObserver(enhance).observe(results, { childList: true });
   }
 
-  // Artist today panel + admin ops panel (navigation to real sections)
+  // Artist today panel + admin ops panel (navigation to real sections).
+  // Static markup lives in index.html to avoid post-paint prepend CLS; wire clicks here.
   function addPanel(dashId, cls, title, items) {
-    const dash = document.getElementById(dashId); if (!dash || $("." + cls, dash)) return;
+    const dash = document.getElementById(dashId); if (!dash) return;
+    const existing = $("." + cls, dash);
+    if (existing) {
+      $$("button[data-scroll-target]", existing).forEach(function (b) {
+        b.onclick = () => document.getElementById(b.dataset.scrollTarget)?.scrollIntoView({ behavior: "smooth" });
+      });
+      return;
+    }
     const main = $(".ws-main", dash) || dash;
     const panel = document.createElement("section"); panel.className = cls;
     panel.innerHTML = "<h3>" + title + "</h3>";
@@ -523,7 +536,7 @@
       b.onclick = () => document.getElementById(target)?.scrollIntoView({ behavior: "smooth" });
       grid.appendChild(b);
     });
-    panel.appendChild(grid); main.prepend(panel);
+    panel.appendChild(grid); main.appendChild(panel);
   }
   addPanel("artistDash", "artist-today-panel", "Today first: next appointment, route stops, accept/reject",
     [["Today's route & stops", "artistRouteTimeline"], ["Accept / reject offer", "artistOffer"],
