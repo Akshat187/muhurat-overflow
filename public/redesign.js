@@ -154,13 +154,33 @@
   const regForm = $("#registerForm");
   if (regForm && !regForm.dataset.wizard) {
     regForm.dataset.wizard = "1";
+    const ARTIST_ONLY = new Set([
+      "artistCategory", "experienceYears", "languages", "specialisations",
+      "guestMinutes", "bridalMinutes", "guestsPerHour", "maxGuestsPerDay",
+      "teamSize", "perGuestPrice", "bridalPrice", "areasCovered",
+    ]);
+    const FIELD_HINTS = {
+      proofLink: "Link to your public Instagram page or Google Maps listing (must start with https://). Certificate not required.",
+      guestMinutes: "Average minutes you need for one party-makeup guest (used for route timing).",
+      bridalMinutes: "Average minutes for one full bridal look (used to check day capacity).",
+      guestsPerHour: "How many guests you or your team realistically complete in 1 hour.",
+      maxGuestsPerDay: "Maximum guests your team can take comfortably on one wedding date.",
+      teamSize: "Number of artists working together (1 = solo artist).",
+      areasCovered: "Hyderabad neighbourhoods you can travel to (e.g. Banjara Hills, Jubilee Hills, Madhapur).",
+      dayRate: "Full-day guarantee you want for a pooled route. Set by you — never prefilled.",
+    };
     const stepsDef = [
-      ["1 · Basic", ["name", "email", "phone", "area", "shopName"]],
-      ["2 · Profile & proof", ["proofLink", "artistCategory", "experienceYears", "languages", "specialisations", "whatsappOptIn"]],
-      ["3 · Capacity", ["guestMinutes", "bridalMinutes", "guestsPerHour", "maxGuestsPerDay", "teamSize", "areasCovered"]],
-      ["4 · Pricing & review", ["dayRate", "perGuestPrice", "bridalPrice", "password"]],
+      ["1 · Basic profile", ["name", "email", "phone", "area", "shopName"]],
+      ["2 · Experience & verification", ["proofLink", "artistCategory", "experienceYears", "languages", "specialisations", "whatsappOptIn"]],
+      ["3 · Availability, capacity & pricing", ["guestMinutes", "bridalMinutes", "guestsPerHour", "maxGuestsPerDay", "teamSize", "areasCovered", "dayRate", "perGuestPrice", "bridalPrice"]],
+      ["4 · Review & submit", ["password"]],
     ];
     const progress = $(".register-progress", regForm);
+    if (progress) {
+      ["1 Basic profile", "2 Experience & proof", "3 Capacity & pricing", "4 Review & submit"].forEach((txt, i) => {
+        if (progress.children[i]) progress.children[i].textContent = txt;
+      });
+    }
     const roleCards = $(".auth-role-cards", regForm);
     const roleSelect = $("#registerRole");
     const submitBtn = $('button[type="submit"]', regForm);
@@ -172,10 +192,30 @@
       fs.appendChild(legend);
       if (i === 0 && roleCards) fs.appendChild(roleCards);
       if (i === 0 && roleSelect) fs.appendChild(roleSelect);
+      if (i === 2) {
+        const salonNote = document.createElement("p");
+        salonNote.className = "hint wiz-salon-note";
+        salonNote.textContent = "As a salon, setting a day rate is optional — artist fees are set by each artist and split across salons in a pool.";
+        salonNote.hidden = true;
+        fs.appendChild(salonNote);
+      }
       names.forEach(function (name) {
         const input = regForm.elements[name];
         const label = input && input.closest("label");
-        if (label) fs.appendChild(label);
+        if (label) {
+          if (ARTIST_ONLY.has(name)) label.dataset.artistOnly = "1";
+          if (FIELD_HINTS[name] && !$(".field-help", label)) {
+            const help = document.createElement("small");
+            help.className = "hint field-help"; help.textContent = FIELD_HINTS[name];
+            label.appendChild(help);
+          }
+          if (!$(".field-error", label)) {
+            const fe = document.createElement("span");
+            fe.className = "field-error"; fe.setAttribute("role", "alert"); fe.hidden = true;
+            label.appendChild(fe);
+          }
+          fs.appendChild(label);
+        }
       });
       if (i === 3) {
         const review = document.createElement("div");
@@ -209,17 +249,49 @@
     $$(".pair", regForm).forEach((p) => { if (!p.children.length) p.remove(); });
     hintParas.forEach((p) => regForm.appendChild(p));
 
+    function syncWizardRole() {
+      const isArtist = (roleSelect?.value || "salon") === "artist";
+      $$("[data-artist-only='1']", regForm).forEach((label) => {
+        label.hidden = !isArtist;
+        $$("input,select,textarea", label).forEach((el) => { el.disabled = !isArtist; });
+      });
+      const dayRate = regForm.elements.dayRate;
+      if (dayRate) dayRate.required = isArtist;
+      const proof = regForm.elements.proofLink;
+      if (proof) proof.required = true;
+      const salonNote = $(".wiz-salon-note", regForm);
+      if (salonNote) salonNote.hidden = isArtist;
+    }
+    if (roleSelect) roleSelect.addEventListener("change", syncWizardRole);
+    $$("[data-register-role]", regForm).forEach((btn) => btn.addEventListener("click", () => setTimeout(syncWizardRole, 0)));
+    syncWizardRole();
+
+    function setFieldErr(el, text) {
+      const label = el?.closest("label");
+      const box = label && $(".field-error", label);
+      if (box) { box.textContent = text; box.hidden = !text; }
+      if (el) el.setAttribute("aria-invalid", text ? "true" : "false");
+    }
     function validateStep(i) {
       const fs = fieldsets[i], err = $(".wiz-error", fs);
-      const bad = $$("input,select,textarea", fs).find((el) =>
-        el.required && !el.disabled && (el.type === "checkbox" ? !el.checked : !String(el.value).trim()));
-      if (bad) {
-        err.textContent = "Please fill the required fields in this step first.";
-        bad.focus(); return false;
-      }
-      const email = regForm.elements.email;
-      if (i === 0 && email && email.value && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value)) {
-        err.textContent = "Please enter a valid email address."; email.focus(); return false;
+      const isArtist = (roleSelect?.value || "salon") === "artist";
+      let firstBad = null;
+      $$("input,select,textarea", fs).forEach((el) => {
+        if (el.disabled) { setFieldErr(el, ""); return; }
+        const val = String(el.value || "").trim();
+        let msgText = "";
+        if (el.required && (el.type === "checkbox" ? !el.checked : !val)) msgText = "This field is required.";
+        else if (el.name === "email" && val && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(val)) msgText = "Enter a valid email address.";
+        else if (el.name === "phone" && val && !/^[6-9]\d{9}$/.test(val.replace(/[\s-]/g, ""))) msgText = "Enter a valid 10-digit Indian mobile number.";
+        else if (el.name === "proofLink" && val && !/^https:\/\/[^.\s]+\.[^\s]+/i.test(val)) msgText = "Proof link must start with https:// (Instagram or Google Maps).";
+        else if (el.name === "dayRate" && (isArtist || val) && !(Number(val) > 0)) msgText = isArtist ? "Enter your own positive day rate (₹)." : "Leave blank or enter a positive amount.";
+        else if (el.name === "password" && val && val.length < 10) msgText = "Use at least 10 characters.";
+        setFieldErr(el, msgText);
+        if (msgText && !firstBad) firstBad = el;
+      });
+      if (firstBad) {
+        err.textContent = "Please fix the highlighted field(s) above before continuing.";
+        firstBad.focus(); return false;
       }
       err.textContent = ""; return true;
     }
@@ -227,13 +299,14 @@
       const review = $("#registerReview"); if (!review) return;
       const v = (n) => (regForm.elements[n]?.value || "").trim();
       const phone = v("phone");
+      const isArtist = v("role") === "artist";
       const rows = [
-        ["I am a", v("role") === "artist" ? "Freelance Artist" : "Salon"],
+        ["I am a", isArtist ? "Freelance Artist" : "Salon"],
         ["Name", v("name") || "—"], ["Email", v("email") || "—"],
         ["Mobile", phone ? "••••••" + phone.slice(-4) : "—"],
         ["Area", v("area") || "—"], ["Shop / artist name", v("shopName") || "—"],
-        ["Proof link", v("proofLink") || "Not given yet"],
-        ["Day rate (set by you)", v("dayRate") ? "₹" + v("dayRate") : "Not set"],
+        ["Proof link", v("proofLink") || "Required"],
+        ["Day rate (set by you)", v("dayRate") ? "₹" + v("dayRate") : (isArtist ? "Required" : "Optional for salon")],
       ];
       review.innerHTML = "<h3>Review before creating account</h3>" + rows.map(
         ([k, val]) => `<div><span>${k}</span><b></b></div>`).join("") +
@@ -241,16 +314,29 @@
       $$("b", review).forEach((b, i) => { b.textContent = rows[i][1]; });
     }
     function showStep(i) {
+      syncWizardRole();
       fieldsets.forEach((fs, j) => { fs.hidden = j !== i; });
       if (progress) [...progress.children].forEach((li, j) => {
         li.classList.toggle("on", j === i);
         li.classList.toggle("done", j < i);
       });
       if (i === 3) fillReview();
-      const first = $("input,select,textarea,button", fieldsets[i]);
+      const first = $("input:not([disabled]),select:not([disabled]),textarea:not([disabled]),button", fieldsets[i]);
       if (first) first.focus({ preventScroll: true });
     }
     showStep(0);
+  }
+
+  /* ---- Public mobile header menu ---- */
+  const pubMenuBtn = $("#pubMenuBtn"), topbar = $(".topbar");
+  if (pubMenuBtn && topbar) {
+    const closePubMenu = () => { topbar.classList.remove("nav-open"); pubMenuBtn.setAttribute("aria-expanded", "false"); };
+    pubMenuBtn.onclick = () => {
+      const open = topbar.classList.toggle("nav-open");
+      pubMenuBtn.setAttribute("aria-expanded", String(open));
+    };
+    $$("#pubNav a, #pubNav button").forEach((el) => el.addEventListener("click", closePubMenu));
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePubMenu(); });
   }
 
   /* ---- workspace shells: sidebar + next-action over real dashboards ---- */
@@ -365,7 +451,12 @@
       dash.dataset.roleMatch = !roleName || mine === roleName ? "1" : "0";
     });
     const profile = $('[data-bottom="profile"]');
-    if (profile && roleName) profile.textContent = roleName[0].toUpperCase() + roleName.slice(1);
+    if (profile && roleName) {
+      const icon = $(".bottom-icon", profile);
+      const label = roleName[0].toUpperCase() + roleName.slice(1);
+      profile.textContent = label;
+      if (icon) profile.prepend(icon);
+    }
     // If a workspace view is open that does not match the signed/demo role, go to correct one
     if (["salon", "artist", "admin"].includes(roleName)) {
       ["salon", "artist", "admin"].forEach(function (r) {
@@ -425,9 +516,17 @@
     enhance(); new MutationObserver(enhance).observe(results, { childList: true });
   }
 
-  // Artist today panel + admin ops panel (navigation to real sections)
+  // Artist today panel + admin ops panel (navigation to real sections).
+  // Static markup lives in index.html to avoid post-paint prepend CLS; wire clicks here.
   function addPanel(dashId, cls, title, items) {
-    const dash = document.getElementById(dashId); if (!dash || $("." + cls, dash)) return;
+    const dash = document.getElementById(dashId); if (!dash) return;
+    const existing = $("." + cls, dash);
+    if (existing) {
+      $$("button[data-scroll-target]", existing).forEach(function (b) {
+        b.onclick = () => document.getElementById(b.dataset.scrollTarget)?.scrollIntoView({ behavior: "smooth" });
+      });
+      return;
+    }
     const main = $(".ws-main", dash) || dash;
     const panel = document.createElement("section"); panel.className = cls;
     panel.innerHTML = "<h3>" + title + "</h3>";
@@ -437,7 +536,7 @@
       b.onclick = () => document.getElementById(target)?.scrollIntoView({ behavior: "smooth" });
       grid.appendChild(b);
     });
-    panel.appendChild(grid); main.prepend(panel);
+    panel.appendChild(grid); main.appendChild(panel);
   }
   addPanel("artistDash", "artist-today-panel", "Today first: next appointment, route stops, accept/reject",
     [["Today's route & stops", "artistRouteTimeline"], ["Accept / reject offer", "artistOffer"],

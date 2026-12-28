@@ -965,11 +965,13 @@ export function redactSnapshot(snapshot) {
   const scrubbed = scrubDeep(data);
   const cleanUsers = (scrubbed.users || []).map(([k, u]) => [k, { ...u, phone: u?.phone ? maskLast4(u.phone) : null, phoneMasked: u?.phoneMasked || maskLast4(u?.phone), password: null }]);
   const cleanVendors = (scrubbed.vendors || []).map(([k, v]) => [k, { ...v, phone: v?.phone ? maskLast4(v.phone) : "", phoneMasked: v?.phoneMasked || maskLast4(v?.phone), contactVault: v?.contactVault ? "[redacted]" : null }]);
+  const cleanWaitlist = (scrubbed.waitlist || []).map((w) => ({ ...w, name: w?.name ? "[redacted]" : null, phoneLast4: w?.phoneLast4 ? "••••" : null }));
   return JSON.stringify({
     ...scrubbed,
     redacted: true,
     users: cleanUsers,
     vendors: cleanVendors,
+    waitlist: cleanWaitlist,
     sessions: [],
     otps: [],
     rateLimits: {},
@@ -981,14 +983,35 @@ export function backupExport(store, actor, serializeStore, options = {}) {
   const rawSnapshot = serializeStore(store);
   const redacted = options.redact === true;
   const snapshot = redacted ? redactSnapshot(rawSnapshot) : rawSnapshot;
+  const maskEmail = (v) => { const s = String(v || ""); const i = s.indexOf("@"); return i > 0 ? `${s.slice(0, Math.min(2, i))}•••${s.slice(i)}` : (s ? "[redacted]" : ""); };
+  const rawWaitlist = Array.isArray(options.waitlistRows) ? options.waitlistRows : (Array.isArray(store.waitlist) ? store.waitlist : []);
+  // Waitlist rows live outside the DynamoDB snapshot manifest; include them
+  // safely in backup metadata (never phoneHash; redacted mode masks PII).
+  const waitlistRows = rawWaitlist.map((l) => {
+    const safe = {
+      id: l.id, categoryId: l.categoryId,
+      name: l.name || null, email: l.email || "",
+      phoneLast4: l.phoneLast4 || null,
+      area: l.area || null, preferredDate: l.preferredDate || null,
+      status: l.status || "NEW", createdAt: l.createdAt || null,
+      consentVersion: l.consentVersion || l.consent?.version || null,
+    };
+    return redacted ? {
+      ...safe,
+      name: safe.name ? "[redacted]" : null,
+      email: maskEmail(safe.email),
+      phoneLast4: safe.phoneLast4 ? "••••" : null,
+    } : safe;
+  });
   const backup = { format: redacted ? "muhurat-overflow-backup-redacted-v1" : "muhurat-overflow-backup-v1",
     redacted, exportedAt: new Date().toISOString(),
     exportedBy: actor.id, checksumSha256: sha(snapshot),
     counts: { users: store.users.size, vendors: store.vendors.size, pools: store.pools.size,
       payments: store.payments.length, payouts: store.payouts.length, refunds: store.refunds.length,
-      notifications: store.notifications.length, audit: store.audit.length, waitlist: (store.waitlist || []).length },
+      notifications: store.notifications.length, audit: store.audit.length, waitlist: waitlistRows.length },
+    waitlistExport: { included: true, outsideSnapshotManifest: true, count: waitlistRows.length, rows: waitlistRows },
     snapshot };
-  audit(store, actor, redacted ? "backup_exported_redacted" : "backup_exported", null, { checksum: backup.checksumSha256.slice(0, 12), redacted });
+  audit(store, actor, redacted ? "backup_exported_redacted" : "backup_exported", null, { checksum: backup.checksumSha256.slice(0, 12), redacted, waitlistCount: waitlistRows.length });
   return backup;
 }
 export function createIndependentBackup(store, serializeStore, now = new Date()) {
