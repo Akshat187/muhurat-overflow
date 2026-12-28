@@ -11,6 +11,7 @@ let selectedDashboardPoolId = ""; let userCoords = null;
 let currentUser = null;
 let demoRole = sessionStorage.getItem("muhurat-demo-role") || "";
 let offlineDemo = false;
+let backendStatus = "checking"; // "checking" | "live" | "offline"
 let authToken = localStorage.getItem("muhurat-auth-token") || "";
 const qLang = new URLSearchParams(location.search).get("lang");
 let lang = qLang === "hi" || qLang === "en" ? qLang : (localStorage.getItem("muhurat-lang") === "hi" ? "hi" : "en");
@@ -45,6 +46,7 @@ function applyLang(next) {
   document.documentElement.lang = lang;
   document.title = t().title;
   document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t()[el.dataset.i18n]; });
+  if (typeof syncTopBanner === "function") syncTopBanner();
   document.querySelectorAll("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
   updateDateHint(); renderRoles(); if (typeof renderDemoBanner === "function") renderDemoBanner();
   if (lastState) render(lastState);
@@ -82,7 +84,33 @@ const humanError = (e) => e?.kind === "session_expired" ? t().sessionExpiredText
   : e?.kind === "slow" ? t().slowNetwork : e?.kind === "backend" ? t().backendUnavailable
   : e?.kind === "invalid" ? t().invalidCredentials
   : /fetch|network|abort|unreachable|required for real/i.test(e?.message || "") ? t().humanError : (e?.message || t().humanError);
-function setOfflineDemo(on) { offlineDemo = on; const b = $("#offlineBanner"); if (b) b.hidden = !on; document.body.classList.toggle("offline-demo", on); }
+function syncTopBanner() {
+  const full = document.querySelector(".demo-banner .banner-full");
+  const short = document.querySelector(".demo-banner .banner-short");
+  const offline = backendStatus === "offline" || offlineDemo;
+  const checking = backendStatus === "checking" && !offline;
+  if (full) full.textContent = offline
+    ? (lang === "hi"
+      ? "डेमो मोड (ऑफ़लाइन / बैकएंड उपलब्ध नहीं) · केवल नमूना डेटा · OTP और असली भुगतान बंद"
+      : "Demo mode (offline / backend unreachable) · sample data only · OTP and real payments disabled")
+    : checking
+      ? (lang === "hi"
+        ? "सुपरवाइज़्ड पायलट · बैकएंड स्थिति जाँची जा रही है · डेमो डेटा लेबल्ड"
+        : "Supervised pilot-ready workflow · checking backend status · demo data labelled · OTP and real payments disabled until owner setup")
+      : (t().demoBanner || "");
+  if (short) short.textContent = offline
+    ? (lang === "hi" ? "डेमो मोड (ऑफ़लाइन) · केवल नमूना डेटा" : "Demo mode (offline) · sample data only")
+    : checking
+      ? (lang === "hi" ? "पायलट · बैकएंड जाँच रहे हैं" : "Supervised pilot · checking backend · demo labelled")
+      : (t().demoBannerShort || "");
+}
+function setOfflineDemo(on) {
+  offlineDemo = Boolean(on);
+  backendStatus = offlineDemo ? "offline" : "live";
+  const b = $("#offlineBanner"); if (b) b.hidden = !offlineDemo;
+  document.body.classList.toggle("offline-demo", offlineDemo);
+  syncTopBanner();
+}
 // Session-expiry draft safety: booking/payment inputs are kept only in this
 // browser tab (sessionStorage), restored after re-login, never auto-submitted.
 const DRAFT_KEY = "muhurat-form-draft";
@@ -204,9 +232,13 @@ const api = async (p, body, opts = {}, attempt = 0) => {
 const toast = (m) => {
   if (!m) return;
   const box = $("#toastRegion"); if (!box) return;
+  // Deduplicate identical messages and cap visible toasts to 2 so mobile UI stays unobstructed.
+  const existing = [...box.querySelectorAll(".toast")];
+  if (existing.some((x) => x.textContent === m)) return;
+  while (box.children.length >= 2) box.firstElementChild?.remove();
   const el = document.createElement("div"); el.className = "toast"; el.textContent = m;
   box.appendChild(el);
-  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 380); }, 3600);
+  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 380); }, 3200);
 };
 const setMsg = (m) => {
   const el = $("#msg"); el.textContent = m || "";
@@ -1183,7 +1215,11 @@ function render(state) {
     : "";
   bindFeeApproval();
 }
-async function refresh() { render(await api("/api/state")); }
+async function refresh() {
+  const next = await api("/api/state");
+  setOfflineDemo(Boolean(demoApi));
+  render(next);
+}
 async function seed() { render(await api("/api/seed", {})); setMsg(t().seeded); }
 $("#seedBtn").onclick = () => seed().catch((e) => setMsg("⚠ " + e.message));
 $("#resetBtn").onclick = async () => { render(await api("/api/reset", {})); setMsg(""); };
@@ -1257,7 +1293,8 @@ $("#joinForm").onsubmit = async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const body = Object.fromEntries(["shopName", "ownerName", "area", "phone", "type", "workType", "proofLink"].map((k) => [k, f.get(k)]));
-  body.dayRate = Number(f.get("dayRate"));
+  const rawRate = String(f.get("dayRate") ?? "").trim();
+  body.dayRate = rawRate === "" ? null : Number(rawRate);
   try {
     const r = await withBusy($("#joinBtn"), t().joining, () => api("/api/vendors", body));
     render(r.state); setMsg(t().joined); e.target.reset();
@@ -1327,7 +1364,20 @@ function setAuthTab(tab) {
   document.querySelectorAll("[data-auth-panel]").forEach((p) => { p.hidden = p.dataset.authPanel !== active; });
   return active;
 }
+const SECTION_ANCHORS = new Set(["scrollStory", "forSalons", "forArtists", "pilotProtection", "policies", "howSteps", "servicesCard", "joinNetwork"]);
 function showView(name, push = true) {
+  // Section anchors inside the landing page must scroll to the section instead
+  // of being treated as unknown view names and resetting scroll to y=0.
+  if (SECTION_ANCHORS.has(name)) {
+    view = "pool";
+    document.body.dataset.view = "pool";
+    document.querySelectorAll("[data-view]").forEach((el) => { el.hidden = el.dataset.view !== "pool"; });
+    document.querySelectorAll("[data-view-link]").forEach((b) => { const on = b.dataset.viewLink === "pool"; b.setAttribute("aria-pressed", String(on)); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+    if (push && location.hash !== "#" + name) history.pushState(null, "", "#" + name);
+    const target = document.getElementById(name);
+    if (target) requestAnimationFrame(() => target.scrollIntoView({ behavior: "smooth", block: "start" }));
+    return;
+  }
   // Dedicated auth page deep links: #auth, #auth-register, #auth-demo.
   // Legacy #auth-claim redirects to normal login with bootstrap opened:
   // admin uses the same login page as everyone else.
@@ -1372,6 +1422,14 @@ if (authTablist) authTablist.addEventListener("keydown", (e) => {
   tabs[next].focus(); tabs[next].click();
 });
 window.addEventListener("hashchange", () => showView(location.hash.slice(1) || "pool", false));
+document.querySelectorAll('a.nav-anchor[href^="#"], footer a[href="#policies"]').forEach((a) => {
+  a.addEventListener("click", (e) => {
+    const id = (a.getAttribute("href") || "").slice(1);
+    if (!SECTION_ANCHORS.has(id)) return;
+    e.preventDefault();
+    showView(id, true);
+  });
+});
 document.querySelectorAll("[data-go-add]").forEach((b) => b.onclick = () => { showView("pool"); $("#addCard").scrollIntoView({ behavior: "smooth" }); });
 document.querySelectorAll("[data-bottom]").forEach((b) => b.onclick = () => {
   document.querySelectorAll("[data-bottom]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
@@ -1580,7 +1638,8 @@ $("#recoverAdminBtn") && ($("#recoverAdminBtn").onclick = async (e) => {
 $("#registerForm").onsubmit = async (e) => {
   e.preventDefault(); const f = new FormData(e.target);
   const body = Object.fromEntries(["role", "name", "email", "phone", "area", "shopName", "proofLink", "password"].map((k) => [k, f.get(k)])); body.whatsappOptIn = f.get("whatsappOptIn") === "on";
-  body.dayRate = Number(f.get("dayRate"));
+  const rawRate = String(f.get("dayRate") ?? "").trim();
+  body.dayRate = rawRate === "" ? null : Number(rawRate);
   body.artistProfile = { category: f.get("artistCategory"), experienceYears: Number(f.get("experienceYears"))||null, guestMinutes: Number(f.get("guestMinutes"))||null, bridalMinutes: Number(f.get("bridalMinutes"))||null, guestsPerHour: Number(f.get("guestsPerHour"))||null, maxGuestsPerDay: Number(f.get("maxGuestsPerDay"))||null, teamSize: Number(f.get("teamSize"))||null, perGuestPrice: Number(f.get("perGuestPrice"))||null, bridalPrice: Number(f.get("bridalPrice"))||null, areas: f.get("areasCovered"), languages: f.get("languages"), specialisations: f.get("specialisations") };
   const btn = e.target.querySelector("button[type=submit], button");
   try { await withBusy(btn, t().creatingAccount, async () => {

@@ -975,14 +975,35 @@ export function backupExport(store, actor, serializeStore, options = {}) {
   const rawSnapshot = serializeStore(store);
   const redacted = options.redact === true;
   const snapshot = redacted ? redactSnapshot(rawSnapshot) : rawSnapshot;
+  const maskEmail = (v) => { const s = String(v || ""); const i = s.indexOf("@"); return i > 0 ? `${s.slice(0, Math.min(2, i))}•••${s.slice(i)}` : (s ? "[redacted]" : ""); };
+  const rawWaitlist = Array.isArray(options.waitlistRows) ? options.waitlistRows : (Array.isArray(store.waitlist) ? store.waitlist : []);
+  // Waitlist rows live outside the DynamoDB snapshot manifest; include them
+  // safely in backup metadata (never phoneHash; redacted mode masks PII).
+  const waitlistRows = rawWaitlist.map((l) => {
+    const safe = {
+      id: l.id, categoryId: l.categoryId,
+      name: l.name || null, email: l.email || "",
+      phoneLast4: l.phoneLast4 || null,
+      area: l.area || null, preferredDate: l.preferredDate || null,
+      status: l.status || "NEW", createdAt: l.createdAt || null,
+      consentVersion: l.consentVersion || l.consent?.version || null,
+    };
+    return redacted ? {
+      ...safe,
+      name: safe.name ? "[redacted]" : null,
+      email: maskEmail(safe.email),
+      phoneLast4: safe.phoneLast4 ? "••••" : null,
+    } : safe;
+  });
   const backup = { format: redacted ? "muhurat-overflow-backup-redacted-v1" : "muhurat-overflow-backup-v1",
     redacted, exportedAt: new Date().toISOString(),
     exportedBy: actor.id, checksumSha256: sha(snapshot),
     counts: { users: store.users.size, vendors: store.vendors.size, pools: store.pools.size,
       payments: store.payments.length, payouts: store.payouts.length, refunds: store.refunds.length,
-      notifications: store.notifications.length, audit: store.audit.length },
+      notifications: store.notifications.length, audit: store.audit.length, waitlist: waitlistRows.length },
+    waitlistExport: { included: true, outsideSnapshotManifest: true, count: waitlistRows.length, rows: waitlistRows },
     snapshot };
-  audit(store, actor, redacted ? "backup_exported_redacted" : "backup_exported", null, { checksum: backup.checksumSha256.slice(0, 12), redacted });
+  audit(store, actor, redacted ? "backup_exported_redacted" : "backup_exported", null, { checksum: backup.checksumSha256.slice(0, 12), redacted, waitlistCount: waitlistRows.length });
   return backup;
 }
 export function createIndependentBackup(store, serializeStore, now = new Date()) {

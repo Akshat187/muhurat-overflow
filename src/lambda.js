@@ -413,6 +413,34 @@ async function bedrockModelOutput(text) {
   return decoded.output?.message?.content?.map((part) => part.text || "").join("") || "";
 }
 
+async function queryWaitlistRows(sdk, db, tableName) {
+  const pages = await Promise.all(WAITLIST_CATEGORY_IDS.map(async (categoryId) => {
+    const rows = [];
+    let startKey;
+    do {
+      const params = {
+        TableName: tableName,
+        ConsistentRead: true,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
+        ExpressionAttributeValues: { ":pk": { S: `WAITLIST#${categoryId}` }, ":sk": { S: "LEAD#" } },
+        ...(startKey ? { ExclusiveStartKey: startKey } : {}),
+      };
+      const out = await db.send(new sdk.QueryCommand(params));
+      for (const raw of out.Items || []) rows.push(adminWaitlistLead(unmarshallItem(raw)));
+      startKey = out.LastEvaluatedKey;
+    } while (startKey);
+    return rows;
+  }));
+  const leads = pages.flat();
+  leads.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  return leads;
+}
+async function resolveWaitlistDb(options) {
+  if (options.waitlistDb) return options.waitlistDb;
+  const sdk = await import("@aws-sdk/client-dynamodb");
+  if (!globalThis.__muhuratWaitlistDb) globalThis.__muhuratWaitlistDb = new sdk.DynamoDBClient({});
+  return { sdk, db: globalThis.__muhuratWaitlistDb };
+}
 export function createHandler(options = {}) {
   const useDynamo = process.env.TABLE_NAME && process.env.DISABLE_DYNAMODB !== "1";
   const env = options.env || process.env;
@@ -535,14 +563,7 @@ export function createHandler(options = {}) {
         const actor = authenticate(authApi.store, headers);
         if (!actor) return json(401, { error: "AUTH_REQUIRED", message: "Login required" });
         if (actor.role !== "admin") return json(403, { error: "FORBIDDEN", message: "Admin only" });
-        let sdk, db;
-        if (options.waitlistDb) {
-          ({ sdk, db } = options.waitlistDb);
-        } else {
-          sdk = await import("@aws-sdk/client-dynamodb");
-          if (!globalThis.__muhuratWaitlistDb) globalThis.__muhuratWaitlistDb = new sdk.DynamoDBClient({});
-          db = globalThis.__muhuratWaitlistDb;
-        }
+        const { sdk, db } = await resolveWaitlistDb(options);
         const waitlistTable = env.TABLE_NAME || process.env.TABLE_NAME;
         if (method === "POST") {
           // Audited admin actions on WAITLIST# rows (outside manifest).
@@ -582,25 +603,7 @@ export function createHandler(options = {}) {
           await auditRow("waitlist_status_updated", { categoryId: body.categoryId, leadId: body.id, status: body.status });
           return json(200, { updated: true, id: body.id, status: body.status });
         }
-        const pages = await Promise.all(WAITLIST_CATEGORY_IDS.map(async (categoryId) => {
-          const rows = [];
-          let startKey;
-          do {
-            const params = {
-              TableName: waitlistTable,
-              ConsistentRead: true,
-              KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
-              ExpressionAttributeValues: { ":pk": { S: `WAITLIST#${categoryId}` }, ":sk": { S: "LEAD#" } },
-              ...(startKey ? { ExclusiveStartKey: startKey } : {}),
-            };
-            const out = await db.send(new sdk.QueryCommand(params));
-            for (const raw of out.Items || []) rows.push(adminWaitlistLead(unmarshallItem(raw)));
-            startKey = out.LastEvaluatedKey;
-          } while (startKey);
-          return rows;
-        }));
-        const leads = pages.flat();
-        leads.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+        const leads = await queryWaitlistRows(sdk, db, waitlistTable);
         return json(200, { waitlist: leads });
       }
       const scope = chooseSnapshotScope(method, path, headers, body, scheduled);
@@ -735,6 +738,21 @@ export function createHandler(options = {}) {
         if (scheduled && mode !== "snapshot" && typeof persistence.sweepOrphanGenerations === "function") {
           try { result.body.orphanSweep = await persistence.sweepOrphanGenerations(); }
           catch (e) { console.error("Orphan sweep failed", e?.name || "Error"); }
+        }
+        if (!scheduled && method === "GET" && (rawPath === "/api/admin/backup") && result.status === 200 &&
+            ((useDynamo && !options.persistence && !options.persistenceFor) || options.waitlistDb)) {
+          try {
+            const { sdk, db } = await resolveWaitlistDb(options);
+            const rawLeads = await queryWaitlistRows(sdk, db, env.TABLE_NAME || process.env.TABLE_NAME);
+            const redacted = !!result.body?.redacted;
+            const maskEmail = (v) => { const s = String(v || ""); const i = s.indexOf("@"); return i > 0 ? `${s.slice(0, Math.min(2, i))}•••${s.slice(i)}` : (s ? "[redacted]" : ""); };
+            const rows = redacted ? rawLeads.map((l) => ({ ...l, name: l.name ? "[redacted]" : null, email: maskEmail(l.email), phoneLast4: l.phoneLast4 ? "••••" : null })) : rawLeads;
+            result.body.waitlistExport = { included: true, outsideSnapshotManifest: true, count: rows.length, rows };
+            if (result.body.counts) result.body.counts.waitlist = rows.length;
+          } catch (wlErr) {
+            result.body.waitlistExport = { included: false, outsideSnapshotManifest: true, error: wlErr?.name || "Error" };
+            console.error(JSON.stringify({ event: "backup_waitlist_export_failed", name: wlErr?.name || "Error", at: new Date().toISOString() }));
+          }
         }
         return json(result.status, result.body, result.headers || {});
       }
