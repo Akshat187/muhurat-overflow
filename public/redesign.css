@@ -387,3 +387,57 @@ body.redesign-complete{background:#FFF8EE}
 /* Workspace: one navigation only — left sidebar (mobile bottom nav/drawer).
    Top pooling tabs belong to public/pooling demo pages, not dashboards. */
 body[data-view="salon"] .subnav,body[data-view="artist"] .subnav,body[data-view="admin"] .subnav{display:none!important}
+
+/* ChatGPT UI review round 1 (28 Dec 2026): marketing vs app feel, hero,
+   demo journey, varied proper-fit images, typography/spacing, grouped
+   registration, hidden disabled OTP/admin setup, trust section. */
+:root{--ink:#2A1A20;--muted2:#6B5560}
+body.redesign-complete{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.01em}
+h2,.logo,.ws-brand{font-family:Georgia,"Times New Roman",serif;letter-spacing:-.01em}
+main>section{margin-inline:auto}
+.section-title{font-size:clamp(28px,3.4vw,40px);color:var(--primary);margin:44px 0 8px}
+/* Marketing (public) = warm editorial; app (workspace/auth) = clean product */
+body[data-view="salon"],body[data-view="artist"],body[data-view="admin"]{background:#FBF7F1}
+body[data-view="salon"] .demo-banner,body[data-view="artist"] .demo-banner,body[data-view="admin"] .demo-banner{display:none}
+.workspace{box-shadow:0 18px 44px rgba(91,15,29,.10)}
+/* Hero: one clear message, one primary action */
+.hero{padding:56px 0 40px;gap:40px}
+.hero h2{font-size:clamp(46px,5.6vw,76px)}
+.hero .hero-tagline{font-size:20px;max-width:46ch}
+.hero-join-artist{background:#fff;color:var(--primary);border:2px solid var(--primary);border-radius:12px;padding:16px 24px;font-size:17px;font-weight:750}
+.hero>.hero-img{aspect-ratio:4/5;height:auto;max-height:600px;object-position:center 30%}
+/* Demo journey + trust */
+.demo-journey{margin:36px 0 8px}
+.demo-journey h2,.trust-section h2{font-size:clamp(30px,3.6vw,44px);color:var(--primary);margin:6px 0 10px}
+.demo-journey-sub{font-size:18px;color:var(--muted2);max-width:68ch;margin:0 0 20px}
+.demo-journey .demo-entry{margin-bottom:16px}
+.trust-section{margin:40px 0}
+.trust-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:18px 0}
+.trust-card{background:#fff;border:1px solid var(--line);border-top:5px solid var(--accent);border-radius:20px;padding:20px;display:grid;gap:8px}
+.trust-card b{color:var(--primary);font-size:18px}
+.trust-card span{color:var(--muted2);line-height:1.6}
+.trust-section .status-strip{margin-top:6px}
+/* Images: varied, faces/subjects kept in frame */
+.party-band img{object-position:center 35%}
+.role-panel img{object-position:center 30%}
+.artist-profile-preview img{height:380px;object-position:center 18%}
+.story-photo{object-position:center 30%}
+.how-photo{width:100%;max-height:420px;object-fit:cover;object-position:center 35%;border-radius:24px}
+.find-results .salon-photo{object-position:center 32%}
+.auth-visual-img{object-position:center 22%}
+/* Registration grouping */
+.reg-group{border:1px solid var(--line);border-radius:20px;padding:18px;margin:16px 0;background:#fff;display:grid;gap:14px}
+.reg-group legend{font-family:Georgia,serif;font-size:20px;color:var(--primary);padding:0 8px}
+.reg-group legend small{font-family:inherit;font-size:14px;color:var(--muted2)}
+.reg-group .pair{margin:0}
+/* Disabled OTP / admin setup are not public UI */
+#otpComingSoon{display:none!important}
+.admin-bootstrap[hidden]{display:none!important}
+@media(max-width:900px){
+  .hero{padding:28px 0 24px;gap:22px}
+  .hero>.hero-img{aspect-ratio:4/3;max-height:340px}
+  .demo-journey,.trust-section{margin:28px 0}
+  .artist-profile-preview img{height:320px}
+  .reg-group{padding:14px}
+}
+.hero .hero-join-artist{color:var(--primary)!important;background:#fff!important}

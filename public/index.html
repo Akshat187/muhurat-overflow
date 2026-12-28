@@ -57,19 +57,20 @@
     <p class="hero-model"><b>3 Salons</b><span aria-hidden="true">•</span><b>6 Bookings</b><span aria-hidden="true">•</span><b>1 Artist</b></p>
     <p class="hero-tagline" data-i18n="heroTagline">Work together with nearby salons to pool wedding bookings and share one dedicated artist for your client's special day.</p><p class="hero-value-prop" data-i18n="heroValueProp">Salon owner: keep your extra wedding bookings — pool 6 bookings with 2 nearby salons and share one artist for the full day.</p><p class="hero-sub" data-i18n="heroSub">Bring salons, makeup artists and bookings together for the perfect wedding look — at the best price!</p>
     <p class="hero-short" data-i18n="heroShort">Three salons. One artist. One shared full-day route.</p>
-    <section class="status-strip" aria-label="Live now and pending owner setup">
-      <p><b data-i18n="supervisedPilot">Supervised pilot-ready workflow — not general production yet</b></p>
-      <div><span class="status-badge ok" data-i18n="statusLiveTitle">Live now</span><span data-i18n="statusLiveText">Pool, backup artist, fee approval, real Salon/Artist accounts and labelled demo</span></div>
-      <div><span class="status-badge pending" data-i18n="statusPendingTitle">Pending owner setup</span><span data-i18n="statusPendingText">OTP delivery, Razorpay gateway/real settlement and WhatsApp auto-send are disabled until owner keys/setup</span></div>
-    </section>
     <div class="hero-cta">
       <button type="button" class="primary" data-register-real="1">Join as a Salon</button>
-      <button type="button" class="primary" data-register-real="1">Join as an Artist</button>
+      <button type="button" class="hero-join-artist" data-register-real="1">Join as an Artist</button>
       <button type="button" class="hero-secondary" id="heroCta" data-i18n="getStarted">Get Started Free</button>
       <button type="button" class="learn-more" data-go="how" data-i18n="learnMore">Learn More</button>
     </div>
     <ol class="hero-steps" aria-label="How pooling works"><li><span class="hero-step-icon" aria-hidden="true">⌂</span><b>1. Nearby Salons</b><small>Join the Pool</small></li><li class="hero-step-arrow" aria-hidden="true">→</li><li><span class="hero-step-icon" aria-hidden="true">▦</span><b>2. Reach 6 Bookings</b><small>Together</small></li><li class="hero-step-arrow" aria-hidden="true">→</li><li><span class="hero-step-icon" aria-hidden="true">✦</span><b>3. One Artist</b><small>Serves All</small></li></ol>
     <p class="next-strip"><b>Your next step:</b><span>See the pooling demo below, then register free for the Hyderabad supervised pilot. Party Makeup live · Mehndi waitlist only.</span></p>
+  </section>
+  <div class="marquee" aria-hidden="true"><div class="marquee-track"><span>Pool the extra bookings ✦ 3 salons ✦ 6 bookings ✦ 1 artist ✦ ₹4,500 shared ✦ Backup ready ✦&nbsp;</span><span>Pool the extra bookings ✦ 3 salons ✦ 6 bookings ✦ 1 artist ✦ ₹4,500 shared ✦ Backup ready ✦&nbsp;</span></div></div>
+  <section class="demo-journey reveal" aria-label="Demo journey">
+    <p class="party-kicker">Demo journey · sample data, labelled</p>
+    <h2>See one pool, start to finish</h2>
+    <p class="demo-journey-sub">Three salons add two bookings each. Watch the pool reach 6/6, match an artist, plan the route and split the fee — then try the demo yourself.</p>
     <section class="demo-entry" id="judgeDemoPath" aria-label="Judge demo path">
       <p><b data-i18n="judgePathTitle">Judge demo path — start here</b><br><span data-i18n="tryDemo">Try demo — one click, no sign-up</span> · <span data-i18n="demoIsolated">Isolated demo account · sample data only</span></p>
       <ol class="judge-steps"><li data-i18n="judgeStep1">Tap Demo Salon</li><li data-i18n="judgeStep2"></li><li data-i18n="judgeStep3">Accept as artist, or reject to see backup + fee approval</li><li data-i18n="judgeStep4">Payment is SIMULATED only — no money moves</li></ol>
@@ -81,9 +82,7 @@
       <div class="feature-card"><span aria-hidden="true">✓</span><h3 data-i18n="featVerified">Verified Artists</h3><p data-i18n="featVerifiedSub">Admin-checked vendors, demo labelled</p></div>
       <div class="feature-card"><span aria-hidden="true">🧭</span><h3 data-i18n="featMatching">Smart Matching</h3><p data-i18n="featMatchingSub">Rules match slots, backup on reject</p></div>
       <div class="feature-card"><span aria-hidden="true">₹</span><h3 data-i18n="featPricing">Transparent Pricing</h3><p data-i18n="featPricingSub">Fee split by bookings, shown before lock</p></div>
-    </div>
-  </section>
-  <div class="marquee" aria-hidden="true"><div class="marquee-track"><span>Pool the extra bookings ✦ 3 salons ✦ 6 bookings ✦ 1 artist ✦ ₹4,500 shared ✦ Backup ready ✦&nbsp;</span><span>Pool the extra bookings ✦ 3 salons ✦ 6 bookings ✦ 1 artist ✦ ₹4,500 shared ✦ Backup ready ✦&nbsp;</span></div></div>
+    </div>  </section>
   <section class="scroll-story" id="scrollStory" aria-label="How the pool assembles as you scroll">
     <div class="story-sticky"><div class="particles" aria-hidden="true"></div>
       <div class="story-head"><p class="story-kicker">Illustration (example data, not live bookings) · Scroll · Watch the pool assemble</p>
@@ -105,11 +104,28 @@
   </section>
   <section class="party-band reveal"><img loading="lazy" width="940" height="604" src="assets/salon-artist.webp" alt="Makeup artist preparing a bride in a luxury salon"><div><p class="party-kicker">Party makeup, pooled</p><h2>Extra guests. No booking wasted.</h2><p>When three nearby salons each have two extra party-makeup bookings, one artist covers the full route and every salon keeps its customers.</p></div></section>
   <section class="role-split reveal" aria-label="For salons and artists">
-  <article class="role-panel salon-panel"><img loading="lazy" width="1000" height="750" src="assets/salon.webp" alt="Hyderabad salon interior"><p class="party-kicker">For salons</p><h2>Keep the customer. Share the artist.</h2><ul><li>Submit extra party-makeup bookings</li><li>See pool status 2+2+2 = 6/6</li><li>Artist confirmation + payment status in your workspace</li></ul><button type="button" class="primary" data-register-real="1">Join as a Salon</button></article>
+  <article class="role-panel salon-panel"><img loading="lazy" width="1000" height="750" src="assets/salon-a.webp" alt="Hyderabad salon interior"><p class="party-kicker">For salons</p><h2>Keep the customer. Share the artist.</h2><ul><li>Submit extra party-makeup bookings</li><li>See pool status 2+2+2 = 6/6</li><li>Artist confirmation + payment status in your workspace</li></ul><button type="button" class="primary" data-register-real="1">Join as a Salon</button></article>
   <article class="role-panel artist-panel"><img loading="lazy" width="1000" height="769" src="assets/artist-makeup.webp" alt="Makeup artist applying bridal makeup"><p class="party-kicker">For artists</p><h2>One full day. Three salons. One route.</h2><ul><li>Set your own time, capacity and price</li><li>Availability, team size and service areas in your profile</li><li>Proof of work required, certificate not required</li></ul><button type="button" class="primary" data-register-real="1">Join as an Artist</button></article>
 </section>
+<section class="trust-section reveal" aria-label="Trust and honest pilot status">
+  <p class="party-kicker">Trust, checked by a person</p>
+  <h2>Verified by proof. Confirmed only after acceptance.</h2>
+  <div class="trust-grid">
+    <div class="trust-card"><b>Proof of work required</b><span>Certificate not required. Admin reviews the Maps/Instagram proof link before any vendor is approved.</span></div>
+    <div class="trust-card"><b>Backup artist ready</b><span>If the artist rejects, a backup is invited and any fee change needs salon approval first.</span></div>
+    <div class="trust-card"><b>Fee shown before lock</b><span>The split is shown before confirmation. No invented ratings, prices or earnings.</span></div>
+    <div class="trust-card"><b>Contact details protected</b><span>Phone numbers stay masked; admin reveal is purpose-checked and audit-logged.</span></div>
+    <div class="trust-card"><b>Honest payments</b><span>Manual UPI with admin UTR verification only. No gateway money is taken yet.</span></div>
+    <div class="trust-card"><b>Demo is labelled</b><span>Sample pools and demo accounts never touch real salon or artist accounts.</span></div>
+  </div>
+    <section class="status-strip" aria-label="Live now and pending owner setup">
+      <p><b data-i18n="supervisedPilot">Supervised pilot-ready workflow — not general production yet</b></p>
+      <div><span class="status-badge ok" data-i18n="statusLiveTitle">Live now</span><span data-i18n="statusLiveText">Pool, backup artist, fee approval, real Salon/Artist accounts and labelled demo</span></div>
+      <div><span class="status-badge pending" data-i18n="statusPendingTitle">Pending owner setup</span><span data-i18n="statusPendingText">OTP delivery, Razorpay gateway/real settlement and WhatsApp auto-send are disabled until owner keys/setup</span></div>
+    </section>
+</section>
 <section class="artist-profile-preview reveal" aria-label="Artist profile preview">
-  <img loading="lazy" width="736" height="560" src="assets/artist-close.webp" alt="Artist portfolio work">
+  <img loading="lazy" width="562" height="1000" src="assets/artist.webp" alt="Freelance makeup artist portrait">
   <div><p class="party-kicker">Artist Trust &amp; Earning Profile</p><h2>Declared by the artist. Verified only after proof review.</h2>
   <div class="profile-chips"><span>Services</span><span>Guest / bridal minutes</span><span>Team size</span><span>Daily capacity</span><span>Service areas</span><span>Artist-set pricing</span></div>
   <p class="hint">Sample profile layout. Real numbers come from each artist's own registered profile — no fake ratings, no invented earnings.</p></div>
@@ -414,7 +430,7 @@
           <form id="loginForm" class="auth-form">
             <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
             <label>Password<input name="password" type="password" autocomplete="current-password" required minlength="10" placeholder="Your password"></label>
-            <details id="adminBootstrapDetails" class="admin-bootstrap">
+            <details id="adminBootstrapDetails" class="admin-bootstrap" hidden>
               <summary>Admin first-time setup</summary>
               <label>Bootstrap secret — only for first admin claim<input name="bootstrapSecret" type="password" autocomplete="off" placeholder="Owner secret — leave blank for normal login"></label>
               <p class="hint">Salon and artist: leave this blank. Admin: normal login is tried first; if no production admin exists yet, your email, password and this secret verify you and open the admin dashboard.</p>
@@ -451,6 +467,7 @@
               <button type="button" class="auth-role-card" data-register-role="artist" aria-pressed="false"><span class="auth-role-icon" aria-hidden="true">◆</span><b>Freelance Artist</b><small>I take the shared route</small></button>
             </div>
             <select name="role" id="registerRole" class="auth-role-select" aria-label="I am a"><option value="salon">Salon</option><option value="artist">Freelance artist</option></select>
+            <fieldset class="reg-group"><legend>1 · Your account</legend>
             <label>Name<input name="name" required maxlength="80" placeholder="Your name"></label>
             <div class="pair">
               <label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
@@ -460,10 +477,14 @@
               <label>Hyderabad area<input name="area" required maxlength="80" value="Banjara Hills"></label>
               <label>Shop / artist name<input name="shopName" maxlength="80" placeholder="Glow Studio Hyderabad"></label>
             </div>
+            </fieldset>
+            <fieldset class="reg-group"><legend>2 · Business &amp; proof of work</legend>
             <div class="pair">
               <label>Day rate (₹) — artists set their own rate<input name="dayRate" type="number" min="1" placeholder="Enter your own day rate" required><small class="hint" data-i18n="artistRateOwn"></small></label>
               <label>Maps / Instagram proof<input name="proofLink" type="url" placeholder="https://www.instagram.com/yourshop"></label>
             </div>
+            </fieldset>
+            <fieldset class="reg-group reg-artist-group"><legend>3 · Artist profile &amp; capacity <small>(artists; salons may skip)</small></legend>
             <div class="pair"><label>Artist category<select name="artistCategory"><option value="party-makeup">Party Makeup</option><option value="mehndi">Mehndi (Coming next)</option></select></label><label>Experience years (artist-declared)<input name="experienceYears" type="number" min="0"></label></div>
 <div class="pair"><label>Guest minutes<input name="guestMinutes" type="number" min="1"></label><label>Bridal minutes<input name="bridalMinutes" type="number" min="1"></label></div>
 <div class="pair"><label>Guests per hour<input name="guestsPerHour" type="number" min="1"></label><label>Max guests per day<input name="maxGuestsPerDay" type="number" min="1"></label></div>
@@ -471,8 +492,11 @@
 <div class="pair"><label>Bridal price (₹)<input name="bridalPrice" type="number" min="1"></label><label>Areas covered<input name="areasCovered" placeholder="All Hyderabad"></label></div>
 <div class="pair"><label>Languages<input name="languages" placeholder="Telugu, Hindi, English"></label><label>Specialisations<input name="specialisations" placeholder="Bridal, Arabic, HD"></label></div>
 <p class="hint">Artist Trust &amp; Earning Profile: set your own time and price. Smart helper: pooled earning = 6 x guest price + bridal price. Time helper: work + setup + break + travel. Verified badges only after admin proof review. No fake stars.</p>
+            </fieldset>
+            <fieldset class="reg-group"><legend>4 · Updates &amp; password</legend>
 <label class="check"><input type="checkbox" name="whatsappOptIn"> WhatsApp updates opt-in (manual send only, no spam). Expect a message only about your pool, only if you tick this.</label>
             <label>Password (10+ characters)<input name="password" type="password" autocomplete="new-password" required minlength="10" placeholder="Create a password"></label>
+            </fieldset>
             <button type="submit" class="primary auth-submit">Create account</button>
             <p class="hint">Salon and artist accounts start Pending until profile verification.</p>
           </form>
@@ -491,7 +515,7 @@
         </div>
 
         <p id="authMsg" role="status" aria-live="polite"></p>
-        <p class="auth-foot">Honest pilot status: password login works. Email OTP works only when the owner email provider is configured (shown above); SMS OTP is disabled. Real gateway payment (Razorpay) is disabled — manual UPI with admin UTR verification only, no escrow, no gateway money taken.</p>
+        <p class="auth-foot">Password login works. Payments in the pilot are manual UPI with admin verification — no gateway money is taken.</p>
       </div>
     </div>
   </div>
@@ -587,7 +611,7 @@
 <section data-view="how" id="view-how" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <h2 class="section-title" data-i18n="howTitle"></h2><p class="hint" data-i18n="howSub"></p>
-  <img loading="lazy" width="648" height="454" class="how-photo" src="assets/bride-detail.webp" alt="Open professional makeup kit with brushes and lipsticks">
+  <img loading="lazy" width="800" height="1000" class="how-photo" src="assets/kit.webp" alt="Open professional makeup kit with brushes and lipsticks">
   <section class="steps-grid reveal">
     <div class="step-card"><span class="step-tag">1</span><h3 data-i18n="step1Title"></h3><p data-i18n="step1Sub"></p></div>
     <div class="step-card"><span class="step-tag">2</span><h3 data-i18n="step2Title"></h3><p data-i18n="step2Sub"></p></div>
