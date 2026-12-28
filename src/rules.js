@@ -251,6 +251,8 @@ export function validateBooking(b, today = new Date().toISOString().slice(0, 10)
   if (!parsedDate || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== b.date || b.date < today)
     throw new RuleError("BAD_DATE", "Date must be a real date, today or later (YYYY-MM-DD)");
   if (!b.area?.trim()) throw new RuleError("BAD_AREA", "Area required");
+  if (String(b.area).trim().length > 80 || /[\r\n\0#|]/.test(String(b.area)))
+    throw new RuleError("BAD_AREA", "Area must be 80 characters or fewer without newlines or special delimiters");
   if (!cfg.slots.includes(b.slot)) throw new RuleError("BAD_SLOT", `Slot must be one of ${cfg.slots.join(", ")}`);
   if (!Number.isInteger(b.count) || b.count < 1 || b.count > cfg.slotCapacity)
     throw new RuleError("BAD_COUNT", `Count must be 1–${cfg.slotCapacity} per slot`);
@@ -553,7 +555,7 @@ export function recoverPool(store, poolId, today = new Date().toISOString().slic
   pool.cancellation = null;
   if (total >= CATEGORIES[pool.category].threshold) {
     pool.triggerCount = Math.max(1, pool.triggerCount || 0);
-    const previous = pool.assignment?.artist ? pool.assignment : null;
+    const previous = pool.assignment || null;
     assignArtist(store, pool, previous);
   } else {
     pool.status = "open"; pool.assignment = null; pool.triggerCount = 0;
@@ -575,13 +577,14 @@ export function buildAssignment(pool, cfg, artist, previous = null) {
   // Backup artist may cost more (Priya ₹4,500 -> Neha ₹4,800). Salons agreed
   // the old share, so a higher fee needs their explicit approval before the
   // assignment can be CONFIRMED. Artist accept alone is not enough.
-  const previousFee = previous ? previous.guaranteeFee : null;
+  const baselineFee = previous ? (previous.baselineFee ?? previous.guaranteeFee) : guaranteeFee;
+  const previousFee = previous ? baselineFee : null;
   const feeApprovalRequired = previousFee !== null && guaranteeFee > previousFee;
   const invitedAt = new Date();
   const inviteExpiresAt = new Date(Math.min(
     invitedAt.getTime() + ARTIST_INVITE_TIMEOUT_HOURS * 3600e3,
-    Math.max(invitedAt.getTime() + 3600e3, new Date(pool.date + "T00:00:00Z").getTime() - 12 * 3600e3)));
-  return { artist, status: "awaiting_accept", phase: "INVITED", route, split, splitFrozen: true, guaranteeFee, rejectedBy: [],
+    Math.max(invitedAt.getTime() + 3600e3, new Date(pool.date + "T00:00:00+05:30").getTime() - 12 * 3600e3)));
+  return { artist, status: "awaiting_accept", phase: "INVITED", route, split, splitFrozen: true, guaranteeFee, baselineFee, rejectedBy: [],
     invitedAt: invitedAt.toISOString(), inviteExpiresAt: inviteExpiresAt.toISOString(),
     inviteTimeoutHours: ARTIST_INVITE_TIMEOUT_HOURS,
     artistRateSource: artist.demo || ["priya", "neha"].includes(artist.id) ? "demo_example_only" : "artist_profile_day_rate",
@@ -695,7 +698,7 @@ export function artistCancelAssignment(store, poolId, artistId, { reason = "arti
 export function respondAssignment(store, poolId, artistId, accept) {
   const pool = store.pools.get(poolId);
   if (!pool?.assignment) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
-  if (pool.assignment.artist.id !== artistId) throw new RuleError("WRONG_ARTIST", "Only the assigned artist can respond");
+  if (pool.assignment.artist?.id !== artistId) throw new RuleError("WRONG_ARTIST", "Only the assigned artist can respond");
   const a = pool.assignment;
   if (accept && (a.status === "accepted" || a.status === "accepted_pending_fee_approval"))
     return publicPool(pool, CATEGORIES[pool.category]); // duplicate accept: idempotent, no second assignment
@@ -711,6 +714,7 @@ export function respondAssignment(store, poolId, artistId, accept) {
       pushTrace(store, "accepted_pending_fee_approval", { pool: poolId, artist: artistId });
     } else {
       a.status = "accepted"; a.phase = "CONFIRMED"; pool.status = "confirmed";
+      ensureBackupPayouts(store, pool, a);
       pushTrace(store, "assignment_confirmed", { pool: poolId, artist: artistId });
     }
   } else {
@@ -731,12 +735,31 @@ export function respondAssignment(store, poolId, artistId, accept) {
 // Salons approve the revised (higher) backup fee. No vendorId = approve for
 // all pool salons (demo/admin action); with vendorId, that salon only, and
 // approval completes when every pool salon has approved. Idempotent.
+export function ensureBackupPayouts(store, pool, assignment) {
+  if (!store?.payments || !store?.payouts || !assignment?.artist?.id) return;
+  const nowIso = new Date().toISOString();
+  for (const payment of store.payments) {
+    if (payment.poolId !== pool.id || !["paid", "paid_manual_upi"].includes(payment.status)) continue;
+    const hasActive = store.payouts.some((x) => x.paymentId === payment.id &&
+      ["pending_manual_payout", "paid_manual"].includes(x.status));
+    if (!hasActive) {
+      store.productionSeq = (store.productionSeq || 0) + 1;
+      store.payouts.push({ id: `payout-${store.productionSeq}`, paymentId: payment.id, poolId: pool.id,
+        artistId: assignment.artist.id, artistName: assignment.artist.name || null,
+        amount: payment.amount, status: "pending_manual_payout", createdAt: nowIso });
+    }
+  }
+}
 export function approveRevisedFee(store, poolId, vendorId = null) {
   const pool = store.pools.get(poolId);
   if (!pool?.assignment) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
   const a = pool.assignment;
   if (!a.feeApprovalRequired) throw new RuleError("NO_FEE_APPROVAL", "No revised fee approval is needed for this assignment");
   if (a.feeApproval.approved) return publicPool(pool, CATEGORIES[pool.category]);
+  if (pool.status !== "assigned")
+    throw new RuleError("POOL_NOT_ACTIVE", `Pool is ${pool.status}; revised fee cannot be approved now`);
+  if (!["awaiting_accept", "accepted_pending_fee_approval"].includes(a.status))
+    throw new RuleError("ALREADY_DECIDED", "Assignment is no longer awaiting approval");
   const salonIds = [...new Set(pool.bookings.map((x) => x.vendorId || x.vendor))];
   if (vendorId && !salonIds.includes(vendorId))
     throw new RuleError("NOT_IN_POOL", "Only a salon in this pool can approve the revised fee");
@@ -751,6 +774,7 @@ export function approveRevisedFee(store, poolId, vendorId = null) {
     pushTrace(store, "revised_fee_approved", { pool: poolId, artist: a.artist.id });
     if (a.status === "accepted_pending_fee_approval") {
       a.status = "accepted"; a.phase = "CONFIRMED"; pool.status = "confirmed";
+      ensureBackupPayouts(store, pool, a);
       pushTrace(store, "assignment_confirmed", { pool: poolId, artist: a.artist.id });
     }
   }
@@ -766,6 +790,8 @@ export function setAvailability(store, artistId, date, slots) {
   const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date || "") ? new Date(date + "T00:00:00Z") : null;
   if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date)
     throw new RuleError("BAD_DATE", "Date must be a real YYYY-MM-DD date");
+  if (!Array.isArray(slots) || slots.some((x) => !DEMO_SLOTS.includes(x)))
+    throw new RuleError("BAD_SLOT", `Slots must be from ${DEMO_SLOTS.join(", ")}`);
   // TC-08: reserved (invited/accepted-pending) slots are protected too,
   // not only CONFIRMED — removing one silently broke the pending accept.
   const conflict = [...store.pools.values()].find((pool) => pool.date === date &&
@@ -774,8 +800,6 @@ export function setAvailability(store, artistId, date, slots) {
     pool.assignment?.artist?.id === artistId && pool.assignment.route.some((r) => !slots.includes(r.slot)));
   if (conflict) throw new RuleError(conflict.status === "confirmed" ? "ARTIST_DOUBLE_BOOKED" : "RESERVED_SLOT_LOCKED",
     `Reserved route slot cannot be removed: you are ${conflict.assignment.status === "accepted" ? "CONFIRMED" : "invited/reserved"} for ${conflict.area} on ${date}. Reject the route first if you cannot do it.`);
-  if (!Array.isArray(slots) || slots.some((x) => !DEMO_SLOTS.includes(x)))
-    throw new RuleError("BAD_SLOT", `Slots must be from ${DEMO_SLOTS.join(", ")}`);
   store.availability = store.availability || defaultAvailability();
   store.availability[artistId] = store.availability[artistId] || {};
   store.availability[artistId][date] = [...new Set(slots)].sort();

@@ -111,7 +111,7 @@ export function smtpSendMail({ env = process.env, from, to, subject, text }) {
   return new Promise((resolve) => {
     let socket, buffer = "", pending = [], waiters = [], settled = false;
     const finish = (ok, ref = null) => { if (settled) return; settled = true; clearTimeout(timer);
-      try { socket?.end("QUIT\r\n"); } catch {} resolve({ ok, ref }); };
+      try { if (ok) socket?.end("QUIT\r\n"); else socket?.destroy(); } catch {} resolve({ ok, ref }); };
     const timer = setTimeout(() => finish(false), 10000);
     const attach = (sock) => { sock.setEncoding("utf8");
       sock.on("data", (chunk) => { buffer += chunk; let i;
@@ -131,7 +131,8 @@ export function smtpSendMail({ env = process.env, from, to, subject, text }) {
       const greeting = await reply();
       if (Number(greeting.slice(0, 3)) >= 400) throw new Error("smtp_greeting");
       let ehlo = await cmd("EHLO muhurat-overflow");
-      if (!secure && /STARTTLS/i.test(ehlo)) {
+      if (!secure) {
+        if (!/STARTTLS/i.test(ehlo)) throw new Error("smtp_starttls_required");
         await cmd("STARTTLS");
         const plain = socket;
         socket = tls.connect({ socket: plain, servername: host });

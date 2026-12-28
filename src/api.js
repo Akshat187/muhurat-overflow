@@ -1,6 +1,7 @@
 // Shared API core: local HTTP server and AWS Lambda use exactly these handlers.
 // Production accounts + Hyderabad pilot ownership rules live here, while the
 // clearly labelled demo seed keeps the judge pool flow working.
+import { createHash } from "node:crypto";
 import {
   CATEGORIES, RuleError, addBooking, artistCancelAssignment, cancelBooking, cancelPool, createStore, findVendors,
   approveRevisedFee, commitShare, payShareSimulation, recoverPool, setAvailability, joinVendor, parseChat, publicPool, publicVendor, respondAssignment,
@@ -100,6 +101,13 @@ export function createApi(options = {}) {
     return pool;
   }
   function assertArtistOwnership(actor, artistId, poolId = null) {
+    if (poolId) {
+      const pool = store.pools.get(poolId);
+      if (pool?.assignment?.artist?.id && artistId && pool.assignment.artist.id !== artistId) {
+        if (!actor && ["priya", "neha"].includes(artistId)) return; // demo test expects domain WRONG_ARTIST from respondAssignment
+        throw new RuleError("WRONG_ARTIST", "Only the assigned artist can respond");
+      }
+    }
     if (["priya", "neha"].includes(artistId) && !actor) return; // demo artists
     requireRole(actor, ["artist", "admin"]);
     if (actor.role !== "admin" && actor.id !== artistId) throw forbidden("You can only act for your own artist account");
@@ -354,14 +362,16 @@ export function createApi(options = {}) {
       if (path === "/api/vendors/find")
         return ok(200, { vendors: findVendors([...store.vendors.values()], { budget: Number(body.budget) || 0, area: body.area || "", lat: body.lat ?? null, lng: body.lng ?? null, viewerAuthenticated: !!actor }) });
       if (path === "/api/vendors") {
-        if (!actor) rateLimit("vendorJoin", String(body.phone || "").replace(/\D/g, ""));
+        rateLimit("vendorJoin", actor ? actor.id : String(body.phone || "").replace(/\D/g, ""));
         let ownerUserId = null;
+        let payload = body;
         if (actor) {
           requireRole(actor, ["salon", "artist"]);
           if (body.type && body.type !== actor.role) throw forbidden("Vendor type must match your account role");
+          payload = { ...body, type: body.type || actor.role };
           ownerUserId = actor.id;
         }
-        const vendor = joinVendor(store, { ...body, ownerUserId });
+        const vendor = joinVendor(store, { ...payload, ownerUserId });
         if (actor && !actor.vendorId) actor.vendorId = vendor.id;
         audit(store, actor, "vendor_applied", vendor.id, { type: vendor.type });
         return ok(201, { vendor, state: state(actor) });
@@ -460,7 +470,13 @@ export function createApi(options = {}) {
         try{const phone=await decryptContactKms(vendor.contactVault,{kms:options.kms});audit(store,actor,"contact_revealed",vendorId,{purpose:body.purpose});return ok(200,{phone,purpose:body.purpose})}
         catch{audit(store,actor,"contact_reveal_denied",vendorId,{reason:"decrypt_failed"});throw new RuleError("CONTACT_UNAVAILABLE","Contact unavailable")}
       }
-      if (verb==="POST" && path==="/api/auth/register" && options.kms && body.phone) {
+      if (verb==="POST" && path==="/api/auth/register" && options.kms && body.phone && body.role !== "admin") {
+        // Check rate limit before invoking paid KMS operations.
+        const idKey = requestIdentity(normalizedHeaders, String(body.email || "").toLowerCase());
+        const [max, windowMs] = (options.rateLimits || {}).register || [5, 60 * 60 * 1000];
+        const peek = store.rateLimits?.[createHash("sha256").update(`register|${idKey}`).digest("hex")] || [];
+        if (peek.filter((t) => t > Date.now() - windowMs).length >= max)
+          throw Object.assign(new RuleError("RATE_LIMITED", "Too many attempts. Please wait and try again."), { status: 429 });
         body={...body,contactVault:await encryptContactKms(String(body.phone).replace(/\D/g,""),{kms:options.kms,keyId:options.kmsKeyId||"alias/muhurat-contact-vault",hmacSecret:options.hmacSecret,hmacKeyId:options.hmacKeyId})};
       }
       if (verb === "POST" && path === "/api/auth/otp/request") {
@@ -497,9 +513,14 @@ export function createApi(options = {}) {
         const actor = authenticate(store, normalizedHeaders);
         assertArtistOwnership(actor, body.artistId, body.poolId);
         const pool = store.pools.get(body.poolId);
-        if (pool?.bookings?.length > 1) {
+        if (pool?.assignment?.artist?.id === body.artistId && pool?.bookings?.length > 1) {
           const legs = await automaticRouteTravelLegs(store, pool.bookings, envOf(), options.fetch || globalThis.fetch);
-          if (legs.length) pool.bookings[pool.bookings.length-1].routeTravelLegs = legs;
+          const res = handle(method, path, body, headers, rawBody);
+          if (res.status < 400 && legs.length) {
+            const livePool = store.pools.get(body.poolId);
+            if (livePool?.bookings?.length) livePool.bookings[livePool.bookings.length - 1].routeTravelLegs = legs;
+          }
+          return res;
         }
         return handle(method, path, body, headers, rawBody);
       }

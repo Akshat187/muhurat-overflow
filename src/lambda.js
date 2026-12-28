@@ -167,7 +167,7 @@ export function dynamoPersistence(tableName, sessionId, scope = "demo", injected
         // TTL deletes expired SESSION/RATELIMIT rows that manifest still lists.
         const present = new Set(rawItems.map((i) => `${i.PK}\n${i.SK}`));
         const missing = keys.filter((k) => !present.has(`${k.PK.S}\n${k.SK.S}`));
-        const onlyExpiring = missing.every((k) => /^(SESSION|RATELIMIT)#/.test(k.PK.S));
+        const onlyExpiring = missing.every((k) => /^(SESSION|RATELIMIT|OTP|IDEMPOTENCY)#/.test(k.PK.S));
         if (!onlyExpiring)
           throw new Error(`Entity manifest lists ${keys.length} items but ${rawItems.length} were readable`);
         console.error("Entity manifest expired rows missing", missing.length);
@@ -511,9 +511,12 @@ export function createHandler(options = {}) {
       if (!scheduled && event.body) {
         try {
           body = JSON.parse(rawBody.toString("utf8"));
+          if (!body || typeof body !== "object" || Array.isArray(body)) body = {};
         } catch {
           return json(400, { error: "BAD_JSON", message: "Request was not valid JSON" });
         }
+        // Never trust client-supplied clock overrides on live AWS HTTP requests.
+        delete body._today;
       }
       let headers = Object.fromEntries(
         Object.entries(event.headers || {}).map(([k, v]) => [k.toLowerCase(), v]),
@@ -646,12 +649,13 @@ export function createHandler(options = {}) {
           : loaded ? createApi({ snapshot: loaded.payload, mode: "aws", scope, env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null })
           : createApi({ mode: "aws", scope, env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null });
         const result = await api.handleAsync(method, path, body, headers, rawBody);
-        if ((!loaded && !loadedEntities) || isMutating(method, path)) {
+        const scrubConflicts = (list) => list.map((c) => ({ type: c.type || "conflict", id: c.id || null }));
+        if ((!loaded && !loadedEntities) ? (method !== "GET" || path !== "/healthz") : isMutating(method, path)) {
           try {
             if (mode === "entity") {
               const { items, conflicts } = storeToEntityItems(api.store, { scope });
               if (conflicts.length)
-                console.error("Entity save conflicts", JSON.stringify(conflicts).slice(0, 500));
+                console.error("Entity save conflicts", JSON.stringify(scrubConflicts(conflicts)).slice(0, 500));
               await persistence.saveEntities(items,
                 loadedEntities ? loadedEntities.version : null);
             } else {
@@ -666,7 +670,7 @@ export function createHandler(options = {}) {
                 try {
                   const { items, conflicts } = storeToEntityItems(api.store, { scope });
                   if (conflicts.length)
-                    console.error("Dual-write entity conflicts", JSON.stringify(conflicts).slice(0, 500));
+                    console.error("Dual-write entity conflicts", JSON.stringify(scrubConflicts(conflicts)).slice(0, 500));
                   const prior = await persistence.loadEntities();
                   await persistence.saveEntities(items, prior ? prior.version : null);
                   const prevDualOk = getDualWriteStatus().ok;
@@ -716,7 +720,8 @@ export function createHandler(options = {}) {
         }
         // Write independent backup AFTER state persistence succeeds so retries
         // never create orphan backups and backup outages cannot drop job state.
-        if (result.backupArtifact && result.body?.backup) {
+        // Never persist unbounded backup artifacts from unauthenticated demo runs.
+        if (result.backupArtifact && result.body?.backup && (scheduled || scope === "production")) {
           if (typeof persistence.saveBackup === "function") {
             try {
               const storage = await persistence.saveBackup(result.backupArtifact);

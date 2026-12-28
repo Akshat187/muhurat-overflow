@@ -289,8 +289,18 @@ export function storeToEntityItems(input, { scope = "production", now = new Date
       conflicts.push({ type: "duplicate_utr_lock", utrLast4: last4(normalizeUtr(utr)), ...fields });
     return hash;
   };
+  const emitUtrHash = (hash, last4Val, fields) => {
+    if (!hash) return null;
+    if (!put({ PK: `${prefix}UTR#${hash}`, SK: "META", entityType: "UTR_LOCK",
+      id: hash, utrHash: hash, utrLast4: last4Val || null, ...fields }))
+      conflicts.push({ type: "duplicate_utr_lock", utrLast4: last4Val || null, ...fields });
+    return hash;
+  };
   for (const payment of store.payments || []) {
-    const utrHash = payment.utrHash || utrLock(payment.utr, { paymentId: payment.id, kind: "payment" });
+    const isRejected = payment.status === "manual_upi_rejected";
+    const utrHash = isRejected ? (payment.utrHash || utrHashOf(payment.utr) || null)
+      : (payment.utrHash ? emitUtrHash(payment.utrHash, payment.utrLast4 || last4(normalizeUtr(payment.utr)), { paymentId: payment.id, kind: "payment" })
+        : utrLock(payment.utr, { paymentId: payment.id, kind: "payment" }));
     const pending = payment.status === "manual_upi_pending_verification";
     put({ PK: `${prefix}PAYMENT#${payment.id}`, SK: "META", entityType: "PAYMENT", id: payment.id,
       poolId: payment.poolId || null, vendorId: payment.vendorId || null,
@@ -310,7 +320,9 @@ export function storeToEntityItems(input, { scope = "production", now = new Date
       extra: scrubExtra(payment, new Set(["id","poolId","vendorId","vendor","createdBy","amount","amountPaise","currency","provider","status","utrHash","utrLast4","proofLink","razorpayOrderId","razorpayPaymentId","reviewedBy","reviewedAt","paidAt","simulation","keyId","checkout"])) });
   }
   for (const payout of store.payouts || []) {
-    const utrHash = payout.utrHash || utrLock(payout.reference, { payoutId: payout.id, kind: "payout" });
+    const utrHash = payout.utrHash
+      ? emitUtrHash(payout.utrHash, payout.utrLast4 || last4(normalizeUtr(payout.reference)), { payoutId: payout.id, kind: "payout" })
+      : utrLock(payout.reference, { payoutId: payout.id, kind: "payout" });
     const pending = payout.status === "pending_manual_payout";
     put({ PK: `${prefix}PAYOUT#${payout.id}`, SK: "META", entityType: "PAYOUT", id: payout.id,
       poolId: payout.poolId || null, paymentId: payout.paymentId || null,
@@ -322,7 +334,9 @@ export function storeToEntityItems(input, { scope = "production", now = new Date
       extra: scrubExtra(payout, new Set(["id","poolId","paymentId","artistId","artistName","amount","status","utrHash","utrLast4","paidBy","paidAt"])) });
   }
   for (const refund of store.refunds || []) {
-    const utrHash = refund.utrHash || utrLock(refund.reference, { refundId: refund.id, kind: "refund" });
+    const utrHash = refund.utrHash
+      ? emitUtrHash(refund.utrHash, refund.utrLast4 || last4(normalizeUtr(refund.reference)), { refundId: refund.id, kind: "refund" })
+      : utrLock(refund.reference, { refundId: refund.id, kind: "refund" });
     const pending = ["refund_pending", "refund_requested", "pending"].includes(refund.status);
     put({ PK: `${prefix}REFUND#${refund.id}`, SK: "META", entityType: "REFUND", id: refund.id,
       paymentId: refund.paymentId || null, poolId: refund.poolId || null,
@@ -361,13 +375,15 @@ export function storeToEntityItems(input, { scope = "production", now = new Date
       used: !!otp.consumedAt, consumedAt: otp.consumedAt || null,
       delivery: otp.delivery || null });
   }
-  for (const [key, record] of store.idempotency || [])
-    put({ PK: `${prefix}IDEMPOTENCY#${sha256(key)}`, SK: "RESULT",
-      entityType: "IDEMPOTENCY", id: sha256(key), keyHash: sha256(key),
+  for (const [key, record] of store.idempotency || []) {
+    const keyHash = /^[0-9a-f]{64}$/.test(String(key)) ? String(key) : sha256(key);
+    put({ PK: `${prefix}IDEMPOTENCY#${keyHash}`, SK: "RESULT",
+      entityType: "IDEMPOTENCY", id: keyHash, keyHash,
       fingerprint: record.fingerprint || null,
       fingerprintHash: record.fingerprint ? sha256(record.fingerprint) : null,
       response: clone(record.result || null),
-      expiresAt: epochSeconds(now.getTime() + 7 * 24 * 3600e3) });
+      expiresAt: record.expiresAt || epochSeconds(now.getTime() + 7 * 24 * 3600e3) });
+  }
 
   // ---- Notifications, audit, rate limits, system rows ----
   for (const n of store.notifications || [])

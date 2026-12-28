@@ -15,7 +15,7 @@
 <link rel="stylesheet" href="redesign.css">
 </head>
 <body class="is-loading redesign-complete">
-<a class="skip-link" href="#view-pool">Skip to live pool</a>
+<a class="skip-link" href="#mainContent">Skip to main content</a>
 <div id="appSkeleton" class="app-skeleton" aria-hidden="true"><div class="sk-hero"><i></i><i></i><i></i></div><div class="sk-grid"><i></i><i></i><i></i><i></i></div></div>
 <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 <header>
@@ -58,7 +58,7 @@
     <button type="button" id="resumeDraftBtn" data-i18n="resumeDraft" hidden></button></div>
   </section>
 
-<main>
+<main id="mainContent" tabindex="-1">
 <section data-view="pool" id="view-pool">
   <section class="hero"><div class="particles" aria-hidden="true"></div><img class="hero-img" src="assets/bride-arch.webp" width="900" height="900" fetchpriority="high" decoding="async" alt="Indian bride in maroon and gold wedding attire framed under a heritage arch">
     <p class="hero-badges"><span data-i18n="badgePilot">Hyderabad Pilot</span><span data-i18n="badgePool">3-Salon Pool</span><span data-i18n="kicker">Party makeup live</span></p>
@@ -123,7 +123,7 @@
   <article class="role-panel artist-panel" id="forArtists"><img loading="lazy" width="1000" height="769" src="assets/artist-makeup.webp" alt="Makeup artist preparing a bride with brush before a wedding event"><p class="party-kicker">For artists</p><h2>One full day. Three salons. One route.</h2><ul><li>Set your own time, capacity, service areas, and day rate</li><li>Coordinated 10 AM → 1 PM → 4 PM route with travel buffer</li><li>Proof of work required — certificate not required</li></ul><button type="button" class="primary" data-register-real="1">Join as an Artist</button></article>
 </section>
 <section class="artist-profile-preview reveal" aria-label="Artist profile preview">
-  <img loading="lazy" width="736" height="560" src="assets/artist-close.webp" alt="Artist portfolio work">
+  <img loading="lazy" width="736" height="560" src="assets/artist-close.webp" alt="Makeup artist applying finishing touches to a wedding client">
   <div><p class="party-kicker">Artist Trust &amp; Earning Profile</p><h2>Declared by the artist. Verified only after proof review.</h2>
   <div class="profile-chips"><span>Services</span><span>Guest / bridal minutes</span><span>Team size</span><span>Daily capacity</span><span>Service areas</span><span>Artist-set pricing</span></div>
   <p class="hint">Sample profile layout. Real numbers come from each artist's own registered profile — no fake ratings, no invented earnings.</p></div>
@@ -441,6 +441,7 @@
               <p class="hint">Use Create only if there is no production admin yet. It uses the email, password and bootstrap secret above. Once an admin exists, this closes automatically.</p>
             </details>
             <button type="submit" class="primary auth-submit">Login</button>
+            <p class="hint forgot-pw-note">Forgot password? Password-reset email/SMS is disabled while owner keys are pending — email <a href="mailto:muhuratoverflow.hyd@gmail.com">muhuratoverflow.hyd@gmail.com</a> for supervised pilot recovery.</p>
             <p class="hint otp-coming" id="otpComingSoon" role="status"><span class="status-badge pending">OTP disabled</span> OTP disabled — owner email/SMS keys pending; no OTP is sent yet. Please use password login.</p>
             <section id="otpSection" hidden aria-label="OTP login">
             <p class="auth-divider" aria-hidden="true"><span>or login with OTP</span></p>
@@ -568,8 +569,8 @@
       <span id="locStatus" class="hint" role="status" aria-live="polite"></span>
     </div>
     <div class="pair">
-      <label><span data-i18n="findArea"></span>
-        <input id="findName" placeholder="Search salon name" maxlength="60" aria-label="Search salon name"></label><label>Area<input id="findArea" value="Sector 12" maxlength="60"></label>
+      <label><span>Salon name</span>
+        <input id="findName" placeholder="Search salon name" maxlength="60" aria-label="Search salon name"></label><label><span data-i18n="findArea">Area</span><input id="findArea" placeholder="All areas (e.g. Banjara Hills)" maxlength="60"></label>
       <label><span data-i18n="findDate"></span>
         <input id="findDate" type="date"></label>
     </div>

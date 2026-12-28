@@ -57,7 +57,7 @@
     f.title = "Sample route map: Banjara Hills to Jubilee Hills to Madhapur, Hyderabad";
     f.loading = "lazy"; f.referrerPolicy = "no-referrer-when-downgrade";
     f.src = "https://www.google.com/maps?saddr=Banjara+Hills,+Hyderabad&daddr=Jubilee+Hills,+Hyderabad+to:Madhapur,+Hyderabad&output=embed";
-    const fb=document.createElement("img");fb.className="map-fallback";fb.width=800;fb.height=600;fb.src="assets/route-map-real.png";fb.alt="Real map of Hyderabad with sample route pins A, B and C";landingMap.appendChild(fb);
+    const fb=document.createElement("img");fb.className="map-fallback";fb.loading="lazy";fb.width=800;fb.height=600;fb.src="assets/route-map-real.png";fb.alt="Real map of Hyderabad with sample route pins A, B and C";landingMap.appendChild(fb);
     landingMap.appendChild(f);
     const note = document.createElement("p");
     note.className = "hint";
@@ -256,7 +256,11 @@
         $$("input,select,textarea", label).forEach((el) => { el.disabled = !isArtist; });
       });
       const dayRate = regForm.elements.dayRate;
-      if (dayRate) dayRate.required = isArtist;
+      if (dayRate) {
+        dayRate.required = isArtist;
+        if (!isArtist && dayRate.dataset.wasArtist === "1") dayRate.value = "";
+        dayRate.dataset.wasArtist = isArtist ? "1" : "0";
+      }
       const proof = regForm.elements.proofLink;
       if (proof) proof.required = true;
       const salonNote = $(".wiz-salon-note", regForm);
@@ -285,6 +289,7 @@
         else if (el.name === "phone" && val && !/^[6-9]\d{9}$/.test(val.replace(/[\s-]/g, ""))) msgText = "Enter a valid 10-digit Indian mobile number.";
         else if (el.name === "proofLink" && val && !/^https:\/\/[^.\s]+\.[^\s]+/i.test(val)) msgText = "Proof link must start with https:// (Instagram or Google Maps).";
         else if (el.name === "dayRate" && (isArtist || val) && !(Number(val) > 0)) msgText = isArtist ? "Enter your own positive day rate (₹)." : "Leave blank or enter a positive amount.";
+        else if (el.type === "number" && val && el.min !== "" && Number(val) < Number(el.min)) msgText = `Enter a value of at least ${el.min}.`;
         else if (el.name === "password" && val && val.length < 10) msgText = "Use at least 10 characters.";
         setFieldErr(el, msgText);
         if (msgText && !firstBad) firstBad = el;
@@ -321,9 +326,21 @@
         li.classList.toggle("done", j < i);
       });
       if (i === 3) fillReview();
+      regForm.dataset.currentStep = String(i);
       const first = $("input:not([disabled]),select:not([disabled]),textarea:not([disabled]),button", fieldsets[i]);
       if (first) first.focus({ preventScroll: true });
     }
+    regForm.setAttribute("novalidate", "");
+    regForm.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" || e.target.tagName === "TEXTAREA" || e.target.tagName === "BUTTON") return;
+      const cur = Number(regForm.dataset.currentStep || 0);
+      if (cur < 3) { e.preventDefault(); if (validateStep(cur)) showStep(cur + 1); }
+    });
+    regForm.addEventListener("submit", function (e) {
+      for (let step = 0; step <= 3; step++) {
+        if (!validateStep(step)) { e.preventDefault(); e.stopImmediatePropagation(); showStep(step); return; }
+      }
+    }, true);
     showStep(0);
   }
 
@@ -368,6 +385,7 @@
       b.onclick = function () {
         $$("button", nav).forEach((x) => x.classList.toggle("on", x === b));
         dash.classList.remove("drawer-open");
+        menuBtn.setAttribute("aria-expanded", "false");
         const scrim = $(".ws-scrim"); if (scrim) scrim.remove();
         const target = document.getElementById(targetId);
         if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -386,7 +404,7 @@
       $(".ws-scrim")?.remove();
       if (open) {
         const scrim = document.createElement("div"); scrim.className = "ws-scrim";
-        scrim.onclick = () => { dash.classList.remove("drawer-open"); scrim.remove(); };
+        scrim.onclick = () => { dash.classList.remove("drawer-open"); menuBtn.setAttribute("aria-expanded", "false"); scrim.remove(); };
         document.body.appendChild(scrim);
       }
     };
@@ -503,7 +521,7 @@
   if (results) {
     const enhance = function () {
       $$(":scope > li", results).forEach(function (li) {
-        if ($(".view-profile", li)) return;
+        if (li.classList.contains("skeleton-card") || /no vendor/i.test(li.textContent || "") || $(".view-profile", li)) return;
         const b = document.createElement("button");
         b.type = "button"; b.className = "view-profile"; b.textContent = "View profile";
         b.onclick = function () {
@@ -581,7 +599,18 @@
         localStorage.removeItem(DRAFT_KEY);
         status.textContent = "An old saved draft expired and was cleared from this device.";
       } else if (parsed && parsed.data) {
-        Object.entries(parsed.data).forEach(([k, v]) => { if (regForm.elements[k] && k !== "password") regForm.elements[k].value = v; });
+        Object.entries(parsed.data).forEach(([k, v]) => {
+          const el = regForm.elements[k];
+          if (!el || k === "password") return;
+          if (el.type === "checkbox") el.checked = v === "on" || v === true;
+          else el.value = v;
+        });
+        const restoredRole = regForm.elements.role?.value || "salon";
+        $$("[data-register-role]", regForm).forEach((c) => {
+          const on = c.dataset.registerRole === restoredRole;
+          c.classList.toggle("is-selected", on); c.setAttribute("aria-pressed", String(on));
+        });
+        regForm.elements.role?.dispatchEvent(new Event("change"));
         status.textContent = draftExpiryText(parsed.expiresAt);
       }
     } catch (e) { /* ignore bad draft */ }
@@ -731,7 +760,7 @@
     const results = $("#findResults"), count = $("#findCount");
     const syncCount = function () {
       if (!results || !count) return;
-      const visible = $$(":scope > li", results).filter((li) => !li.hidden && !li.classList.contains("skeleton-card")).length;
+      const visible = $$(":scope > li", results).filter((li) => !li.hidden && !li.classList.contains("skeleton-card") && !/no vendor/i.test(li.textContent || "")).length;
       count.textContent = visible ? `Available Salons (${visible} result${visible === 1 ? "" : "s"})` : "Available Salons";
     };
     if (results) { syncCount(); new MutationObserver(syncCount).observe(results, { childList: true, attributes: true, subtree: true, attributeFilter: ["hidden"] }); }

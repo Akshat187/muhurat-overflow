@@ -246,7 +246,14 @@ export function createPaymentOrder(store, actor, input, env = process.env) {
   const share = pool.assignment.split.find((x) => x.vendorId === input.vendorId);
   if (!share) throw err("NOT_IN_POOL", "Only a salon in this pool can pay its share");
   const configured = providerStatus(env).razorpay.configured;
-  const existing = store.payments.find((p) => p.poolId === pool.id && p.vendorId === input.vendorId && p.status !== "failed");
+  const blockedExisting = store.payments.find((p) => p.poolId === pool.id && p.vendorId === input.vendorId &&
+    ["paid", "paid_manual_upi", "manual_upi_pending_verification", "refund_pending", "partially_refunded", "refunded"].includes(p.status));
+  if (blockedExisting) {
+    if (blockedExisting.provider === "razorpay" && blockedExisting.status === "paid") return blockedExisting;
+    throw err("PAYMENT_EXISTS", `Payment already recorded with status ${blockedExisting.status}. Do not pay twice.`, 409);
+  }
+  const existing = store.payments.find((p) => p.poolId === pool.id && p.vendorId === input.vendorId &&
+    p.provider === "razorpay" && !["failed", "refunded"].includes(p.status));
   if (existing) {
     // Order first created while keys were absent (or provider errored):
     // revive it once keys exist instead of returning a dead record whose
@@ -309,17 +316,23 @@ export function verifyCheckoutPayment(store, actor, input, env = process.env) {
   if (!verifyCheckoutSignature({ orderId: input.razorpay_order_id, paymentId: input.razorpay_payment_id,
       signature: input.razorpay_signature, secret: env.RAZORPAY_KEY_SECRET }))
     throw err("BAD_SIGNATURE", "Invalid Razorpay checkout signature.", 401);
-  if (payment.razorpayOrderId && payment.razorpayOrderId !== input.razorpay_order_id)
+  if (payment.provider !== "razorpay")
+    throw err("ORDER_MISMATCH", "Only Razorpay payments can be verified via checkout signature.", 422);
+  if (!payment.razorpayOrderId || payment.razorpayOrderId !== input.razorpay_order_id)
     throw err("ORDER_MISMATCH", "Checkout order does not match payment record.", 422);
-  if (payment.status !== "paid") {
-    payment.status = "paid"; payment.razorpayPaymentId = input.razorpay_payment_id;
-    payment.paidAt = new Date().toISOString(); payment.paidVia = "checkout_signature";
-    const pool = store.pools.get(payment.poolId);
-    if (!store.payouts.some((x) => x.paymentId === payment.id))
-      store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
-        artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
-        amount: payment.amount, status: "pending_manual_payout", createdAt: payment.paidAt });
+  if (payment.status === "paid") {
+    audit(store, actor, "razorpay_checkout_verified", payment.id, { status: payment.status, duplicate: true });
+    return payment;
   }
+  if (!["order_created", "order_ready"].includes(payment.status))
+    throw err("INVALID_PAYMENT_STATE", `Payment in status ${payment.status} cannot be marked paid.`, 409);
+  payment.status = "paid"; payment.razorpayPaymentId = input.razorpay_payment_id;
+  payment.paidAt = new Date().toISOString(); payment.paidVia = "checkout_signature";
+  const pool = store.pools.get(payment.poolId);
+  if (!store.payouts.some((x) => x.paymentId === payment.id && ["pending_manual_payout", "paid_manual"].includes(x.status)))
+    store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
+      artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
+      amount: payment.amount, status: "pending_manual_payout", createdAt: payment.paidAt });
   audit(store, actor, "razorpay_checkout_verified", payment.id, { status: payment.status });
   return payment;
 }
@@ -341,21 +354,30 @@ export function handleRazorpayWebhook(store, body, signature, env = process.env,
     throw err("BAD_SIGNATURE", "Invalid Razorpay webhook signature.", 401);
   const event = body?.event || "";
   const entity = body?.payload?.payment?.entity || body?.payload?.refund?.entity || {};
-  const payment = store.payments.find((p) => p.id === entity.notes?.paymentId ||
-    (event.startsWith("refund.") ? p.razorpayPaymentId === entity.payment_id : p.razorpayPaymentId === entity.id) ||
-    p.razorpayOrderId === (entity.order_id || body?.payload?.order?.entity?.id) ||
-    (entity.notes?.poolId === p.poolId && entity.notes?.vendorId === p.vendorId));
+  const notePaymentId = entity.notes?.paymentId || null;
+  const orderId = entity.order_id || body?.payload?.order?.entity?.id || null;
+  const paymentRefId = event.startsWith("refund.") ? (entity.payment_id || null) : (entity.id || null);
+  const notePoolId = entity.notes?.poolId || null;
+  const noteVendorId = entity.notes?.vendorId || null;
+  const payment = store.payments.find((p) =>
+    (notePaymentId && p.id === notePaymentId) ||
+    (paymentRefId && p.razorpayPaymentId === paymentRefId) ||
+    (orderId && p.razorpayOrderId === orderId) ||
+    (notePoolId && noteVendorId && p.poolId === notePoolId && p.vendorId === noteVendorId));
   if (!payment) throw err("NO_PAYMENT", "Payment record not found for webhook.", 404);
-  // Amount/currency must match the local record before any state change.
+  // Amount/currency must match the local record whenever present; order.paid without amount must carry orderId.
   if (event.startsWith("payment.") || event === "order.paid") {
-    if (entity.amount !== undefined && Number(entity.amount) !== payment.amountPaise)
+    if (event === "order.paid" && !orderId && entity.amount === undefined)
+      throw err("AMOUNT_MISMATCH", "Webhook order/amount missing.", 422);
+    if (entity.amount !== undefined && (!Number.isInteger(Number(entity.amount)) || Number(entity.amount) !== payment.amountPaise))
       throw err("AMOUNT_MISMATCH", "Webhook amount does not match payment record.", 422);
     if (entity.currency && String(entity.currency).toUpperCase() !== "INR")
       throw err("AMOUNT_MISMATCH", "Webhook currency does not match payment record.", 422);
   }
-  if (event.startsWith("refund.") && entity.amount !== undefined &&
-      Number(entity.amount) > payment.amountPaise)
-    throw err("AMOUNT_MISMATCH", "Webhook refund exceeds paid amount.", 422);
+  if (event.startsWith("refund.")) {
+    if (entity.amount !== undefined && (!Number.isInteger(Number(entity.amount)) || Number(entity.amount) <= 0 || Number(entity.amount) > payment.amountPaise))
+      throw err("AMOUNT_MISMATCH", "Webhook refund amount exceeds paid amount.", 422);
+  }
   // Razorpay sends the unique event id in x-razorpay-event-id (the body has
   // no top-level id); fall back to body id / deterministic composite.
   const eventId = eventIdHeader || body?.id ||
@@ -373,7 +395,7 @@ export function handleRazorpayWebhook(store, body, signature, env = process.env,
       payment.status = "paid"; payment.razorpayPaymentId = entity.id || payment.razorpayPaymentId || null;
       payment.paidAt = new Date().toISOString();
       const pool = store.pools.get(payment.poolId);
-      if (!store.payouts.some((x) => x.paymentId === payment.id)) store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
+      if (!store.payouts.some((x) => x.paymentId === payment.id && ["pending_manual_payout", "paid_manual"].includes(x.status))) store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
         artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
         amount: payment.amount, status: "pending_manual_payout", createdAt: payment.paidAt });
     }
@@ -385,22 +407,35 @@ export function handleRazorpayWebhook(store, body, signature, env = process.env,
   else if (event.startsWith("refund.")) {
     // Reconcile the API-created refund record; never create a duplicate.
     let refund = store.refunds.find((r) => r.razorpayRefundId && r.razorpayRefundId === entity.id) ||
-      store.refunds.find((r) => r.id === entity.notes?.refundId && r.paymentId === payment.id) ||
-      store.refunds.find((r) => r.paymentId === payment.id && ["refund_requested", "pending", "provider_error"].includes(r.status));
+      store.refunds.find((r) => entity.notes?.refundId && r.id === entity.notes.refundId && r.paymentId === payment.id) ||
+      store.refunds.find((r) => r.paymentId === payment.id && ["refund_requested", "refund_pending", "pending", "provider_error"].includes(r.status));
     if (!refund) {
-      refund = { id: id(store, "refund"), paymentId: payment.id, amount: (entity.amount || payment.amountPaise) / 100,
+      refund = { id: id(store, "refund"), paymentId: payment.id, amount: Number(entity.amount) / 100,
         createdAt: new Date().toISOString() };
       store.refunds.push(refund);
     }
     refund.razorpayRefundId = entity.id || refund.razorpayRefundId || null;
-    refund.amount = (entity.amount || refund.amount * 100) / 100;
+    refund.amount = Number(entity.amount) / 100;
     refund.status = event === "refund.failed" ? "failed" : (entity.status || (event === "refund.processed" ? "processed" : "pending"));
     refund.webhookEvent = event; refund.reconciledAt = new Date().toISOString();
-    if (refund.status === "processed") payment.status = refund.amount >= payment.amount ? "refunded" : "partially_refunded";
-    else if (refund.status === "failed" && payment.status !== "refunded" && payment.provider !== "manual_upi") {
-      const hasOtherProcessed = store.refunds.some((r) => r.id !== refund.id && r.paymentId === payment.id && r.status === "processed");
-      const fallback = refund.previousPaymentStatus && refund.previousPaymentStatus !== "refund_pending"
-        ? refund.previousPaymentStatus : (hasOtherProcessed ? "partially_refunded" : "paid");
+    const totalProcessedRefund = store.refunds
+      .filter((r) => r.paymentId === payment.id && ["processed", "refunded_manual"].includes(r.status))
+      .reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    if (refund.status === "processed") {
+      payment.status = totalProcessedRefund >= payment.amount ? "refunded" : "partially_refunded";
+      for (const payout of store.payouts || []) {
+        if (payout.paymentId === payment.id && payout.status === "pending_manual_payout") {
+          payout.previousStatus = payout.status; payout.status = "blocked_refund_pending";
+          payout.blockedAt = refund.reconciledAt; payout.blockedReason = "payment_refunded";
+        }
+      }
+    } else if (refund.status === "failed" && payment.status !== "refunded" && payment.provider !== "manual_upi") {
+      const poolRow = store.pools.get(payment.poolId);
+      const poolCancelled = poolRow && ["cancelled", "unfilled", "released"].includes(poolRow.status);
+      const hasOtherProcessed = totalProcessedRefund > 0;
+      const fallback = poolCancelled ? "refund_pending"
+        : (refund.previousPaymentStatus && refund.previousPaymentStatus !== "refund_pending"
+          ? refund.previousPaymentStatus : (hasOtherProcessed ? "partially_refunded" : "paid"));
       payment.status = fallback;
     } else if (payment.status === "paid") payment.status = "refund_pending";
   }
@@ -519,8 +554,17 @@ export async function createRefundAsync(store, actor, input, env = process.env, 
     refund.message = entity.status === "processed" ? "Razorpay refund processed." :
       "Razorpay refund accepted and pending; webhook will reconcile it.";
     refund.providerCreatedAt = entity.created_at || null;
+  const totalRefundedAsync = store.refunds
+      .filter((r) => r.paymentId === payment.id && ["processed", "refunded_manual"].includes(r.status))
+      .reduce((sum, r) => sum + Number(r.amount || 0), 0);
     payment.status = entity.status === "processed" ?
-      (refund.amount >= payment.amount ? "refunded" : "partially_refunded") : "refund_pending";
+      (totalRefundedAsync >= payment.amount ? "refunded" : "partially_refunded") : "refund_pending";
+    for (const payout of store.payouts || []) {
+      if (payout.paymentId === payment.id && payout.status === "pending_manual_payout") {
+        payout.previousStatus = payout.status; payout.status = "blocked_refund_pending";
+        payout.blockedAt = new Date().toISOString(); payout.blockedReason = "refund_initiated";
+      }
+    }
     store.metrics.refundsCreated++;
   } else {
     refund.status = "provider_error";
@@ -554,8 +598,9 @@ export function markPayoutPaid(store, actor, input) {
     throw err("PAYOUT_ALREADY_PAID", "Payout already paid with a different UTR. Ledger is append-only; do not edit it.", 409);
   }
   if (store.payouts.some((x) => x.id !== payout.id && x.status === "paid_manual" && utrMatches(x, utr)) ||
-      (store.refunds || []).some((x) => x.status === "refunded_manual" && utrMatches(x, utr)))
-    throw err("DUPLICATE_PAYOUT_UTR", "This payout UTR is already used for another payout or refund.", 409);
+      (store.refunds || []).some((x) => x.status === "refunded_manual" && utrMatches(x, utr)) ||
+      (store.payments || []).some((x) => x.provider === "manual_upi" && x.status !== "manual_upi_rejected" && utrMatches(x, utr)))
+    throw err("DUPLICATE_PAYOUT_UTR", "This payout UTR is already used for another payment, payout or refund.", 409);
   payout.status = "paid_manual"; payout.paidAt = new Date().toISOString();
   payout.reference = utr; payout.paidBy = actor?.id || null;
   audit(store, actor, "payout_paid_manual", payout.id, { amount: payout.amount, utrLast4: utr.slice(-4) });
@@ -594,6 +639,10 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
   const proofLink = String(input.proofLink || "").trim();
   if (proofLink && !/^https:\/\//i.test(proofLink))
     throw err("BAD_PROOF_LINK", "Proof link must start with https://");
+  const otherPaid = store.payments.find((x) => x.poolId === pool.id && x.vendorId === input.vendorId &&
+    x.provider !== "manual_upi" && ["paid", "refund_pending", "partially_refunded", "refunded"].includes(x.status));
+  if (otherPaid) throw err("ALREADY_PAID",
+    `This share already has a ${otherPaid.status} ${otherPaid.provider} payment. Do not pay twice.`, 409);
   const duplicate = store.payments.find((x) => x.provider === "manual_upi" &&
     utrMatches(x, utr) && x.status !== "manual_upi_rejected");
   if (duplicate) throw err("DUPLICATE_UTR",
@@ -609,7 +658,7 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
     store.payments.push(payment);
   }
   const cutoffAt = poolCutoffAt(pool);
-  const eventAt = new Date(pool.date + "T00:00:00Z");
+  const eventAt = new Date(pool.date + "T00:00:00+05:30");
   const verificationDeadlineAt = (now < cutoffAt ? cutoffAt : eventAt).toISOString();
   Object.assign(payment, { status: "manual_upi_pending_verification", utr,
     paymentReference, exactAmount: share.feeShare,
@@ -787,10 +836,14 @@ export function travelLegClarity({ fromSlot, toSlot, workMins, travelMins, buffe
 export function travelMatch(store, input = {}) {
   ensureProductionStore(store);
   const pool = input.poolId ? store.pools.get(input.poolId) : null;
-  const stops = pool ? [...pool.bookings].sort((x, y) => x.slot.localeCompare(y.slot))
-    : (input.stops || []).map((s) => ({ slot: s.slot || s.startTime, startTime: s.startTime || s.slot, vendor: s.name || s.vendor || s.area, vendorId:s.vendorId, area: s.area, count: s.count || 2, durationMins:s.durationMins, travelMins:s.travelMins, bufferMins:s.bufferMins, lat: s.lat, lng: s.lng }));
+  const stops = pool ? [...pool.bookings].sort((x, y) => appointmentInterval(x).startMins - appointmentInterval(y).startMins)
+    : (input.stops || []).slice(0, 10).map((s) => ({ slot: s.slot || s.startTime, startTime: s.startTime || s.slot, vendor: s.name || s.vendor || s.area, vendorId:s.vendorId, area: s.area, count: s.count || 2, durationMins:s.durationMins, travelMins:s.travelMins, bufferMins:s.bufferMins, lat: s.lat, lng: s.lng }));
+  if (Array.isArray(input.stops) && input.stops.length > 10)
+    throw err("TOO_MANY_STOPS", "Maximum 10 route stops allowed per travel match request");
   if (stops.length < 2) throw err("BAD_ROUTE", "Need at least two salon stops for travel matching");
-  const speedKmh = Number(input.speedKmh || 25);
+  const speedKmh = Number(input.speedKmh ?? 25);
+  if (!Number.isFinite(speedKmh) || speedKmh < 5 || speedKmh > 100)
+    throw err("BAD_SPEED", "speedKmh must be between 5 and 100");
   const legs = [];
   for (let i = 0; i < stops.length - 1; i++) {
     const fromVendor = store.vendors.get(stops[i].vendorId), toVendor = store.vendors.get(stops[i + 1].vendorId);
@@ -809,7 +862,8 @@ export function travelMatch(store, input = {}) {
       source: km===null ? "unknown-location" : (coordSourceOf(stops[i].area||fromVendor?.area||pool?.area, stops[i].lat??fromVendor?.lat, stops[i].lng??fromVendor?.lng)!=="salon-coordinates"||coordSourceOf(stops[i+1].area||toVendor?.area||pool?.area, stops[i+1].lat??toVendor?.lat, stops[i+1].lng??toVendor?.lng)!=="salon-coordinates") ? "area-coordinates-fallback" : "coordinates-estimate-no-live-traffic",
       ...travelLegClarity({ fromSlot: fromInterval.startTime, toSlot: toInterval.startTime, workMins, travelMins, bufferMins, slotGap, slackMins, km, speedKmh }) });
   }
-  const first = coordsOf(stops[0].area || pool?.area, stops[0].lat, stops[0].lng);
+  const firstVendor = store.vendors.get(stops[0].vendorId);
+  const first = coordsOf(stops[0].area || firstVendor?.area || pool?.area, stops[0].lat ?? firstVendor?.lat, stops[0].lng ?? firstVendor?.lng);
   const artists = [...store.vendors.values()]
     .filter((v) => v.type === "artist" && v.status === "approved")
     .map((v) => { const km = distanceKm(coordsOf(v.area, v.lat, v.lng), first);

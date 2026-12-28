@@ -42,11 +42,14 @@ export function checkRateLimit(store, bucket, identity, now = new Date(), limits
   }
   hits.push(now.getTime());
   store.rateLimits[key] = hits;
-  // Bound snapshot growth: drop empty/expired buckets opportunistically.
+  // Bound snapshot growth: prune against the longest configured window (60m)
+  // so short-window buckets (e.g. login 15m) never shorten 1h buckets.
   const keys = Object.keys(store.rateLimits);
   if (keys.length > 500) {
+    const maxWindowMs = Math.max(...Object.values(limits).map(([, w]) => w), 60 * 60 * 1000);
+    const pruneCutoff = now.getTime() - maxWindowMs;
     for (const k of keys) {
-      store.rateLimits[k] = store.rateLimits[k].filter((t) => t > cutoff);
+      store.rateLimits[k] = store.rateLimits[k].filter((t) => t > pruneCutoff);
       if (!store.rateLimits[k].length) delete store.rateLimits[k];
     }
   }
