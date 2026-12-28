@@ -2,6 +2,8 @@
 
 Status as of 28 Dec 2026. **Nothing below is live. Do not claim otherwise.**
 
+Single source of truth: `providerStatus()` in `src/production.js`, exposed as `backend.providers` in `/api/state`. UI, README and this doc must match it; do not hard-code provider status elsewhere.
+
 | Provider | Status | What happens today | Enable gate |
 | --- | --- | --- | --- |
 | Razorpay | **OFF** (no keys, KYC deferred) | `createRazorpayOrder/Refund` return `provider_disabled`; no network call | Akshat approval + KYC + keys entered by Akshat in Lambda env only |

@@ -160,12 +160,12 @@ test("artist day rate: own rate required, split uses it, profile update works", 
   for (const r of [...salons, artist])
     assert.equal(api.handle("POST", `/api/vendors/${r.body.user.vendorId}/approve`, {}, auth(admin)).status, 200);
   assert.equal(api.handle("POST", "/api/availability",
-    { artistId: artist.body.user.id, date: "2026-12-27", slots: ["10:00", "13:00", "16:00"] },
+    { artistId: artist.body.user.id, date: DEMO_DATE, slots: ["10:00", "13:00", "16:00"] },
     auth(artist)).status, 200);
   let result;
   ["10:00", "13:00", "16:00"].forEach((slot, i) => {
     result = api.handle("POST", "/api/bookings", {
-      vendorId: salons[i].body.user.vendorId, date: "2026-12-27", area: "Banjara Hills",
+      vendorId: salons[i].body.user.vendorId, date: DEMO_DATE, area: "Banjara Hills",
       category: "party-makeup", slot, count: 2, pricePer: 5000, customerConsent: true,
     }, auth(salons[i]));
     assert.equal(result.status, 201, JSON.stringify(result.body));

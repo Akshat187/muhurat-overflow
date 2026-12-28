@@ -155,7 +155,7 @@ test("concurrent last-seat requests: one version wins, capacity stays 6/6", asyn
   };
   const event = (body) => ({
     rawPath: "/api/bookings", requestContext: { http: { method: "POST" } },
-    headers: {}, body: JSON.stringify(body),
+    headers: { "x-demo-session": "11111111-1111-4111-8111-111111111111" }, body: JSON.stringify(body),
   });
   const booking = {
     vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12",

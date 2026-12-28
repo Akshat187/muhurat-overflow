@@ -4,7 +4,7 @@
 
 🌐 **Live:** https://muhurat.amplify.app/
 📺 **Demo video:** https://youtu.be/8Mu2rmVKx-0
-🧪 Tests **291/291** passing
+🧪 Tests: run `npm test` (count changes as coverage grows)
 📍 **Status:** Supervised pilot-ready — Hyderabad pilot, not general production yet
 
 ![Muhurat Overflow](public/assets/bride-hero.webp)
@@ -108,7 +108,7 @@ next start  ≥  previous end  +  travel time  +  safety buffer
 ### For admin
 - Verification queue with manual checklist (call/video, proof link, duplicate checks, penny-drop)
 - Pool, payment and payout oversight with audit activity
-- Manual UPI verification, provider setup checklist, backup export, health panel
+- Manual UPI verification, provider setup checklist, backup export (including waitlist leads), health panel
 
 ### General
 - English + Hindi UI, mobile-first with bottom navigation
@@ -146,6 +146,8 @@ Design details: [docs/entity-storage-v3.md](docs/entity-storage-v3.md)
 
 ## Payments and OTP — honest state
 
+Single source of truth: `providerStatus()` in `src/production.js` (`backend.providers` in `/api/state`). Table below must match it.
+
 | Feature | State |
 |---------|-------|
 | Manual UPI + admin verification | ✅ Live — owner UPI configured, admin verifies against bank statement |
@@ -174,7 +176,7 @@ Operating procedure: [docs/admin-trust-sop.md](docs/admin-trust-sop.md)
 
 ```bash
 npm start        # local server
-npm test         # full test suite — 291/291
+npm test         # full test suite
 ```
 
 No dependencies to install (Node.js 22, zero-dependency app).

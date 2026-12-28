@@ -4,7 +4,7 @@
 import {
   CATEGORIES, RuleError, addBooking, artistCancelAssignment, cancelBooking, cancelPool, createStore, findVendors,
   approveRevisedFee, commitShare, payShareSimulation, recoverPool, setAvailability, joinVendor, parseChat, publicPool, publicVendor, respondAssignment,
-  reviewVendor, runScheduledJobs, seedDemoVendors, demoDate, updateArtistDayRate,
+  reviewVendor, runScheduledJobs, seedDemoVendors, demoDate, updateArtistDayRate, isPublicVendor,
 } from "./rules.js";
 import { audit, authenticate, createSession, ensureAuthStore, loginUser, logoutUser, publicUser, recoverProductionAdmin, registerUser, requireRole, requireUser } from "./auth.js";
 import { parseWithFallback } from "./aws-plan.js";
@@ -60,7 +60,7 @@ export function createApi(options = {}) {
   const state = (actor = null) => ({
     mode: (options.mode || "local").startsWith("aws") ? "live-aws" : "demo",
     pools: [...store.pools.values()].map((p) => publicPool(p)),
-    vendors: [...store.vendors.values()].map((v) => publicVendor(v, store)),
+    vendors: [...store.vendors.values()].filter((v) => isPublicVendor(v, actor)).map((v) => publicVendor(v, store)),
     trace: store.trace,
     me: publicUser(actor, store),
     audit: actor?.role === "admin" ? store.audit.slice(-100).reverse() : [],
@@ -316,6 +316,12 @@ export function createApi(options = {}) {
         const cat = CATEGORIES[body.category || body.categoryId || "party-makeup"];
         if (!cat) throw new RuleError("BAD_CATEGORY", "Unknown category");
         if (!cat.live || cat.placeholder) { const e = new RuleError("CATEGORY_NOT_LIVE", `${cat.label} is not live yet (CATEGORY_NOT_LIVE) — join the waitlist`); e.status = 403; throw e; }
+        // Booking auth: real vendors need their salon login (assert below);
+        // labelled demo vendors need an isolated demo session on AWS so an
+        // anonymous caller cannot write into shared production state.
+        if (!actor && isDemoVendor(body.vendorId) &&
+            (options.mode || "").startsWith("aws") && !normalizedHeaders["x-demo-session"])
+          requireUser(actor);
         assertSalonOwnership(actor, body.vendorId);
         const vendor = store.vendors.get(body.vendorId);
         const result = addBooking(store, { ...body, ownerUserId: vendor?.ownerUserId || null }, normalizedHeaders["idempotency-key"] || body.idempotencyKey);

@@ -7,7 +7,7 @@ import { createHandler } from "../src/lambda.js";
 const event = (method, path, body) => ({
   rawPath: path,
   requestContext: { http: { method } },
-  headers: {},
+  headers: { "x-demo-session": "11111111-1111-4111-8111-111111111111" },
   body: body ? JSON.stringify(body) : undefined,
 });
 

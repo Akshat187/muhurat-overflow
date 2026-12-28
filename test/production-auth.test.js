@@ -73,13 +73,13 @@ test("cross-owner salon and artist actions are forbidden", () => {
   const artist2 = register(api, artistBody(2));
   for (const a of [salon1, salon2, artist1, artist2]) approve(api, admin, a.user.vendorId);
 
-  const booking = { vendorId: salon1.user.vendorId, date: "2026-12-27", area: "Banjara Hills", category: "party-makeup", slot: "10:00", count: 2, pricePer: 5000, customerConsent: true };
+  const booking = { vendorId: salon1.user.vendorId, date: DEMO_DATE, area: "Banjara Hills", category: "party-makeup", slot: "10:00", count: 2, pricePer: 5000, customerConsent: true };
   assert.equal(api.handle("POST", "/api/bookings", booking).status, 401);
   assert.equal(api.handle("POST", "/api/bookings", booking, auth(salon2)).status, 403);
   assert.equal(api.handle("POST", "/api/bookings", booking, auth(artist1)).status, 403);
   assert.equal(api.handle("POST", "/api/bookings", booking, auth(salon1)).status, 201);
 
-  const availability = { artistId: artist1.user.id, date: "2026-12-27", slots: ["10:00", "13:00", "16:00"] };
+  const availability = { artistId: artist1.user.id, date: DEMO_DATE, slots: ["10:00", "13:00", "16:00"] };
   assert.equal(api.handle("POST", "/api/availability", availability).status, 401);
   assert.equal(api.handle("POST", "/api/availability", availability, auth(artist2)).status, 403);
   assert.equal(api.handle("POST", "/api/availability", availability, auth(salon1)).status, 403);
@@ -94,13 +94,13 @@ test("real Hyderabad pool assigns approved available artist, backup, fee approva
   const artist2 = register(api, artistBody(2, 4800));
   for (const a of [...salons, artist1, artist2]) approve(api, admin, a.user.vendorId);
   for (const artist of [artist1, artist2]) {
-    assert.equal(api.handle("POST", "/api/availability", { artistId: artist.user.id, date: "2026-12-27", slots: ["10:00", "13:00", "16:00"] }, auth(artist)).status, 200);
+    assert.equal(api.handle("POST", "/api/availability", { artistId: artist.user.id, date: DEMO_DATE, slots: ["10:00", "13:00", "16:00"] }, auth(artist)).status, 200);
   }
   const slots = ["10:00", "13:00", "16:00"];
   let result;
   salons.forEach((salon, i) => {
     result = api.handle("POST", "/api/bookings", {
-      vendorId: salon.user.vendorId, date: "2026-12-27", area: "Banjara Hills",
+      vendorId: salon.user.vendorId, date: DEMO_DATE, area: "Banjara Hills",
       category: "party-makeup", slot: slots[i], count: 2, pricePer: 5000, customerConsent: true,
     }, auth(salon));
     assert.equal(result.status, 201, JSON.stringify(result.body));
@@ -128,14 +128,14 @@ test("artist availability conflict and confirmed route cannot be removed", () =>
   const artist = register(api, artistBody(1));
   approve(api, admin, artist.user.vendorId);
   assert.equal(api.handle("POST", "/api/availability", { artistId: artist.user.id, date: "2026-02-30", slots: ["10:00"] }, auth(artist)).status, 422);
-  assert.equal(api.handle("POST", "/api/availability", { artistId: artist.user.id, date: "2026-12-27", slots: ["10:00"] }, auth(artist)).status, 200);
+  assert.equal(api.handle("POST", "/api/availability", { artistId: artist.user.id, date: DEMO_DATE, slots: ["10:00"] }, auth(artist)).status, 200);
   // Simulate a confirmed route in the store, then try to remove its slot.
   api.store.pools.set("confirmed", {
-    id: "confirmed", date: "2026-12-27", area: "Banjara Hills", category: "party-makeup",
+    id: "confirmed", date: DEMO_DATE, area: "Banjara Hills", category: "party-makeup",
     bookings: [], commitments: [], ledger: [], status: "confirmed", triggerCount: 1,
     assignment: { artist: { id: artist.user.id }, route: [{ slot: "10:00" }] },
   });
-  const blocked = api.handle("POST", "/api/availability", { artistId: artist.user.id, date: "2026-12-27", slots: ["13:00"] }, auth(artist));
+  const blocked = api.handle("POST", "/api/availability", { artistId: artist.user.id, date: DEMO_DATE, slots: ["13:00"] }, auth(artist));
   assert.equal(blocked.status, 422);
   assert.equal(blocked.body.error, "ARTIST_DOUBLE_BOOKED");
 });
@@ -147,7 +147,7 @@ test("pool cancel and recovery are authorized and audited", () => {
   const outsider = register(api, salonBody(2));
   approve(api, admin, salon.user.vendorId);
   const booked = api.handle("POST", "/api/bookings", {
-    vendorId: salon.user.vendorId, date: "2026-12-27", area: "Banjara Hills",
+    vendorId: salon.user.vendorId, date: DEMO_DATE, area: "Banjara Hills",
     category: "party-makeup", slot: "10:00", count: 2, pricePer: 5000, customerConsent: true,
   }, auth(salon)).body;
   assert.equal(api.handle("POST", "/api/pools/cancel", { poolId: booked.pool.id }, auth(outsider)).status, 403);
@@ -196,7 +196,7 @@ test("demo fallback fail-safe: real account actions never run on demo data", asy
   assert.match(html, /Illustration \(example data, not live bookings\)/);
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
   assert.match(readme, /caf3cf88/);
-  assert.match(readme, /Tests \*\*291\/291\*\*/);
+  assert.doesNotMatch(readme, /291\/291/); // no stale hard-coded test count
   assert.match(readme, /9g03ws5rdo/);
   assert.match(readme, /STORAGE_MODE=entity/);
 });

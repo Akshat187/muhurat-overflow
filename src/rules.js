@@ -941,7 +941,9 @@ export function publicPool(pool, cfg = CATEGORIES[pool.category]) {
   const total = pool.bookings.reduce((s, x) => s + x.count, 0);
   const cutoff = new Date(pool.date + "T00:00:00Z"); cutoff.setUTCHours(cutoff.getUTCHours() - 48);
   const openSlots = cfg.slots.filter((s) => pool.bookings.filter((x) => x.slot === s).reduce((n, x) => n + x.count, 0) < cfg.slotCapacity);
+  const expired = pool.date < demoDate();
   return { id: pool.id, date: pool.date, area: pool.area, category: pool.category, status: pool.status,
+    expired, displayStatus: expired && ["open","released","unfilled"].includes(pool.status) ? "expired" : pool.status,
     counter: total, threshold: cfg.threshold,
     bookings: pool.bookings.map((b) => ({ ...b, consentSlipText: b.customerConsent ? consentSlipText(pool, b) : null })),
     commitments: pool.commitments || [], ledger: pool.ledger || [], notices: pool.notices || [],
@@ -976,6 +978,14 @@ export function parseChat(text, year = new Date().getFullYear()) {
   };
 }
 
+// Test/sample/rejected/pending vendors must never appear publicly, even if
+// a test record was accidentally approved (e.g. "TEST DELETE Vault").
+export const isTestOrSampleVendor = (v) =>
+  /\b(test|delete|sample|dummy|fake)\b/i.test(String(v?.shopName || "")) && !v?.demo;
+export const isPublicVendor = (v, actor = null) =>
+  actor?.role === "admin" || (actor && v.ownerUserId === actor.id) ||
+  ((v.status === "approved" || v.status === "demo") && !isTestOrSampleVendor(v));
+
 // ---- Find a vendor (support page, pool stays the hero) ----
 // Only verified or clearly-labelled demo vendors, inside budget, cheapest first.
 // Pending/rejected never appear. No phone number is exposed here.
@@ -991,7 +1001,7 @@ export function findVendors(vendors, { budget = 0, area = "", lat = null, lng = 
     return Math.round(6371 * 2 * Math.asin(Math.sqrt(h)) * 10) / 10;
   };
   return vendors
-    .filter((v) => v.status === "approved" || v.status === "demo")
+    .filter((v) => (v.status === "approved" || v.status === "demo") && !isTestOrSampleVendor(v))
     .filter((v) => v.dayRate > 0 && (!budget || v.dayRate <= budget))
     .filter((v) => hasUserCoords || !want || v.area.toLowerCase().includes(want) || want.includes(v.area.toLowerCase()))
     .map((v) => ({ v, distanceKm: dist(v) }))

@@ -15,7 +15,7 @@ if (checksum !== backup.checksumSha256) throw new Error("Checksum mismatch — b
 const store = ensureProductionStore(ensureAuthStore(restoreStore(backup.snapshot)));
 const counts = { users: store.users.size, vendors: store.vendors.size, pools: store.pools.size,
   payments: store.payments.length, payouts: store.payouts.length, refunds: store.refunds.length,
-  notifications: store.notifications.length, audit: store.audit.length };
+  notifications: store.notifications.length, audit: store.audit.length, waitlist: (store.waitlist || []).length };
 for (const [k, v] of Object.entries(counts))
   if (backup.counts?.[k] !== undefined && backup.counts[k] !== v) throw new Error(`Count mismatch ${k}: backup ${backup.counts[k]} restored ${v}`);
 // Round-trip must serialize without error.

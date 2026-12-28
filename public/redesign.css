@@ -387,3 +387,8 @@ body.redesign-complete{background:#FFF8EE}
 /* Workspace: one navigation only — left sidebar (mobile bottom nav/drawer).
    Top pooling tabs belong to public/pooling demo pages, not dashboards. */
 body[data-view="salon"] .subnav,body[data-view="artist"] .subnav,body[data-view="admin"] .subnav{display:none!important}
+
+/* DeepSeek audit: minimum 44px tap targets (WCAG target size) */
+.langbar button,.topnav button,.subnav button,.login-pill,.auth-switch button,
+.footer-demo button,.classical-status-btn,.offline-banner button,.demo-account-banner button{
+  min-height:44px;min-width:44px;padding-inline:max(12px,1em)}
