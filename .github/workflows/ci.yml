@@ -31,7 +31,7 @@ jobs:
           fi
       - name: Run browser E2E suite (CDP)
         run: node scripts/e2e-browser.mjs
-    dynamodb:
+      dynamodb:
         name: DynamoDB Local concurrency
         runs-on: ubuntu-latest
         timeout-minutes: 10
@@ -41,6 +41,7 @@ jobs:
             ports:
               - 8000:8000
           env:
+                
             AWS_REGION: ap-southeast-2
             AWS_ACCESS_KEY_ID: local-test
             AWS_SECRET_ACCESS_KEY: local-test
@@ -48,21 +49,22 @@ jobs:
             CONFIRM_AWS_TEST: "1"
             TABLE_NAME: MuhuratOverflowTest
         steps:
-            - uses: actions/checkout@v4
-            - uses: actions/setup-node@v4
-              with:
-                node-version: 22
-            - name: Install DynamoDB client for the concurrency check
-              run: npm install --no-save @aws-sdk/client-dynamodb
-            - name: Wait for DynamoDB Local
-              run: |
-                for attempt in $(seq 1 30); do
-                  if curl --silent --output /dev/null http://localhost:8000/; then
-                    exit 0
-                  fi
-                  sleep 2
-                done
-                echo "DynamoDB Local did not become ready" >&2
-                exit 1
-            - name: Run DynamoDB concurrency check
-              run: node scripts/aws-concurrency-check.mjs
+    
+          - uses: actions/checkout@v4
+          - uses: actions/setup-node@v4
+            with:
+              node-version: 22
+          - name: Install DynamoDB client for the concurrency check
+            run: npm install --no-save @aws-sdk/client-dynamodb
+          - name: Wait for DynamoDB Local
+            run: |
+              for attempt in $(seq 1 30); do
+                if curl --silent --output /dev/null http://localhost:8000/; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "DynamoDB Local did not become ready" >&2
+              exit 1
+          - name: Run DynamoDB concurrency check
+            run: node scripts/aws-concurrency-check.mjs
