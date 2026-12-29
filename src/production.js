@@ -687,7 +687,7 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
     throw err("NOT_PENDING", `This proof is already ${payment.status}.`, 409);
   const approve = input?.approve === true || input?.decision === "verify";
   const reject = input?.approve === false || input?.decision === "reject";
-  if (!approve && !reject) throw err("BAD_DECISION", "Decision must be verify or reject");
+  if (approve === reject) throw err("BAD_DECISION", "Decision must be exactly one of verify or reject");
   const pool = store.pools.get(payment.poolId);
   // Step 2 (ChatGPT strict review P1): the verification deadline is enforced
   // here, not only by the scheduler. If the job has not run yet, a late
@@ -695,18 +695,31 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
   // expire exactly like runScheduledJobs (pool unfilled, payments
   // refund-pending, payouts blocked), then refuse the review.
   const deadlineAt = payment.verificationDeadlineAt ? new Date(payment.verificationDeadlineAt) : null;
+  // Fail closed: a missing/corrupt deadline must never approve (legacy or
+  // tampered rows). Reject stays available so admin can clear a bad proof.
+  if (approve && (!deadlineAt || Number.isNaN(deadlineAt.getTime())))
+    throw err("VERIFICATION_DEADLINE_MISSING",
+      "This proof has no valid verification deadline; it cannot be approved. Reject it and ask the salon to resubmit.", 409);
   if (deadlineAt && !Number.isNaN(deadlineAt.getTime()) && now >= deadlineAt) {
-    payment.verificationExpiredAt = now.toISOString();
+    // Expire every overdue pending proof for this pool, not only the one
+    // under review, so unfilledDetails/refunds match the scheduler.
+    const expired = (store.payments || []).filter((x) => x.poolId === payment.poolId &&
+      x.provider === "manual_upi" && x.status === "manual_upi_pending_verification" &&
+      x.verificationDeadlineAt && now >= new Date(x.verificationDeadlineAt));
+    for (const x of expired) { x.verificationExpiredAt = now.toISOString(); x.seatStatus = "released_refund_pending"; }
     if (pool?.status === "confirmed") {
       const affectedVerifiedPaymentIds = (store.payments || [])
         .filter((x) => x.poolId === pool.id && ["paid_manual_upi", "paid", "captured"].includes(x.status))
         .map((x) => x.id);
       markPoolUnfilled(store, pool, "manual_upi_verification_cutoff", now);
-      pool.unfilledDetails = { expiredUnverifiedPaymentIds: [payment.id], affectedVerifiedPaymentIds };
+      pool.unfilledDetails = { expiredUnverifiedPaymentIds: expired.map((x) => x.id), affectedVerifiedPaymentIds };
       if (affectedVerifiedPaymentIds.length)
         addPoolNotice(store, pool, "verified_payments_priority_refund",
           `${affectedVerifiedPaymentIds.length} already-verified salon payment(s) require priority manual refund to the original payer; payouts are blocked.`, now);
     } else {
+      // Pool already gone: close the proof so it cannot be re-reviewed in a
+      // loop; money stays refund-pending after statement check.
+      payment.status = "refund_pending";
       payment.seatStatus = "released_refund_pending";
     }
     audit(store, actor, "manual_upi_verification_expired", payment.id,

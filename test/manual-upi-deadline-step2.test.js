@@ -95,3 +95,65 @@ test("share mismatch: approve refused when pool share no longer matches amount",
   assert.equal(payment.status, "manual_upi_pending_verification");
   assert.equal(api.store.payouts.length, 0);
 });
+
+test("edge: exact deadline instant is already expired", () => {
+  const { api, payment } = confirmedPoolWithProof();
+  assert.throws(
+    () => reviewManualUpiProof(api.store, admin, { paymentId: payment.id, decision: "verify" },
+      new Date(payment.verificationDeadlineAt)),
+    (e) => e.code === "VERIFICATION_DEADLINE_PASSED");
+  assert.equal(api.store.payouts.length, 0);
+});
+
+test("edge: missing/invalid deadline fails closed for approve, reject still works", () => {
+  for (const bad of [null, "not-a-date"]) {
+    const { api, payment } = confirmedPoolWithProof();
+    payment.verificationDeadlineAt = bad;
+    assert.throws(
+      () => reviewManualUpiProof(api.store, admin, { paymentId: payment.id, decision: "verify" }, submitAt),
+      (e) => e.code === "VERIFICATION_DEADLINE_MISSING", String(bad));
+    assert.equal(payment.status, "manual_upi_pending_verification");
+    assert.equal(api.store.payouts.length, 0);
+    const rejected = reviewManualUpiProof(api.store, admin,
+      { paymentId: payment.id, decision: "reject" }, submitAt);
+    assert.equal(rejected.status, "manual_upi_rejected");
+  }
+});
+
+test("edge: conflicting verify+reject decision refused, proof untouched", () => {
+  const { api, payment } = confirmedPoolWithProof();
+  assert.throws(
+    () => reviewManualUpiProof(api.store, admin,
+      { paymentId: payment.id, approve: true, decision: "reject" }, submitAt),
+    (e) => e.code === "BAD_DECISION");
+  assert.equal(payment.status, "manual_upi_pending_verification");
+  assert.equal(api.store.payouts.length, 0);
+});
+
+test("edge: late review expires all overdue proofs; gone pool closes proof", () => {
+  const { api, pool, payment } = confirmedPoolWithProof();
+  const shareB = pool.assignment.split.find((x) => x.vendorId === "demo-salon-b");
+  const other = submitManualUpiProof(api.store, admin, {
+    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, utr: "STEP2UTR654321",
+  }, env, submitAt);
+  const after = new Date(new Date(payment.verificationDeadlineAt).getTime() + 3600e3);
+  assert.throws(
+    () => reviewManualUpiProof(api.store, admin, { paymentId: payment.id, decision: "verify" }, after),
+    (e) => e.code === "VERIFICATION_DEADLINE_PASSED");
+  assert.deepEqual([...pool.unfilledDetails.expiredUnverifiedPaymentIds].sort(),
+    [payment.id, other.id].sort());
+  assert.equal(other.seatStatus, "released_refund_pending");
+
+  const gone = confirmedPoolWithProof();
+  gone.pool.status = "cancelled";
+  const late = new Date(new Date(gone.payment.verificationDeadlineAt).getTime() + 3600e3);
+  assert.throws(
+    () => reviewManualUpiProof(gone.api.store, admin,
+      { paymentId: gone.payment.id, decision: "verify" }, late),
+    (e) => e.code === "VERIFICATION_DEADLINE_PASSED");
+  assert.equal(gone.payment.status, "refund_pending");
+  assert.throws(
+    () => reviewManualUpiProof(gone.api.store, admin,
+      { paymentId: gone.payment.id, decision: "verify" }, late),
+    (e) => e.code === "NOT_PENDING");
+});
