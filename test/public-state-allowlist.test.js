@@ -75,7 +75,8 @@ test("anonymous /api/state: real pool is aggregate-only allowlist", () => {
   assert.equal(artist.id, "vendor-real-artist");
   assert.equal(artist.userId, undefined);
   assert.equal(body.availability["artist-user-secret"], undefined);
-  assert.ok(body.availability.priya);
+  // Explicit, non-vacuous: demo artist availability is present with slots.
+  assert.deepEqual(Object.values(body.availability.priya), [["10:00", "13:00", "16:00"]]);
   const trace = body.trace.find((x) => x.seq === 99);
   assert.equal(trace.artist, undefined);
   assert.equal(trace.pool, undefined);
@@ -114,9 +115,12 @@ test("demo pool stays fully visible and findVendors hides ownerUserId", () => {
   const api = createApi();
   const demo = api.handle("GET", "/api/state").body.pools[0];
   assert.equal(demo.bookings[0].pricePer, 5000);
-  assert.ok(demo.assignment === null || demo.counter === 4);
+  assert.equal(demo.counter, 4);
+  assert.equal(demo.bookings.length, 2);
+  assert.equal(demo.assignment, null);
   const found = findVendors([...api.store.vendors.values()], { budget: 20000 });
-  assert.ok(found.every((v) => v.ownerUserId === null));
+  assert.ok(found.length > 0, "findVendors returned no vendors to check");
+  for (const v of found) assert.equal(v.ownerUserId, null, `findVendors leaked ownerUserId for ${v.id}`);
   // explicit internal viewer keeps full detail; omitted viewer is anonymous
   const pool = seedRealPool(api, "salon-user-secret");
   assert.equal(publicPool(pool, undefined, INTERNAL_VIEWER).bookings[0].pricePer, 5000);
@@ -183,24 +187,59 @@ test("coordinates: exact only for owner/admin, hidden anonymously (demo too) and
     category: "party-makeup", guestMinutes: 60, secretField: "profile-secret",
     verifiedBadges: ["proof-checked", { bad: true }],
   };
+  // Give the demo pool a real assignment route with exact coordinates, so
+  // the route assertion below cannot pass vacuously on an empty route.
+  const demoStorePool = [...api.store.pools.values()]
+    .find((pl) => pl.bookings.length && pl.bookings.every((b) => b.demo));
+  assert.notEqual(demoStorePool, undefined, "no demo pool seeded");
+  demoStorePool.assignment = {
+    status: "accepted", phase: "CONFIRMED", guaranteeFee: 4500, feeApprovalRequired: false,
+    artist: null, split: [], payments: [], feeApproval: null, rejectedBy: [], timedOutBy: [],
+    route: demoStorePool.bookings.map((b) => ({ slot: b.slot, vendor: b.vendor,
+      vendorId: b.vendorId, count: b.count, lat: 17.4483, lng: 78.3915 })),
+  };
 
   const anon = api.handle("GET", "/api/state").body;
   const anonVendor = anon.vendors.find((v) => v.id === "vendor-real-salon");
+  assert.notEqual(anonVendor, undefined, "real salon missing from anonymous state");
   assert.equal(anonVendor.lat, null);
   assert.equal(anonVendor.lng, null);
-  assert.equal(JSON.stringify(anon).includes("17.44,"), false); // demo 17.4483 is labelled sample
   assert.equal(JSON.stringify(anon).includes("profile-secret"), false);
   const anonArtist = anon.vendors.find((v) => v.id === "vendor-real-artist");
   assert.equal(anonArtist.artistProfile.guestMinutes, 60);
   assert.deepEqual(anonArtist.artistProfile.verifiedBadges, ["proof-checked"]);
   assert.equal(anonArtist.artistProfile.secretField, undefined);
-  // demo flag is not a coordinate bypass: demo vendors/pools hide exact
-  // coordinates anonymously too (area + server-side distance only)
-  assert.equal(anon.vendors.filter((v) => v.demo).every((v) => v.lat === null && v.lng === null), true);
+  // Demo flag is not a coordinate bypass: demo vendors/pools hide exact
+  // coordinates anonymously too (area + server-side distance only).
+  // Explicit per-item assertions with non-empty guards — no vacuous every().
+  const demoVendors = anon.vendors.filter((v) => v.demo);
+  assert.ok(demoVendors.length > 0, "no demo vendors in anonymous state to check");
+  for (const v of demoVendors) {
+    assert.equal(v.lat, null, `demo vendor ${v.id} leaked lat anonymously`);
+    assert.equal(v.lng, null, `demo vendor ${v.id} leaked lng anonymously`);
+  }
   const demoPool = anon.pools.find((pl) => pl.bookings.length && pl.bookings.every((b) => b.demo));
-  assert.ok(demoPool);
-  assert.equal(demoPool.bookings.every((b) => b.lat === null && b.lng === null), true);
-  assert.equal((demoPool.assignment?.route || []).every((r) => r.lat === null && r.lng === null), true);
+  assert.notEqual(demoPool, undefined, "demo pool missing from anonymous state");
+  assert.ok(demoPool.bookings.length > 0, "demo pool has no bookings to check");
+  for (const b of demoPool.bookings) {
+    assert.equal(b.lat, null, `demo booking ${b.vendorId} leaked lat anonymously`);
+    assert.equal(b.lng, null, `demo booking ${b.vendorId} leaked lng anonymously`);
+  }
+  assert.notEqual(demoPool.assignment, null, "demo pool assignment missing");
+  assert.ok(demoPool.assignment.route.length > 0, "demo pool route is empty; assertion would be vacuous");
+  assert.equal(demoPool.assignment.route.length, demoPool.bookings.length);
+  for (const r of demoPool.assignment.route) {
+    assert.equal(r.lat, null, `demo route stop ${r.vendorId} leaked lat anonymously`);
+    assert.equal(r.lng, null, `demo route stop ${r.vendorId} leaked lng anonymously`);
+  }
+  // Real pool route anonymously: stops present, coordinates absent.
+  const realPool = anon.pools.find((p) => p.area === "Madhapur");
+  assert.notEqual(realPool, undefined, "real pool missing from anonymous state");
+  assert.ok(realPool.assignment.route.length > 0, "real pool route is empty; assertion would be vacuous");
+  for (const r of realPool.assignment.route) {
+    assert.equal(r.lat, undefined, `real route stop ${r.vendorId} leaked lat anonymously`);
+    assert.equal(r.lng, undefined, `real route stop ${r.vendorId} leaked lng anonymously`);
+  }
 
   const found = findVendors([...api.store.vendors.values()],
     { budget: 20000, lat: 17.44, lng: 78.39 });
@@ -341,7 +380,7 @@ test("travelMatch returns vendor id, never artist account id", () => {
     { slot: "13:00", area: "Madhapur", vendor: "Other", vendorId: "vendor-other" },
   ] });
   const match = r.artists.find((a) => a.vendorId === "vendor-real-artist");
-  assert.ok(match);
+  assert.notEqual(match, undefined, "travelMatch returned no match for vendor-real-artist");
   assert.equal(match.artistId, "vendor-real-artist");
   assert.equal(JSON.stringify(r).includes("artist-user-secret"), false);
 });
