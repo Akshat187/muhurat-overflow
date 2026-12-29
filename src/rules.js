@@ -184,10 +184,11 @@ export function publicVendor(v, store = null, viewer = null) {
   const duplicateProof = !!(store && proofKey && [...store.vendors.values()].some((x) =>
     x.id !== v.id && x.status !== "rejected" && normalizeProofLink(x.proofLink) === proofKey));
   const privileged = viewer === INTERNAL_VIEWER || viewer?.role === "admin" || (!!viewer && v.ownerUserId === viewer.id);
-  // Exact coordinates only for owner/admin/internal or labelled demo vendors;
-  // anonymous and other logged-in viewers get area only (distance is
-  // computed server-side in findVendors before serialization).
-  const coordsVisible = privileged || !!v.demo;
+  // Exact coordinates only for owner/admin/internal — demo vendors too:
+  // a demo flag must never be a coordinate-disclosure bypass if seed data
+  // is ever replaced by a real vendor. Everyone else gets area only
+  // (distance is computed server-side in findVendors before serialization).
+  const coordsVisible = privileged;
   return { id: v.id, shopName: v.shopName, area: v.area, city: v.city || "Hyderabad", type: v.type, workType: v.workType,
     dayRate: v.dayRate, proofLink: v.proofLink, status: v.status, demo: !!v.demo,
     ownerUserId: privileged ? (v.ownerUserId || null) : null, duplicateProof: privileged ? duplicateProof : false,
@@ -1016,13 +1017,14 @@ export function isPoolParticipant(pool, viewer) {
 }
 const publicRouteTravelLegs = (legs) => (Array.isArray(legs) ? legs : []).map((l) =>
   pick(l, ["fromVendorId", "toVendorId", "distanceKm", "travelMins", "source", "needsManualVerification"]));
-const publicBooking = (pool, b, level) => ({
+const publicBooking = (pool, b, level, coordsVisible = true) => ({
   ...pick(b, ["vendor", "vendorId", "demo", "slot", "startTime", "endTime", "count", "area", "categoryId"]),
   ...(level === "full" ? {
     ...pick(b, ["pricePer", "durationMins", "bufferMins", "travelMins", "travelSource",
       "lat", "lng", "coordSource", "coordArea", "schemaVersion",
       "customerConsent", "customerConsentAt", "customerConsentVersion"]),
     routeTravelLegs: publicRouteTravelLegs(b.routeTravelLegs),
+    ...(coordsVisible ? {} : { lat: null, lng: null }),
     consentSlipText: b.customerConsent ? consentSlipText(pool, b) : null,
   } : level === "route" ? {
     // Assigned artist: route/timing only, never salon price or consent data.
@@ -1034,7 +1036,7 @@ const publicBooking = (pool, b, level) => ({
 });
 const publicAssignment = (a, ctx) => {
   if (!a) return null;
-  const { full, participant, artistSelf, ownVendorIds } = ctx;
+  const { full, participant, artistSelf, ownVendorIds, coordsFull } = ctx;
   const money = full || participant;
   // Split transparency: participants see every feeShare (fairness check),
   // but revenue/keeps only for their own salon (or full/admin/demo).
@@ -1054,7 +1056,8 @@ const publicAssignment = (a, ctx) => {
     artist,
     lastArtist: full && a.lastArtist ? { ...pick(a.lastArtist, ["name", "area", "guaranteeFee", "vendorId"]), id: a.lastArtist.id ?? null } : null,
     route: (a.route || []).map((x) => full || artistSelf || ownVendorIds.has(x.vendorId)
-      ? pick(x, ["slot", "startTime", "endTime", "vendor", "vendorId", "count", "durationMins", "travelMins", "travelSource", "bufferMins", "lat", "lng", "coordSource", "coordArea"])
+      ? { ...pick(x, ["slot", "startTime", "endTime", "vendor", "vendorId", "count", "durationMins", "travelMins", "travelSource", "bufferMins", "lat", "lng", "coordSource", "coordArea"]),
+          ...(coordsFull || artistSelf || ownVendorIds.has(x.vendorId) ? {} : { lat: null, lng: null }) }
       : participant ? pick(x, ["slot", "startTime", "endTime", "vendor", "vendorId", "count"])
       : pick(x, ["slot", "vendor", "vendorId", "count"])),
     split: Object.freeze((a.split || []).map(splitRow).filter(Boolean).map((x) => Object.freeze(x))),
@@ -1085,12 +1088,14 @@ export function publicPool(pool, cfg = CATEGORIES[pool.category], viewer = null)
     ? pool.bookings.filter((b) => b.ownerUserId && b.ownerUserId === viewer.id).map((b) => b.vendorId) : []);
   const artistSelf = !!viewer && !full && pool.assignment?.artist?.id === viewer.id;
   const participant = ownVendorIds.size > 0 || artistSelf;
-  const ctx = { full, participant, artistSelf, ownVendorIds };
+  const coordsFull = viewer === INTERNAL_VIEWER || viewer?.role === "admin";
+  const ctx = { full, participant, artistSelf, ownVendorIds, coordsFull };
   return { id: pool.id, date: pool.date, area: pool.area, category: pool.category, status: pool.status,
     expired, displayStatus: expired && ["open","released","unfilled"].includes(pool.status) ? "expired" : pool.status,
     counter: total, threshold: cfg.threshold,
     bookings: pool.bookings.map((b) => publicBooking(pool, b,
-      full || ownVendorIds.has(b.vendorId) ? "full" : artistSelf ? "route" : "aggregate")),
+      full || ownVendorIds.has(b.vendorId) ? "full" : artistSelf ? "route" : "aggregate",
+      coordsFull || artistSelf || ownVendorIds.has(b.vendorId))),
     // Own commitment only (artist/anonymous: none); count keeps UI honest.
     commitments: full ? [...(pool.commitments || [])]
       : (pool.commitments || []).filter((id) => ownVendorIds.has(id)),
