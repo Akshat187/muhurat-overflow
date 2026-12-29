@@ -873,7 +873,7 @@ export function travelMatch(store, input = {}) {
   const artists = [...store.vendors.values()]
     .filter((v) => v.type === "artist" && v.status === "approved")
     .map((v) => { const km = distanceKm(coordsOf(v.area, v.lat, v.lng), first);
-      return { artistId: v.ownerUserId, name: v.shopName, area: v.area, dayRate: v.dayRate,
+      return { artistId: v.id, vendorId: v.id, name: v.shopName, area: v.area, dayRate: v.dayRate,
         distanceToFirstSalonKm: km, score: (km ?? 25) + v.dayRate / 1000 }; })
     .sort((a, b) => a.score - b.score);
   const knownSlack = legs.map((l) => l.slackMins).filter((x) => x !== null);

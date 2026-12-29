@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createApi } from "../src/api.js";
-import { publicPool, findVendors, INTERNAL_VIEWER } from "../src/rules.js";
+import { publicPool, publicVendor, findVendors, isDemoPool, INTERNAL_VIEWER } from "../src/rules.js";
+import { travelMatch } from "../src/production.js";
 
 const auth = (token) => ({ authorization: `Bearer ${token}` });
 
@@ -168,4 +169,174 @@ test("fail-closed defaults and participant sees fee shares, not other revenue", 
     { poolId: pool.id, vendorId: "vendor-real-salon", customerConsent: true }, auth(salon.token)).body;
   assert.equal(committed.bookings[1].pricePer, null);
   assert.equal(committed.assignment.split[1].revenue, undefined);
+});
+
+test("coordinates: exact only for owner/admin/demo, hidden anonymously and in findVendors", () => {
+  const api = createApi();
+  const salon = api.handle("POST", "/api/auth/register", {
+    role: "salon", name: "Salon Owner", email: "coord@test.in", phone: "9811111115",
+    area: "Madhapur", password: "password1234",
+    shopName: "Real Salon", proofLink: "https://instagram.com/realsalon4",
+  }).body;
+  seedRealPool(api, salon.user.id);
+  api.store.vendors.get("vendor-real-artist").artistProfile = {
+    category: "party-makeup", guestMinutes: 60, secretField: "profile-secret",
+    verifiedBadges: ["proof-checked", { bad: true }],
+  };
+
+  const anon = api.handle("GET", "/api/state").body;
+  const anonVendor = anon.vendors.find((v) => v.id === "vendor-real-salon");
+  assert.equal(anonVendor.lat, null);
+  assert.equal(anonVendor.lng, null);
+  assert.equal(JSON.stringify(anon).includes("17.44,"), false); // demo 17.4483 is labelled sample
+  assert.equal(JSON.stringify(anon).includes("profile-secret"), false);
+  const anonArtist = anon.vendors.find((v) => v.id === "vendor-real-artist");
+  assert.equal(anonArtist.artistProfile.guestMinutes, 60);
+  assert.deepEqual(anonArtist.artistProfile.verifiedBadges, ["proof-checked"]);
+  assert.equal(anonArtist.artistProfile.secretField, undefined);
+  // labelled demo vendor coordinates stay visible
+  assert.notEqual(anon.vendors.find((v) => v.demo && v.lat !== null), undefined);
+
+  const found = findVendors([...api.store.vendors.values()],
+    { budget: 20000, lat: 17.44, lng: 78.39 });
+  const foundReal = found.find((v) => v.id === "vendor-real-salon");
+  assert.equal(foundReal.lat, null);
+  assert.equal(foundReal.lng, null);
+  assert.equal(typeof foundReal.distanceKm, "number"); // server-side distance still works
+
+  const mine = api.handle("GET", "/api/state", {}, auth(salon.token)).body;
+  assert.equal(mine.vendors.find((v) => v.id === "vendor-real-salon").lat, 17.44); // owner
+  assert.equal(mine.vendors.find((v) => v.id === "vendor-real-artist").lat, null); // not owner
+
+  const admin = api.handle("POST", "/api/auth/register", {
+    role: "admin", name: "Admin", email: "coord-admin@test.in", phone: "9811111116",
+    area: "Madhapur", password: "password1234",
+  }).body;
+  const adminState = api.handle("GET", "/api/state", {}, auth(admin.token)).body;
+  assert.equal(adminState.vendors.find((v) => v.id === "vendor-real-salon").lat, 17.44);
+
+  // omitted viewer is anonymous for vendors too
+  assert.equal(publicVendor(api.store.vendors.get("vendor-real-salon")).lat, null);
+});
+
+test("trace: empty-bookings real pool is not demo; counter/source stripped for real pools", () => {
+  const api = createApi();
+  seedRealPool(api, "salon-user-secret");
+  const emptyPool = {
+    id: "2099-02-02|madhapur|party-makeup", date: "2099-02-02", area: "Madhapur",
+    category: "party-makeup", status: "open", triggerCount: 0, bookings: [],
+    commitments: [], ledger: [], notices: [], assignment: null,
+  };
+  api.store.pools.set(emptyPool.id, emptyPool);
+  assert.equal(isDemoPool(emptyPool), false);
+  assert.equal(isDemoPool(null), false);
+  assert.equal(isDemoPool({ bookings: [{ demo: true }] }), true);
+  assert.equal(isDemoPool({ bookings: [{ demo: true }, { demo: false }] }), false);
+  api.store.trace.push(
+    { seq: 100, at: "2098-12-01T00:00:00Z", event: "pool_opened", pool: emptyPool.id,
+      artist: "artist-user-secret", vendor: "vendor-real-salon", counter: 0, source: "real-source" },
+    { seq: 101, at: "2098-12-01T00:00:00Z", event: "artist_accepted",
+      pool: "2099-01-01|madhapur|party-makeup", artist: "artist-user-secret",
+      counter: 2, source: "real-source" },
+  );
+  const anon = api.handle("GET", "/api/state").body;
+  for (const seq of [100, 101]) {
+    const t = anon.trace.find((x) => x.seq === seq);
+    assert.equal(t.pool, undefined, `trace ${seq} leaked pool`);
+    assert.equal(t.artist, undefined);
+    assert.equal(t.vendor, undefined);
+    assert.equal(t.counter, undefined);
+    assert.equal(t.source, undefined);
+  }
+  assert.equal(JSON.stringify(anon).includes("real-source"), false);
+
+  const admin = api.handle("POST", "/api/auth/register", {
+    role: "admin", name: "Admin", email: "trace-admin@test.in", phone: "9811111117",
+    area: "Madhapur", password: "password1234",
+  }).body;
+  const adminTrace = api.handle("GET", "/api/state", {}, auth(admin.token)).body.trace;
+  const entry = adminTrace.find((x) => x.seq === 100);
+  assert.equal(entry.pool, emptyPool.id); // admin still sees full trace
+  entry.pool = "mutated";
+  assert.equal(api.store.trace.find((x) => x.seq === 100).pool, emptyPool.id); // copy, not reference
+});
+
+test("financial isolation at API level: salon own rows only, artist none, non-participant aggregate", () => {
+  const api = createApi();
+  const salon = api.handle("POST", "/api/auth/register", {
+    role: "salon", name: "Salon Owner", email: "fin@test.in", phone: "9811111118",
+    area: "Madhapur", password: "password1234",
+    shopName: "Real Salon", proofLink: "https://instagram.com/realsalon5",
+  }).body;
+  const artist = api.handle("POST", "/api/auth/register", {
+    role: "artist", name: "Real Artist", email: "fin-artist@test.in", phone: "9811111119",
+    area: "Madhapur", password: "password1234",
+    shopName: "Real Artist", proofLink: "https://instagram.com/realartist5", dayRate: 4500,
+  }).body;
+  const pool = seedRealPool(api, salon.user.id);
+  pool.assignment.artist.id = artist.user.id;
+  pool.bookings[0].routeTravelLegs = [{ fromVendorId: "vendor-real-salon", toVendorId: "vendor-other",
+    distanceKm: 3.2, travelMins: 12, source: "osrm-road-no-traffic", secretLegField: "leg-secret" }];
+  pool.bookings.push({ vendor: "Other Salon", vendorId: "vendor-other", ownerUserId: "other-secret",
+    demo: false, slot: "13:00", startTime: "13:00", endTime: "14:00", count: 2, pricePer: 7777,
+    area: "Madhapur", customerConsent: true });
+  pool.commitments.push("vendor-other");
+  pool.assignment.split.push({ vendor: "Other Salon", vendorId: "vendor-other", slot: "13:00", count: 2, revenue: 15554, feeShare: 1500, keeps: 14054 });
+  pool.assignment.payments.push({ vendor: "Other Salon", vendorId: "vendor-other", amount: 1500, status: "PENDING_SIMULATION", simulation: true });
+  pool.ledger.push({ id: "led-2", type: "payment_simulation", vendorId: "vendor-other", amount: 1500, status: "PAID_SIMULATION" });
+
+  const mine = api.handle("GET", "/api/state", {}, auth(salon.token)).body
+    .pools.find((p) => p.area === "Madhapur");
+  assert.deepEqual(mine.assignment.payments.map((p) => p.vendorId), ["vendor-real-salon"]);
+  assert.deepEqual(mine.ledger.map((l) => l.vendorId), ["vendor-real-salon"]);
+  assert.deepEqual(mine.commitments, ["vendor-real-salon"]);
+  assert.equal(mine.commitmentsCount, 2);
+  assert.equal(mine.bookings[0].routeTravelLegs[0].travelMins, 12);
+  assert.equal(mine.bookings[0].routeTravelLegs[0].secretLegField, undefined);
+  assert.equal(JSON.stringify(mine).includes("leg-secret"), false);
+
+  const artistView = api.handle("GET", "/api/state", {}, auth(artist.token)).body
+    .pools.find((p) => p.area === "Madhapur");
+  assert.deepEqual(artistView.assignment.payments, []);
+  assert.deepEqual(artistView.ledger, []);
+  assert.deepEqual(artistView.commitments, []);
+  assert.equal(artistView.commitmentsCount, 2);
+  assert.equal(artistView.bookings[0].pricePer, null);
+  assert.equal(artistView.bookings[0].lat, 17.44); // route detail for assigned artist
+  assert.equal(artistView.assignment.guaranteeFee, 4500);
+  assert.equal(artistView.assignment.split[0].revenue, undefined);
+
+  const outsider = api.handle("POST", "/api/auth/register", {
+    role: "salon", name: "Outsider", email: "fin-out@test.in", phone: "9811111120",
+    area: "Kondapur", password: "password1234",
+    shopName: "Outsider Salon", proofLink: "https://instagram.com/outsider5",
+  }).body;
+  const outView = api.handle("GET", "/api/state", {}, auth(outsider.token)).body
+    .pools.find((p) => p.area === "Madhapur");
+  assert.deepEqual(outView.assignment.payments, []);
+  assert.deepEqual(outView.ledger, []);
+  assert.deepEqual(outView.commitments, []);
+  assert.deepEqual(outView.assignment.split, []);
+  assert.equal(outView.bookings[0].pricePer, null);
+
+  // Mutation response isolation (commit-share re-serialized for actor).
+  pool.status = "open";
+  const committed = api.handle("POST", "/api/commit-share",
+    { poolId: pool.id, vendorId: "vendor-real-salon", customerConsent: true }, auth(salon.token)).body;
+  assert.deepEqual(committed.assignment.payments.map((p) => p.vendorId), ["vendor-real-salon"]);
+  assert.deepEqual(committed.ledger.map((l) => l.vendorId), ["vendor-real-salon"]);
+  assert.deepEqual(committed.commitments, ["vendor-real-salon"]);
+});
+
+test("travelMatch returns vendor id, never artist account id", () => {
+  const api = createApi();
+  seedRealPool(api, "salon-user-secret");
+  const r = travelMatch(api.store, { stops: [
+    { slot: "10:00", area: "Madhapur", vendor: "Real Salon", vendorId: "vendor-real-salon" },
+    { slot: "13:00", area: "Madhapur", vendor: "Other", vendorId: "vendor-other" },
+  ] });
+  const match = r.artists.find((a) => a.vendorId === "vendor-real-artist");
+  assert.ok(match);
+  assert.equal(match.artistId, "vendor-real-artist");
+  assert.equal(JSON.stringify(r).includes("artist-user-secret"), false);
 });

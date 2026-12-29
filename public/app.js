@@ -892,7 +892,7 @@ function renderDashboards(state) {
   const myConsentBooking = mine.find((x) => x.customerConsent) || mine[0];
   const consentSlip = myConsentBooking?.consentSlipText || "";
   $("#salonCommit").innerHTML = p
-    ? `<p class="hint">${esc(t().commitmentsLabel)}: ${committed.length}/3</p>` +
+    ? `<p class="hint">${esc(t().commitmentsLabel)}: ${p.commitmentsCount ?? committed.length}/3</p>` +
       (committed.includes(salonId)
         ? `<p class="hint">✓ ${esc(t().committedNote)}</p>`
         : p.status === "open" && mine.length

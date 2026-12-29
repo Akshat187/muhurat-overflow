@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import {
   CATEGORIES, RuleError, addBooking, artistCancelAssignment, cancelBooking, cancelPool, createStore, findVendors,
   approveRevisedFee, commitShare, payShareSimulation, recoverPool, setAvailability, joinVendor, parseChat, publicPool, publicVendor, respondAssignment,
-  reviewVendor, runScheduledJobs, seedDemoVendors, demoDate, updateArtistDayRate, isPublicVendor,
+  reviewVendor, runScheduledJobs, seedDemoVendors, demoDate, updateArtistDayRate, isPublicVendor, isDemoPool,
 } from "./rules.js";
 import { audit, authenticate, createSession, ensureAuthStore, loginUser, logoutUser, publicUser, recoverProductionAdmin, registerUser, requireRole, requireUser } from "./auth.js";
 import { parseWithFallback } from "./aws-plan.js";
@@ -67,12 +67,15 @@ export function createApi(options = {}) {
   // Trace events carry pool/artist/vendor ids; non-admins only get the
   // allowlisted fields, and ids only for labelled demo pools/artists.
   const publicTrace = (actor = null) => store.trace.map((x) => {
-    if (actor?.role === "admin") return x;
-    const demoPool = x.pool ? store.pools.get(x.pool)?.bookings?.every((b) => b.demo) : false;
+    if (actor?.role === "admin") return { ...x };
+    // Shared fail-closed check: empty-bookings real pool is not demo.
+    const demoPool = x.pool ? isDemoPool(store.pools.get(x.pool)) : false;
     const out = { seq: x.seq, at: x.at, event: x.event, tag: x.tag, service: x.service };
-    if (x.counter !== undefined) out.counter = x.counter;
-    if (x.source !== undefined) out.source = x.source;
-    if (demoPool) { if (x.pool) out.pool = x.pool; if (x.artist) out.artist = x.artist; if (x.vendor) out.vendor = x.vendor; }
+    if (demoPool) {
+      if (x.counter !== undefined) out.counter = x.counter;
+      if (x.source !== undefined) out.source = x.source;
+      if (x.pool) out.pool = x.pool; if (x.artist) out.artist = x.artist; if (x.vendor) out.vendor = x.vendor;
+    }
     return out;
   });
   // Availability is keyed by artist account id: demo artists + own/admin only.
@@ -104,13 +107,28 @@ export function createApi(options = {}) {
 
   // API boundary: domain functions return INTERNAL_VIEWER detail; every
   // mutation response is re-serialized for the real actor (or anonymous).
-  const poolFor = (pool, actor) => pool?.id && store.pools.get(pool.id)
-    ? publicPool(store.pools.get(pool.id), undefined, actor) : pool;
-  const vendorFor = (vendor, actor) => vendor?.id && store.vendors.get(vendor.id)
-    ? publicVendor(store.vendors.get(vendor.id), store, actor) : vendor;
+  // Fail-closed fallbacks: never return the raw internal-detail object.
+  // Re-serialize the passed object for the actor, or null if malformed.
+  const poolFor = (pool, actor) => {
+    try {
+      if (pool?.id && store.pools.get(pool.id))
+        return publicPool(store.pools.get(pool.id), undefined, actor);
+      if (pool && Array.isArray(pool.bookings) && pool.category && pool.date)
+        return publicPool(pool, undefined, actor);
+    } catch { /* fall through to null */ }
+    return null;
+  };
+  const vendorFor = (vendor, actor) => {
+    try {
+      if (vendor?.id && store.vendors.get(vendor.id))
+        return publicVendor(store.vendors.get(vendor.id), store, actor);
+      if (vendor && vendor.id && vendor.shopName)
+        return publicVendor(vendor, store, actor);
+    } catch { /* fall through to null */ }
+    return null;
+  };
   const forbidden = (message) => { const e = new RuleError("FORBIDDEN", message); e.status = 403; return e; };
   const isDemoVendor = (vendorId) => !!store.vendors.get(vendorId)?.demo;
-  const isDemoPool = (pool) => !!pool?.bookings?.length && pool.bookings.every((b) => b.demo || isDemoVendor(b.vendorId));
   function assertSalonOwnership(actor, vendorId) {
     if (isDemoVendor(vendorId) && !actor) return; // labelled judge seed only
     requireRole(actor, ["salon", "admin"]);

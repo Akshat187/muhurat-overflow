@@ -162,16 +162,39 @@ export const normalizeProofLink = (link) => {
 // INTERNAL_VIEWER is only for domain-internal returns; the API boundary
 // re-serializes every mutation result with the real actor before responding.
 export const INTERNAL_VIEWER = Object.freeze({ role: "internal" });
+// Shared fail-closed demo check: an empty bookings array is NOT a demo pool
+// (every() on [] is vacuously true). Used by publicPool and API trace.
+export function isDemoPool(pool) {
+  return Array.isArray(pool?.bookings) && pool.bookings.length > 0 &&
+    pool.bookings.every((b) => b.demo === true);
+}
+const ARTIST_PROFILE_KEYS = ["category", "guestMinutes", "bridalMinutes", "guestsPerHour",
+  "maxGuestsPerDay", "teamSize", "perGuestPrice", "bridalPrice", "areas", "experienceYears",
+  "languages", "specialisations", "workingHoursPerDay", "declared"];
+export function publicArtistProfile(ap) {
+  if (!ap || typeof ap !== "object") return null;
+  const out = {};
+  for (const k of ARTIST_PROFILE_KEYS) if (ap[k] !== undefined) out[k] = ap[k];
+  out.verifiedBadges = Array.isArray(ap.verifiedBadges)
+    ? ap.verifiedBadges.filter((x) => typeof x === "string").slice(0, 20) : [];
+  return out;
+}
 export function publicVendor(v, store = null, viewer = null) {
   const proofKey = normalizeProofLink(v.proofLink);
   const duplicateProof = !!(store && proofKey && [...store.vendors.values()].some((x) =>
     x.id !== v.id && x.status !== "rejected" && normalizeProofLink(x.proofLink) === proofKey));
   const privileged = viewer === INTERNAL_VIEWER || viewer?.role === "admin" || (!!viewer && v.ownerUserId === viewer.id);
+  // Exact coordinates only for owner/admin/internal or labelled demo vendors;
+  // anonymous and other logged-in viewers get area only (distance is
+  // computed server-side in findVendors before serialization).
+  const coordsVisible = privileged || !!v.demo;
   return { id: v.id, shopName: v.shopName, area: v.area, city: v.city || "Hyderabad", type: v.type, workType: v.workType,
     dayRate: v.dayRate, proofLink: v.proofLink, status: v.status, demo: !!v.demo,
     ownerUserId: privileged ? (v.ownerUserId || null) : null, duplicateProof: privileged ? duplicateProof : false,
     verified: v.status === "approved",
-    verifiedLabel: v.status === "approved" ? "Verified (manual pilot)" : null, artistProfile: v.artistProfile || null, categories: vendorCategories(v), lat: v.lat ?? null, lng: v.lng ?? null,
+    verifiedLabel: v.status === "approved" ? "Verified (manual pilot)" : null,
+    artistProfile: publicArtistProfile(v.artistProfile), categories: vendorCategories(v),
+    lat: coordsVisible ? (v.lat ?? null) : null, lng: coordsVisible ? (v.lng ?? null) : null,
     phoneMasked: v.phone ? maskPhone(v.phone) : (v.phoneMasked || "—") };
 }
 export function joinVendor(store, input) {
@@ -991,17 +1014,21 @@ export function isPoolParticipant(pool, viewer) {
   return pool.bookings.some((b) => b.ownerUserId && b.ownerUserId === viewer.id) ||
     pool.assignment?.artist?.id === viewer.id;
 }
+const publicRouteTravelLegs = (legs) => (Array.isArray(legs) ? legs : []).map((l) =>
+  pick(l, ["fromVendorId", "toVendorId", "distanceKm", "travelMins", "source", "needsManualVerification"]));
 const publicBooking = (pool, b, level) => ({
   ...pick(b, ["vendor", "vendorId", "demo", "slot", "startTime", "endTime", "count", "area", "categoryId"]),
   ...(level === "full" ? {
     ...pick(b, ["pricePer", "durationMins", "bufferMins", "travelMins", "travelSource",
-      "lat", "lng", "coordSource", "coordArea", "routeTravelLegs", "schemaVersion",
+      "lat", "lng", "coordSource", "coordArea", "schemaVersion",
       "customerConsent", "customerConsentAt", "customerConsentVersion"]),
+    routeTravelLegs: publicRouteTravelLegs(b.routeTravelLegs),
     consentSlipText: b.customerConsent ? consentSlipText(pool, b) : null,
   } : level === "route" ? {
     // Assigned artist: route/timing only, never salon price or consent data.
     ...pick(b, ["durationMins", "bufferMins", "travelMins", "travelSource",
-      "lat", "lng", "coordSource", "coordArea", "routeTravelLegs"]),
+      "lat", "lng", "coordSource", "coordArea"]),
+    routeTravelLegs: publicRouteTravelLegs(b.routeTravelLegs),
     pricePer: null, consentSlipText: null,
   } : { pricePer: null, consentSlipText: null }),
 });
@@ -1031,8 +1058,10 @@ const publicAssignment = (a, ctx) => {
       : participant ? pick(x, ["slot", "startTime", "endTime", "vendor", "vendorId", "count"])
       : pick(x, ["slot", "vendor", "vendorId", "count"])),
     split: Object.freeze((a.split || []).map(splitRow).filter(Boolean).map((x) => Object.freeze(x))),
+    // Financial isolation: a salon sees only its own payment rows; the
+    // assigned artist sees none (fee total above is the permitted fee info).
     payments: (a.payments || [])
-      .filter((p) => full || participant)
+      .filter((p) => full || ownVendorIds.has(p.vendorId))
       .map((p) => pick(p, ["vendor", "vendorId", "amount", "status", "simulation", "previousStatus", "refundPendingAt", "refundReason"])),
     feeApproval: a.feeApproval ? {
       ...pick(a.feeApproval, ["required", "approved"]),
@@ -1050,7 +1079,7 @@ export function publicPool(pool, cfg = CATEGORIES[pool.category], viewer = null)
   const cutoff = new Date(pool.date + "T00:00:00Z"); cutoff.setUTCHours(cutoff.getUTCHours() - 48);
   const openSlots = cfg.slots.filter((s) => pool.bookings.filter((x) => x.slot === s).reduce((n, x) => n + x.count, 0) < cfg.slotCapacity);
   const expired = pool.date < demoDate();
-  const demoPool = pool.bookings.length > 0 && pool.bookings.every((b) => b.demo);
+  const demoPool = isDemoPool(pool);
   const full = viewer === INTERNAL_VIEWER || viewer?.role === "admin" || demoPool;
   const ownVendorIds = new Set(viewer && !full
     ? pool.bookings.filter((b) => b.ownerUserId && b.ownerUserId === viewer.id).map((b) => b.vendorId) : []);
@@ -1062,9 +1091,12 @@ export function publicPool(pool, cfg = CATEGORIES[pool.category], viewer = null)
     counter: total, threshold: cfg.threshold,
     bookings: pool.bookings.map((b) => publicBooking(pool, b,
       full || ownVendorIds.has(b.vendorId) ? "full" : artistSelf ? "route" : "aggregate")),
-    commitments: full || participant ? (pool.commitments || []) : [],
+    // Own commitment only (artist/anonymous: none); count keeps UI honest.
+    commitments: full ? [...(pool.commitments || [])]
+      : (pool.commitments || []).filter((id) => ownVendorIds.has(id)),
+    commitmentsCount: (pool.commitments || []).length,
     ledger: (pool.ledger || [])
-      .filter((l) => full || participant)
+      .filter((l) => full || ownVendorIds.has(l.vendorId))
       .map((l) => pick(l, ["id", "type", "simulation", "vendor", "vendorId", "amount", "status", "at"])),
     notices: (pool.notices || []).map((n) => pick(n, ["id", "type", "message", "at", "poolId", "channel"])),
     releasedAt: pool.releasedAt || null, unfilledReason: pool.unfilledReason || null,
