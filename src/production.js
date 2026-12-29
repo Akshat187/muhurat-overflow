@@ -737,11 +737,20 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
         x.refundPendingAt = now.toISOString();
         x.refundReason = "manual_upi_verification_cutoff";
         x.message = "Verification deadline passed while the pool was not confirmed. Admin must confirm on the bank/UPI statement whether funds arrived before refunding.";
+        // Partial refunds already processed reduce the pending amount
+        // (see markPaymentsRefundPending); never re-pend the full amount.
+        const alreadyRefunded = (store.refunds || [])
+          .filter((r) => r.paymentId === x.id &&
+            ["refunded_manual", "processed"].includes(r.status))
+          .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+        const remaining = Math.max(0, (Number(x.amount) || 0) - alreadyRefunded);
+        const remainingPaise = x.amount > 0 && x.amountPaise != null
+          ? Math.round(x.amountPaise * remaining / x.amount) : remaining * 100;
+        if (remaining <= 0) { x.status = "refunded"; continue; }
         const existingRefund = store.refunds.find((r) => r.paymentId === x.id &&
-          (["refund_pending", "refunded_manual", "processed"].includes(r.status) ||
-            r.id === `refund-${x.id}`));
-        if (existingRefund &&
-            !["refunded_manual", "processed"].includes(existingRefund.status)) {
+          !["refunded_manual", "processed"].includes(r.status) &&
+          (r.status === "refund_pending" || r.id === `refund-${x.id}`));
+        if (existingRefund) {
           // Reconcile stale amount/references to this payment (see
           // markPaymentsRefundPending); completed refunds untouched.
           if (existingRefund.status !== "refund_pending")
@@ -750,15 +759,15 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
           existingRefund.poolId = x.poolId;
           existingRefund.vendorId = x.vendorId;
           existingRefund.source = "manual_upi";
-          existingRefund.amount = x.amount;
-          existingRefund.amountPaise = x.amountPaise ?? x.amount * 100;
+          existingRefund.amount = remaining;
+          existingRefund.amountPaise = remainingPaise;
           existingRefund.reason = "manual_upi_verification_cutoff";
           existingRefund.verificationState = x.verificationState;
         } else if (!existingRefund)
           store.refunds.push({ id: `refund-${x.id}`, paymentId: x.id,
             poolId: x.poolId, vendorId: x.vendorId, source: "manual_upi",
-            verificationState: x.verificationState, amount: x.amount,
-            amountPaise: x.amountPaise ?? x.amount * 100,
+            verificationState: x.verificationState, amount: remaining,
+            amountPaise: remainingPaise,
             status: "refund_pending", reason: "manual_upi_verification_cutoff",
             createdAt: now.toISOString() });
       }

@@ -390,3 +390,39 @@ test("API review: client cannot override server time, deadline, status or amount
   assert.notEqual(payment.amount, 1);
   assert.equal(api.store.payouts.filter((x) => x.paymentId === payment.id).length, 0);
 });
+
+test("regression: partial refund already processed is not re-pended at full amount", async () => {
+  const { markPaymentsRefundPending } = await import("../src/rules.js");
+  const store = {
+    payments: [
+      { id: "pay-partial", poolId: "pool-x", vendorId: "salon-a", provider: "manual_upi",
+        amount: 1500, amountPaise: 150000, status: "paid_manual_upi" },
+      { id: "pay-full", poolId: "pool-x", vendorId: "salon-b", provider: "manual_upi",
+        amount: 1500, amountPaise: 150000, status: "paid_manual_upi" },
+    ],
+    refunds: [
+      { id: "refund-pay-partial-part1", paymentId: "pay-partial", poolId: "pool-x",
+        vendorId: "salon-a", amount: 600, status: "processed" },
+      { id: "refund-pay-full", paymentId: "pay-full", poolId: "pool-x",
+        vendorId: "salon-b", amount: 1500, status: "refunded_manual" },
+    ],
+    payouts: [],
+  };
+  markPaymentsRefundPending(store, { id: "pool-x", assignment: null },
+    "manual_upi_verification_cutoff", new Date());
+  const pending = store.refunds.filter((r) => r.status === "refund_pending");
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].paymentId, "pay-partial");
+  assert.equal(pending[0].amount, 900);
+  assert.equal(pending[0].amountPaise, 90000);
+  assert.equal(store.payments.find((p) => p.id === "pay-partial").status, "refund_pending");
+  // Fully refunded already: no new pending record, payment marked refunded.
+  assert.equal(store.payments.find((p) => p.id === "pay-full").status, "refunded");
+  // Idempotent repeat: still exactly one pending record, same amount.
+  store.payments.find((p) => p.id === "pay-partial").status = "paid_manual_upi";
+  markPaymentsRefundPending(store, { id: "pool-x", assignment: null },
+    "manual_upi_verification_cutoff", new Date());
+  const pending2 = store.refunds.filter((r) => r.status === "refund_pending");
+  assert.equal(pending2.length, 1);
+  assert.equal(pending2[0].amount, 900);
+});
