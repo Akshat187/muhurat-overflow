@@ -158,13 +158,17 @@ export const normalizeProofLink = (link) => {
     return (u.hostname.toLowerCase().replace(/^www\./, "") + u.pathname.replace(/\/+$/, "").toLowerCase());
   } catch { return String(link || "").trim().toLowerCase().replace(/\/+$/, ""); }
 };
-export function publicVendor(v, store = null) {
+// viewer: undefined = trusted internal caller (authorized mutation result);
+// null = anonymous; object = logged-in actor. Anonymous/non-owner viewers
+// never receive ownerUserId or the duplicate-proof trust signal.
+export function publicVendor(v, store = null, viewer = undefined) {
   const proofKey = normalizeProofLink(v.proofLink);
   const duplicateProof = !!(store && proofKey && [...store.vendors.values()].some((x) =>
     x.id !== v.id && x.status !== "rejected" && normalizeProofLink(x.proofLink) === proofKey));
+  const privileged = viewer === undefined || viewer?.role === "admin" || (!!viewer && v.ownerUserId === viewer.id);
   return { id: v.id, shopName: v.shopName, area: v.area, city: v.city || "Hyderabad", type: v.type, workType: v.workType,
     dayRate: v.dayRate, proofLink: v.proofLink, status: v.status, demo: !!v.demo,
-    ownerUserId: v.ownerUserId || null, duplicateProof,
+    ownerUserId: privileged ? (v.ownerUserId || null) : null, duplicateProof: privileged ? duplicateProof : false,
     verified: v.status === "approved",
     verifiedLabel: v.status === "approved" ? "Verified (manual pilot)" : null, artistProfile: v.artistProfile || null, categories: vendorCategories(v), lat: v.lat ?? null, lng: v.lng ?? null,
     phoneMasked: v.phone ? maskPhone(v.phone) : (v.phoneMasked || "—") };
@@ -971,24 +975,79 @@ export function runScheduledJobs(store, now = new Date()) {
   return jobs;
 }
 
-export function publicPool(pool, cfg = CATEGORIES[pool.category]) {
+// Step 1 (ChatGPT strict review P1): explicit allowlist serializers for
+// pool data. viewer: undefined = trusted internal caller (authorized
+// mutation result / tests); null = anonymous; object = logged-in actor.
+// Full detail only for labelled demo pools, pool participants (a booking
+// salon owner or the assigned artist) and admins. Everyone else gets
+// aggregate pool progress only — no ownerUserId, customer/consent data,
+// prices, exact coordinates, money split, ledger or payment ids.
+const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj?.[k] !== undefined).map((k) => [k, obj[k]]));
+export function isPoolParticipant(pool, viewer) {
+  if (!viewer) return false;
+  if (viewer.role === "admin") return true;
+  return pool.bookings.some((b) => b.ownerUserId && b.ownerUserId === viewer.id) ||
+    pool.assignment?.artist?.id === viewer.id;
+}
+const publicBooking = (pool, b, full) => ({
+  ...pick(b, ["vendor", "vendorId", "demo", "slot", "startTime", "endTime", "count", "area", "categoryId"]),
+  ...(full ? {
+    ...pick(b, ["pricePer", "durationMins", "bufferMins", "travelMins", "travelSource",
+      "lat", "lng", "coordSource", "coordArea", "routeTravelLegs", "schemaVersion",
+      "customerConsent", "customerConsentAt", "customerConsentVersion"]),
+    consentSlipText: b.customerConsent ? consentSlipText(pool, b) : null,
+  } : { pricePer: null, consentSlipText: null }),
+});
+const publicAssignment = (a, full) => {
+  if (!a) return null;
+  const artist = a.artist ? {
+    ...pick(a.artist, ["name", "area", "guaranteeFee", "vendorId"]),
+    id: full ? (a.artist.id ?? null) : null,
+    ...(full ? pick(a.artist, ["userId"]) : {}),
+  } : null;
+  return {
+    ...pick(a, ["status", "phase", "guaranteeFee", "baselineFee", "splitFrozen", "feeApprovalRequired", "inviteExpiresAt", "artistRateSource", "unfilledReason", "unfilledAt"]),
+    artist,
+    lastArtist: full && a.lastArtist ? { ...pick(a.lastArtist, ["name", "area", "guaranteeFee", "vendorId"]), id: a.lastArtist.id ?? null } : null,
+    route: (a.route || []).map((r) => full
+      ? pick(r, ["slot", "startTime", "endTime", "vendor", "vendorId", "count", "durationMins", "travelMins", "travelSource", "bufferMins", "lat", "lng", "coordSource", "coordArea"])
+      : pick(r, ["slot", "vendor", "vendorId", "count"])),
+    split: full ? Object.freeze((a.split || []).map((s) => Object.freeze(pick(s, ["vendor", "vendorId", "slot", "count", "revenue", "feeShare", "keeps", "lowMargin"])))) : [],
+    payments: full ? (a.payments || []).map((p) => pick(p, ["vendor", "vendorId", "amount", "status", "simulation", "previousStatus", "refundPendingAt", "refundReason"])) : [],
+    feeApproval: a.feeApproval ? {
+      ...pick(a.feeApproval, ["required", "approved", "previousFee", "newFee"]),
+      previousSplit: full ? (a.feeApproval.previousSplit || []).map((s) => pick(s, ["vendor", "vendorId", "slot", "count", "revenue", "feeShare", "keeps", "lowMargin"])) : [],
+      approvedBy: full ? (a.feeApproval.approvedBy || []) : [],
+    } : null,
+    rejectedBy: full ? (a.rejectedBy || []) : [],
+    timedOutBy: full ? (a.timedOutBy || []) : [],
+  };
+};
+export function publicPool(pool, cfg = CATEGORIES[pool.category], viewer = undefined) {
   const total = pool.bookings.reduce((s, x) => s + x.count, 0);
   const cutoff = new Date(pool.date + "T00:00:00Z"); cutoff.setUTCHours(cutoff.getUTCHours() - 48);
   const openSlots = cfg.slots.filter((s) => pool.bookings.filter((x) => x.slot === s).reduce((n, x) => n + x.count, 0) < cfg.slotCapacity);
   const expired = pool.date < demoDate();
+  const demoPool = pool.bookings.length > 0 && pool.bookings.every((b) => b.demo);
+  const full = viewer === undefined || demoPool || isPoolParticipant(pool, viewer);
   return { id: pool.id, date: pool.date, area: pool.area, category: pool.category, status: pool.status,
     expired, displayStatus: expired && ["open","released","unfilled"].includes(pool.status) ? "expired" : pool.status,
     counter: total, threshold: cfg.threshold,
-    bookings: pool.bookings.map((b) => ({ ...b, consentSlipText: b.customerConsent ? consentSlipText(pool, b) : null })),
-    commitments: pool.commitments || [], ledger: pool.ledger || [], notices: pool.notices || [],
+    bookings: pool.bookings.map((b) => publicBooking(pool, b, full)),
+    commitments: full ? (pool.commitments || []) : [],
+    ledger: full ? (pool.ledger || []).map((l) => pick(l, ["id", "type", "simulation", "vendor", "vendorId", "amount", "status", "at"])) : [],
+    notices: (pool.notices || []).map((n) => pick(n, ["id", "type", "message", "at", "poolId", "channel"])),
     releasedAt: pool.releasedAt || null, unfilledReason: pool.unfilledReason || null,
-    unfilledDetails: pool.unfilledDetails || null,
-    cancellation: pool.cancellation || null,
-    assignment: pool.assignment, triggerCount: pool.triggerCount,
-    seatsLeft: Math.max(0, cfg.threshold - total), openSlots, cutoffAt: cutoff.toISOString(), routeLegs: routeLegs(pool.bookings),
+    unfilledDetails: full ? (pool.unfilledDetails || null) : null,
+    cancellation: pool.cancellation ? {
+      ...pick(pool.cancellation, ["reason", "actorRole", "previousStatus", "feePolicy", "feeNote", "cancelledAt"]),
+      ...(full ? pick(pool.cancellation, ["actorId"]) : {}),
+    } : null,
+    assignment: publicAssignment(pool.assignment, full), triggerCount: pool.triggerCount,
+    seatsLeft: Math.max(0, cfg.threshold - total), openSlots, cutoffAt: cutoff.toISOString(),
+    routeLegs: full ? routeLegs(pool.bookings) : [],
     timeline: ["open", "assigned", "confirmed"] };
 }
-
 // Local Hinglish parser (Day 1). Day 2: Bedrock Nova Micro returns same JSON shape; form is fallback.
 export function parseChat(text, year = new Date().getFullYear()) {
   const t = " " + text.toLowerCase() + " ";
@@ -1045,7 +1104,7 @@ export function findVendors(vendors, { budget = 0, area = "", lat = null, lng = 
     .map(({ v, distanceKm }) => {
       const phone = String(v.phone || "").replace(/\D/g, "");
       const contactable = viewerAuthenticated && v.status === "approved" && !v.demo && /^[6-9]\d{9}$/.test(phone);
-      return { ...publicVendor(v), distanceKm,
+      return { ...publicVendor(v, null, null), distanceKm,
         contactAvailable: contactable,
         ...(contactable ? { callHref: `tel:+91${phone}`, whatsappHref: `https://wa.me/91${phone}` } : {}) };
     });

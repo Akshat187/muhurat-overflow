@@ -51,18 +51,39 @@ export function createApi(options = {}) {
   // explicitly; tests inject mock provider keys). Never the reverse.
   const envOf = () => ({ ...process.env, ...(options.env || {}) });
 
-  const artists = () => [
+  // Step 1 allowlist: a real artist's account id is only exposed to that
+  // artist and admins; everyone else sees the public vendor id.
+  const artists = (actor = null) => [
     { id: "priya", name: "Priya (demo artist)", guaranteeFee: 4500, demo: true, rateLabel: "Demo example only — ₹4,500" },
     { id: "neha", name: "Neha (demo backup)", guaranteeFee: 4800, demo: true, rateLabel: "Demo example only — ₹4,800" },
     ...[...store.vendors.values()]
       .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId)
-      .map((v) => ({ id: v.ownerUserId, userId: v.ownerUserId, vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate, demo: false, rateLabel: "Artist-set pilot day rate" })),
+      .map((v) => {
+        const own = actor?.role === "admin" || actor?.id === v.ownerUserId;
+        return { id: own ? v.ownerUserId : v.id, ...(own ? { userId: v.ownerUserId } : {}),
+          vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate, demo: false, rateLabel: "Artist-set pilot day rate" };
+      }),
   ];
+  // Trace events carry pool/artist/vendor ids; non-admins only get the
+  // allowlisted fields, and ids only for labelled demo pools/artists.
+  const publicTrace = (actor = null) => store.trace.map((x) => {
+    if (actor?.role === "admin") return x;
+    const demoPool = x.pool ? store.pools.get(x.pool)?.bookings?.every((b) => b.demo) : false;
+    const out = { seq: x.seq, at: x.at, event: x.event, tag: x.tag, service: x.service };
+    if (x.counter !== undefined) out.counter = x.counter;
+    if (x.source !== undefined) out.source = x.source;
+    if (demoPool) { if (x.pool) out.pool = x.pool; if (x.artist) out.artist = x.artist; if (x.vendor) out.vendor = x.vendor; }
+    return out;
+  });
+  // Availability is keyed by artist account id: demo artists + own/admin only.
+  const publicAvailability = (actor = null) => Object.fromEntries(
+    Object.entries(store.availability || {}).filter(([id]) =>
+      id === "priya" || id === "neha" || actor?.role === "admin" || actor?.id === id));
   const state = (actor = null) => ({
     mode: (options.mode || "local").startsWith("aws") ? "live-aws" : "demo",
-    pools: [...store.pools.values()].map((p) => publicPool(p)),
-    vendors: [...store.vendors.values()].filter((v) => isPublicVendor(v, actor)).map((v) => publicVendor(v, store)),
-    trace: store.trace,
+    pools: [...store.pools.values()].map((p) => publicPool(p, undefined, actor)),
+    vendors: [...store.vendors.values()].filter((v) => isPublicVendor(v, actor)).map((v) => publicVendor(v, store, actor)),
+    trace: publicTrace(actor),
     me: publicUser(actor, store),
     audit: actor?.role === "admin" ? store.audit.slice(-100).reverse() : [],
     pilot: { city: "Hyderabad", salons: "5-10", demoSeedLabelled: true },
@@ -77,7 +98,7 @@ export function createApi(options = {}) {
     payouts: actor?.role === "admin" ? store.payouts : store.payouts.filter((x) => x.artistId === actor?.id),
     refunds: actor?.role === "admin" ? store.refunds : [],
     notifications: actor?.role === "admin" ? store.notifications.slice(-100).reverse() : store.notifications.filter((x) => x.userId === actor?.id),
-    categories: CATEGORIES, categoryRegistry: publicCategories(), availability: store.availability || {}, artists: artists(),
+    categories: CATEGORIES, categoryRegistry: publicCategories(), availability: publicAvailability(actor), artists: artists(actor),
     demoDate: DEMO_DATE,
   });
 
