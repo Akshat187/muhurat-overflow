@@ -39,7 +39,7 @@ jobs:
             dynamodb:
               image: amazon/dynamodb-local:latest
               ports:
-                - 8000:8000
+                - "8000:8000"
             env:
                   
               AWS_REGION: ap-southeast-2
