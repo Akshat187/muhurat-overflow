@@ -68,7 +68,13 @@ export function markPaymentsRefundPending(store, pool, reason, now = new Date())
         : "Pool could not be completed. This payment is refund-pending; admin must refund manually to the original payer and record the refund UTR.";
       refundPaymentIds.add(payment.id);
       store.refunds ||= [];
-      if (!store.refunds.some((x) => x.paymentId === payment.id && ["refund_pending", "refunded_manual", "processed"].includes(x.status)))
+      // One refund record per payment: reuse/reactivate an existing record
+      // (e.g. a failed/provider_error attempt with the same deterministic id)
+      // instead of pushing a duplicate id mark-refunded could match wrongly.
+      const existingRefund = store.refunds.find((x) => x.paymentId === payment.id &&
+        (["refund_pending", "refunded_manual", "processed"].includes(x.status) ||
+          x.id === `refund-${payment.id}`));
+      if (!existingRefund)
         store.refunds.push({ id: `refund-${payment.id}`, paymentId: payment.id,
           poolId: pool.id, vendorId: payment.vendorId,
           source: payment.provider || "manual_upi",
@@ -76,6 +82,12 @@ export function markPaymentsRefundPending(store, pool, reason, now = new Date())
           amount: payment.amount,
           amountPaise: payment.amountPaise ?? payment.amount * 100,
           status: "refund_pending", reason, createdAt: at });
+      else if (!["refund_pending", "refunded_manual", "processed"].includes(existingRefund.status)) {
+        existingRefund.status = "refund_pending";
+        existingRefund.reason = reason;
+        existingRefund.verificationState = payment.verificationState;
+        existingRefund.reactivatedAt = at;
+      }
     }
   }
   // Never allow artist payouts linked to a cancelled/unfilled or refund-pending pool/payment.

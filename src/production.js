@@ -2,7 +2,7 @@
 // travel matching, backup export and monitoring. Provider keys are read from
 // env only; absent keys mean honestly disabled, never fake sent/paid claims.
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, markPoolUnfilled, poolCutoffAt, routeLegs } from "./rules.js";
+import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, markPaymentsRefundPending, markPoolUnfilled, poolCutoffAt, routeLegs } from "./rules.js";
 import { audit, createSession } from "./auth.js";
 import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, sendOtpEmail, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
 import { SNAPSHOT_MIGRATION_PLAN, snapshotSizeInfo } from "./persistence.js";
@@ -716,11 +716,44 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
       if (affectedVerifiedPaymentIds.length)
         addPoolNotice(store, pool, "verified_payments_priority_refund",
           `${affectedVerifiedPaymentIds.length} already-verified salon payment(s) require priority manual refund to the original payer; payouts are blocked.`, now);
+    } else if (!pool || ["cancelled", "unfilled", "released"].includes(pool.status)) {
+      // Pool already gone/terminal: close EVERY pending proof for the pool
+      // (not only the reviewed one) and refund-pend verified co-payments,
+      // creating the refund records markManualRefundPaid needs to complete
+      // the lifecycle. Without a refund record the payment was a dead end:
+      // refund_pending forever, mark-refunded answered NO_REFUND. A missing
+      // pool row still works: the helper only needs the pool id.
+      markPaymentsRefundPending(store, pool || { id: payment.poolId },
+        "manual_upi_verification_cutoff", now);
     } else {
-      // Pool already gone: close the proof so it cannot be re-reviewed in a
-      // loop; money stays refund-pending after statement check.
-      payment.status = "refund_pending";
-      payment.seatStatus = "released_refund_pending";
+      // Pool exists but is not confirmed (e.g. backup artist pending):
+      // close only the overdue proofs, with refund records, and leave
+      // verified co-payments untouched until the pool outcome is known.
+      for (const x of expired) {
+        x.previousStatus = x.status;
+        x.status = "refund_pending";
+        x.seatStatus = "released_refund_pending";
+        x.verificationState = "unverified_check_statement_before_refund";
+        x.refundPendingAt = now.toISOString();
+        x.refundReason = "manual_upi_verification_cutoff";
+        x.message = "Verification deadline passed while the pool was not confirmed. Admin must confirm on the bank/UPI statement whether funds arrived before refunding.";
+        const existingRefund = store.refunds.find((r) => r.paymentId === x.id &&
+          (["refund_pending", "refunded_manual", "processed"].includes(r.status) ||
+            r.id === `refund-${x.id}`));
+        if (existingRefund &&
+            !["refund_pending", "refunded_manual", "processed"].includes(existingRefund.status)) {
+          existingRefund.status = "refund_pending";
+          existingRefund.reason = "manual_upi_verification_cutoff";
+          existingRefund.verificationState = x.verificationState;
+          existingRefund.reactivatedAt = now.toISOString();
+        } else if (!existingRefund)
+          store.refunds.push({ id: `refund-${x.id}`, paymentId: x.id,
+            poolId: x.poolId, vendorId: x.vendorId, source: "manual_upi",
+            verificationState: x.verificationState, amount: x.amount,
+            amountPaise: x.amountPaise ?? x.amount * 100,
+            status: "refund_pending", reason: "manual_upi_verification_cutoff",
+            createdAt: now.toISOString() });
+      }
     }
     audit(store, actor, "manual_upi_verification_expired", payment.id,
       { poolId: payment.poolId, vendorId: payment.vendorId, deadlineAt: deadlineAt.toISOString() });

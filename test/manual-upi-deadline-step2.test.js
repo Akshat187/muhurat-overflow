@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createApi, DEMO_DATE } from "../src/api.js";
-import { submitManualUpiProof, reviewManualUpiProof } from "../src/production.js";
+import { submitManualUpiProof, reviewManualUpiProof, markManualRefundPaid } from "../src/production.js";
 import { approveRevisedFee, commitShare, addBooking, respondAssignment } from "../src/rules.js";
 
 // Step 2 (ChatGPT strict review P1): reviewManualUpiProof must enforce the
@@ -156,4 +156,91 @@ test("edge: late review expires all overdue proofs; gone pool closes proof", () 
     () => reviewManualUpiProof(gone.api.store, admin,
       { paymentId: gone.payment.id, decision: "verify" }, late),
     (e) => e.code === "NOT_PENDING");
+});
+
+test("refund lifecycle: gone pool closes all proofs, refund records completable, payout blocked", () => {
+  const { api, pool, payment } = confirmedPoolWithProof();
+  // Verified co-payment with a pending payout, plus a second pending proof.
+  const shareB = pool.assignment.split.find((x) => x.vendorId === "demo-salon-b");
+  const verified = submitManualUpiProof(api.store, admin, {
+    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, utr: "STEP2UTR111222",
+  }, env, submitAt);
+  reviewManualUpiProof(api.store, admin, { paymentId: verified.id, decision: "verify" }, submitAt);
+  assert.equal(verified.status, "paid_manual_upi");
+  assert.equal(api.store.payouts.filter((x) => x.paymentId === verified.id &&
+    x.status === "pending_manual_payout").length, 1);
+  const shareC = pool.assignment.split.find((x) => x.vendorId === "demo-salon-c");
+  const otherPending = submitManualUpiProof(api.store, admin, {
+    poolId: pool.id, vendorId: "demo-salon-c", amount: shareC.feeShare, utr: "STEP2UTR333444",
+  }, env, submitAt);
+
+  pool.status = "cancelled";
+  const late = new Date(new Date(payment.verificationDeadlineAt).getTime() + 3600e3);
+  assert.throws(
+    () => reviewManualUpiProof(api.store, admin, { paymentId: payment.id, decision: "verify" }, late),
+    (e) => e.code === "VERIFICATION_DEADLINE_PASSED");
+  // Every payment is refund-pending WITH a refund record (no NO_REFUND dead
+  // end), including the non-reviewed pending proof and the verified one.
+  for (const p of [payment, otherPending, verified]) {
+    assert.equal(p.status, "refund_pending", p.id);
+    assert.equal(p.seatStatus, "released_refund_pending", p.id);
+    const records = api.store.refunds.filter((r) => r.paymentId === p.id);
+    assert.equal(records.length, 1, `exactly one refund record for ${p.id}`);
+    assert.equal(records[0].status, "refund_pending");
+    assert.equal(records[0].amount, p.amount);
+  }
+  assert.equal(payment.verificationState, "unverified_check_statement_before_refund");
+  assert.equal(verified.verificationState, "verified_owed_refund");
+  assert.equal(api.store.payouts.find((x) => x.paymentId === verified.id).status,
+    "blocked_refund_pending");
+
+  // Lifecycle completes: admin records the manual refund UTR.
+  const refund = api.store.refunds.find((r) => r.paymentId === payment.id);
+  const done = markManualRefundPaid(api.store, admin,
+    { refundId: refund.id, utr: "REFUNDUTR987654", originalPayerConfirmed: true }, late);
+  assert.equal(done.status, "refunded_manual");
+  assert.equal(payment.status, "refunded");
+  assert.equal(payment.seatStatus, "refunded_manual");
+  // Idempotent repeat with same UTR; no duplicate records on re-review.
+  assert.equal(markManualRefundPaid(api.store, admin,
+    { refundId: refund.id, utr: "REFUNDUTR987654", originalPayerConfirmed: true }, late), done);
+  assert.throws(
+    () => reviewManualUpiProof(api.store, admin, { paymentId: otherPending.id, decision: "verify" }, late),
+    (e) => e.code === "NOT_PENDING");
+  assert.equal(api.store.refunds.filter((r) => r.paymentId === otherPending.id).length, 1);
+});
+
+test("refund lifecycle: missing pool row still creates a completable refund record", () => {
+  const { api, pool, payment } = confirmedPoolWithProof();
+  api.store.pools.delete(pool.id);
+  const late = new Date(new Date(payment.verificationDeadlineAt).getTime() + 3600e3);
+  assert.throws(
+    () => reviewManualUpiProof(api.store, admin, { paymentId: payment.id, decision: "reject" }, late),
+    (e) => e.code === "VERIFICATION_DEADLINE_PASSED");
+  assert.equal(payment.status, "refund_pending");
+  const records = api.store.refunds.filter((r) => r.paymentId === payment.id);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].status, "refund_pending");
+  assert.equal(records[0].poolId, pool.id);
+});
+
+test("refund lifecycle: non-terminal pool closes only overdue proofs, verified untouched", () => {
+  const { api, pool, payment } = confirmedPoolWithProof();
+  const shareB = pool.assignment.split.find((x) => x.vendorId === "demo-salon-b");
+  const verified = submitManualUpiProof(api.store, admin, {
+    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, utr: "STEP2UTR555666",
+  }, env, submitAt);
+  reviewManualUpiProof(api.store, admin, { paymentId: verified.id, decision: "verify" }, submitAt);
+  pool.status = "assigned"; // backup artist pending, outcome not known yet
+  const late = new Date(new Date(payment.verificationDeadlineAt).getTime() + 3600e3);
+  assert.throws(
+    () => reviewManualUpiProof(api.store, admin, { paymentId: payment.id, decision: "verify" }, late),
+    (e) => e.code === "VERIFICATION_DEADLINE_PASSED");
+  assert.equal(payment.status, "refund_pending");
+  assert.equal(api.store.refunds.filter((r) => r.paymentId === payment.id &&
+    r.status === "refund_pending").length, 1);
+  assert.equal(verified.status, "paid_manual_upi");
+  assert.equal(api.store.refunds.filter((r) => r.paymentId === verified.id).length, 0);
+  assert.equal(api.store.payouts.find((x) => x.paymentId === verified.id).status,
+    "pending_manual_payout");
 });
