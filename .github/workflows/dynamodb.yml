@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: 22
       - name: Install DynamoDB client for the concurrency check
-        run: npm install --no-save @aws-sdk/client-dynamodb@3.700.0
+        run: npm install --no-save @aws-sdk/client-dynamodb@3.658.1
       - name: Wait for DynamoDB Local
         run: |
           for attempt in $(seq 1 30); do
