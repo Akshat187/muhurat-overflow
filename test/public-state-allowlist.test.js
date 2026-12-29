@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createApi } from "../src/api.js";
-import { publicPool, findVendors } from "../src/rules.js";
+import { publicPool, findVendors, INTERNAL_VIEWER } from "../src/rules.js";
 
 const auth = (token) => ({ authorization: `Bearer ${token}` });
 
@@ -116,8 +116,56 @@ test("demo pool stays fully visible and findVendors hides ownerUserId", () => {
   assert.ok(demo.assignment === null || demo.counter === 4);
   const found = findVendors([...api.store.vendors.values()], { budget: 20000 });
   assert.ok(found.every((v) => v.ownerUserId === null));
-  // trusted internal caller (authorized mutation result) keeps full detail
+  // explicit internal viewer keeps full detail; omitted viewer is anonymous
   const pool = seedRealPool(api, "salon-user-secret");
-  assert.equal(publicPool(pool).bookings[0].pricePer, 5000);
-  assert.equal(JSON.stringify(publicPool(pool)).includes("salon-user-secret"), false);
+  assert.equal(publicPool(pool, undefined, INTERNAL_VIEWER).bookings[0].pricePer, 5000);
+  assert.equal(publicPool(pool).bookings[0].pricePer, null);
+  assert.equal(JSON.stringify(publicPool(pool, undefined, INTERNAL_VIEWER)).includes("salon-user-secret"), false);
+});
+
+test("fail-closed defaults and participant sees fee shares, not other revenue", () => {
+  const api = createApi();
+  const salon = api.handle("POST", "/api/auth/register", {
+    role: "salon", name: "Salon Owner", email: "own@test.in", phone: "9811111114",
+    area: "Madhapur", password: "password1234",
+    shopName: "Real Salon", proofLink: "https://instagram.com/realsalon3",
+  }).body;
+  const pool = seedRealPool(api, salon.user.id);
+  pool.bookings.push({ vendor: "Other Salon", vendorId: "vendor-other", ownerUserId: "other-secret",
+    demo: false, slot: "13:00", startTime: "13:00", endTime: "14:00", count: 2, pricePer: 7777,
+    area: "Madhapur", customerConsent: true, detail: { customerName: "Other Secret" } });
+  pool.assignment.split.push({ vendor: "Other Salon", vendorId: "vendor-other", slot: "13:00", count: 2, revenue: 15554, feeShare: 1500, keeps: 14054 });
+  pool.assignment.payments.push({ vendor: "Other Salon", vendorId: "vendor-other", amount: 1500, status: "PENDING_SIMULATION", simulation: true });
+  pool.ledger.push({ id: "led-2", type: "payment_simulation", vendorId: "vendor-other", amount: 1500, status: "PAID_SIMULATION" });
+
+  // Omitted viewer is anonymous, never trusted-full.
+  const anon = publicPool(pool);
+  assert.equal(anon.bookings[0].pricePer, null);
+  assert.equal(anon.assignment.guaranteeFee, null);
+  assert.deepEqual(anon.assignment.split, []);
+
+  const mine = api.handle("GET", "/api/state", {}, auth(salon.token)).body
+    .pools.find((p) => p.area === "Madhapur");
+  assert.equal(mine.bookings[0].pricePer, 5000); // own booking full
+  assert.equal(mine.bookings[1].pricePer, null); // other salon aggregate
+  assert.equal(mine.assignment.split.length, 2); // feeShare transparency
+  assert.equal(mine.assignment.split[0].revenue, 10000); // own revenue
+  assert.equal(mine.assignment.split[1].revenue, undefined); // other revenue hidden
+  assert.equal(mine.assignment.split[1].feeShare, 1500);
+  assert.equal(JSON.stringify(mine).includes("Other Secret"), false);
+  assert.equal(JSON.stringify(mine).includes("7777"), false);
+
+  // Assigned artist: route detail, no salon price/consent/revenue.
+  const artistView = publicPool(pool, undefined, { id: "artist-user-secret", role: "artist" });
+  assert.equal(artistView.bookings[0].pricePer, null);
+  assert.equal(artistView.bookings[0].lat, 17.44);
+  assert.equal(artistView.assignment.split[0].revenue, undefined);
+  assert.equal(artistView.assignment.guaranteeFee, 4500);
+
+  pool.status = "open";
+  // Mutation response is re-serialized for the actor, not internal-full.
+  const committed = api.handle("POST", "/api/commit-share",
+    { poolId: pool.id, vendorId: "vendor-real-salon", customerConsent: true }, auth(salon.token)).body;
+  assert.equal(committed.bookings[1].pricePer, null);
+  assert.equal(committed.assignment.split[1].revenue, undefined);
 });

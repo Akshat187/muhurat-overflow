@@ -158,14 +158,15 @@ export const normalizeProofLink = (link) => {
     return (u.hostname.toLowerCase().replace(/^www\./, "") + u.pathname.replace(/\/+$/, "").toLowerCase());
   } catch { return String(link || "").trim().toLowerCase().replace(/\/+$/, ""); }
 };
-// viewer: undefined = trusted internal caller (authorized mutation result);
-// null = anonymous; object = logged-in actor. Anonymous/non-owner viewers
-// never receive ownerUserId or the duplicate-proof trust signal.
-export function publicVendor(v, store = null, viewer = undefined) {
+// Fail-closed serializers: viewer null/omitted = anonymous aggregate only.
+// INTERNAL_VIEWER is only for domain-internal returns; the API boundary
+// re-serializes every mutation result with the real actor before responding.
+export const INTERNAL_VIEWER = Object.freeze({ role: "internal" });
+export function publicVendor(v, store = null, viewer = null) {
   const proofKey = normalizeProofLink(v.proofLink);
   const duplicateProof = !!(store && proofKey && [...store.vendors.values()].some((x) =>
     x.id !== v.id && x.status !== "rejected" && normalizeProofLink(x.proofLink) === proofKey));
-  const privileged = viewer === undefined || viewer?.role === "admin" || (!!viewer && v.ownerUserId === viewer.id);
+  const privileged = viewer === INTERNAL_VIEWER || viewer?.role === "admin" || (!!viewer && v.ownerUserId === viewer.id);
   return { id: v.id, shopName: v.shopName, area: v.area, city: v.city || "Hyderabad", type: v.type, workType: v.workType,
     dayRate: v.dayRate, proofLink: v.proofLink, status: v.status, demo: !!v.demo,
     ownerUserId: privileged ? (v.ownerUserId || null) : null, duplicateProof: privileged ? duplicateProof : false,
@@ -228,7 +229,7 @@ export function joinVendor(store, input) {
   const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null, artistProfile, contactVault: input.contactVault||null };
   store.vendors.set(id, vendor);
   pushTrace(store, "vendor_applied_pending", { vendor: id });
-  return publicVendor(vendor, store);
+  return publicVendor(vendor, store, INTERNAL_VIEWER);
 }
 export function reviewVendor(store, vendorId, approve) {
   const v = store.vendors.get(vendorId);
@@ -236,7 +237,7 @@ export function reviewVendor(store, vendorId, approve) {
   if (v.status !== "pending") throw new RuleError("ALREADY_REVIEWED", `Vendor is already ${v.status}`);
   v.status = approve ? "approved" : "rejected";
   pushTrace(store, approve ? "vendor_approved_verified" : "vendor_rejected", { vendor: vendorId });
-  return publicVendor(v, store);
+  return publicVendor(v, store, INTERNAL_VIEWER);
 }
 export function requireBookableVendor(store, vendorId) {
   const v = store.vendors.get(vendorId);
@@ -418,7 +419,7 @@ export function addBooking(store, b, idempotencyKey) {
     assignArtist(store, pool);
     pushTrace(store, "threshold_triggered_once", { pool: k, artist: pool.assignment.artist?.id || "unfilled" });
   }
-  const result = { pool: publicPool(pool, cfg), triggered };
+  const result = { pool: publicPool(pool, cfg, INTERNAL_VIEWER), triggered };
   if (idempotencyKey) store.idempotency.set(idempotencyKey, { fingerprint, result });
   return result;
 }
@@ -547,7 +548,7 @@ export function cancelPool(store, poolId, options = {}) {
   addPoolNotice(store, pool, "pool_cancelled",
     `This pool was cancelled (${reason}). Policy: ${feePolicy}. Any verified payment is refund-pending (manual UPI refund with UTR to original payer); linked payouts are blocked.`, now);
   pushTrace(store, "pool_cancelled", { pool: poolId, feePolicy, previousStatus: pool.previousStatus });
-  return publicPool(pool, CATEGORIES[pool.category]);
+  return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
 }
 export function recoverPool(store, poolId, today = new Date().toISOString().slice(0, 10), options = {}) {
   const pool = store.pools.get(poolId);
@@ -575,7 +576,7 @@ export function recoverPool(store, poolId, today = new Date().toISOString().slic
     pool.status = "open"; pool.assignment = null; pool.triggerCount = 0;
   }
   pushTrace(store, "pool_recovered", { pool: poolId });
-  return publicPool(pool, CATEGORIES[pool.category]);
+  return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
 }
 export function buildAssignment(pool, cfg, artist, previous = null) {
   const route = [...pool.bookings].sort((a, b) => a.slot.localeCompare(b.slot))
@@ -637,7 +638,7 @@ export function commitShare(store, poolId, vendorId, options = {}) {
     pool.commitments.push(vendorId);
     pushTrace(store, "salon_committed_share", { pool: poolId, vendor: vendorId });
   }
-  return publicPool(pool, CATEGORIES[pool.category]);
+  return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
 }
 
 // A salon can leave while the pool is still open (before 6/6). After the
@@ -664,7 +665,7 @@ export function cancelBooking(store, poolId, vendorId, options = {}) {
     pool.commitments = pool.commitments.filter((id) => id !== vendorId);
   }
   pushTrace(store, "booking_removed", { pool: poolId, vendor: vendorId, count: removedCount });
-  return publicPool(pool, CATEGORIES[pool.category]);
+  return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
 }
 
 // Post-accept / post-confirmation artist cancellation (pilot policy).
@@ -704,7 +705,7 @@ export function artistCancelAssignment(store, poolId, artistId, { reason = "arti
   } else {
     markPoolUnfilled(store, pool, "artist_cancelled_no_backup", now);
   }
-  return publicPool(pool, CATEGORIES[pool.category]);
+  return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
 }
 
 // INVITED -> ACCEPTED -> CONFIRMED. Invitation is never confirmation.
@@ -715,7 +716,7 @@ export function respondAssignment(store, poolId, artistId, accept) {
   if (pool.assignment.artist?.id !== artistId) throw new RuleError("WRONG_ARTIST", "Only the assigned artist can respond");
   const a = pool.assignment;
   if (accept && (a.status === "accepted" || a.status === "accepted_pending_fee_approval"))
-    return publicPool(pool, CATEGORIES[pool.category]); // duplicate accept: idempotent, no second assignment
+    return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER); // duplicate accept: idempotent, no second assignment
   if (a.status !== "awaiting_accept") throw new RuleError("ALREADY_DECIDED", "Assignment already decided");
   if (accept) {
     if (pool.bookings.some((x) => x.ownerUserId && x.ownerUserId === artistId))
@@ -743,7 +744,7 @@ export function respondAssignment(store, poolId, artistId, accept) {
       markPoolUnfilled(store, pool, "all_artists_rejected");
     }
   }
-  return publicPool(pool, CATEGORIES[pool.category]);
+  return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
 }
 
 // Salons approve the revised (higher) backup fee. No vendorId = approve for
@@ -769,7 +770,7 @@ export function approveRevisedFee(store, poolId, vendorId = null) {
   if (!pool?.assignment) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
   const a = pool.assignment;
   if (!a.feeApprovalRequired) throw new RuleError("NO_FEE_APPROVAL", "No revised fee approval is needed for this assignment");
-  if (a.feeApproval.approved) return publicPool(pool, CATEGORIES[pool.category]);
+  if (a.feeApproval.approved) return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
   if (pool.status !== "assigned")
     throw new RuleError("POOL_NOT_ACTIVE", `Pool is ${pool.status}; revised fee cannot be approved now`);
   if (!["awaiting_accept", "accepted_pending_fee_approval"].includes(a.status))
@@ -792,7 +793,7 @@ export function approveRevisedFee(store, poolId, vendorId = null) {
       pushTrace(store, "assignment_confirmed", { pool: poolId, artist: a.artist.id });
     }
   }
-  return publicPool(pool, CATEGORIES[pool.category]);
+  return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
 }
 
 // ---- Judge demo: availability, payment simulation, calculators ----
@@ -842,13 +843,13 @@ export function payShareSimulation(store, poolId, vendorId) {
     throw new RuleError("NOT_CONFIRMED", "Payment simulation opens only after assignment is CONFIRMED");
   const payment = (pool.assignment.payments || []).find((x) => x.vendorId === vendorId);
   if (!payment) throw new RuleError("NOT_IN_POOL", "Only a salon in this pool can pay its share (simulation)");
-  if (payment.status === "PAID_SIMULATION") return publicPool(pool, CATEGORIES[pool.category]);
+  if (payment.status === "PAID_SIMULATION") return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
   payment.status = "PAID_SIMULATION"; payment.paidAt = new Date().toISOString();
   pool.ledger = pool.ledger || [];
   pool.ledger.push({ id: `sim-${pool.ledger.length + 1}`, type: "payment_simulation", simulation: true,
     vendorId, vendor: payment.vendor, amount: payment.amount, status: "PAID_SIMULATION", at: payment.paidAt });
   pushTrace(store, "payment_simulation_paid", { pool: poolId, vendor: vendorId });
-  return publicPool(pool, CATEGORIES[pool.category]);
+  return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
 }
 // Route feasibility with MANUAL estimates only (no maps): work + travel + buffer vs slot gap.
 export function routeFeasibility({ counts = [2, 2, 2], durationMins = 60, distancesKm = [3, 3], speedKmh = 25, bufferMins = 15, gapMins = 180 } = {}) {
@@ -976,10 +977,11 @@ export function runScheduledJobs(store, now = new Date()) {
 }
 
 // Step 1 (ChatGPT strict review P1): explicit allowlist serializers for
-// pool data. viewer: undefined = trusted internal caller (authorized
-// mutation result / tests); null = anonymous; object = logged-in actor.
-// Full detail only for labelled demo pools, pool participants (a booking
-// salon owner or the assigned artist) and admins. Everyone else gets
+// pool data. viewer: null/omitted = anonymous (fail-closed); object =
+// logged-in actor; INTERNAL_VIEWER = domain-internal return only.
+// Full detail only for labelled demo pools and admins. A participant salon
+// sees full detail for its OWN booking/split/payment/ledger rows only; the
+// assigned artist sees route/timing, never salon prices/consent. Everyone else gets
 // aggregate pool progress only — no ownerUserId, customer/consent data,
 // prices, exact coordinates, money split, ledger or payment ids.
 const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj?.[k] !== undefined).map((k) => [k, obj[k]]));
@@ -989,53 +991,81 @@ export function isPoolParticipant(pool, viewer) {
   return pool.bookings.some((b) => b.ownerUserId && b.ownerUserId === viewer.id) ||
     pool.assignment?.artist?.id === viewer.id;
 }
-const publicBooking = (pool, b, full) => ({
+const publicBooking = (pool, b, level) => ({
   ...pick(b, ["vendor", "vendorId", "demo", "slot", "startTime", "endTime", "count", "area", "categoryId"]),
-  ...(full ? {
+  ...(level === "full" ? {
     ...pick(b, ["pricePer", "durationMins", "bufferMins", "travelMins", "travelSource",
       "lat", "lng", "coordSource", "coordArea", "routeTravelLegs", "schemaVersion",
       "customerConsent", "customerConsentAt", "customerConsentVersion"]),
     consentSlipText: b.customerConsent ? consentSlipText(pool, b) : null,
+  } : level === "route" ? {
+    // Assigned artist: route/timing only, never salon price or consent data.
+    ...pick(b, ["durationMins", "bufferMins", "travelMins", "travelSource",
+      "lat", "lng", "coordSource", "coordArea", "routeTravelLegs"]),
+    pricePer: null, consentSlipText: null,
   } : { pricePer: null, consentSlipText: null }),
 });
-const publicAssignment = (a, full) => {
+const publicAssignment = (a, ctx) => {
   if (!a) return null;
+  const { full, participant, artistSelf, ownVendorIds } = ctx;
+  const money = full || participant;
+  // Split transparency: participants see every feeShare (fairness check),
+  // but revenue/keeps only for their own salon (or full/admin/demo).
+  const splitRow = (x) => full || ownVendorIds.has(x.vendorId)
+    ? pick(x, ["vendor", "vendorId", "slot", "count", "revenue", "feeShare", "keeps", "lowMargin"])
+    : participant ? pick(x, ["vendor", "vendorId", "slot", "count", "feeShare"]) : null;
   const artist = a.artist ? {
-    ...pick(a.artist, ["name", "area", "guaranteeFee", "vendorId"]),
-    id: full ? (a.artist.id ?? null) : null,
+    ...pick(a.artist, ["name", "area", "vendorId"]),
+    guaranteeFee: money ? (a.artist.guaranteeFee ?? null) : null,
+    id: full || participant ? (a.artist.id ?? null) : null,
     ...(full ? pick(a.artist, ["userId"]) : {}),
   } : null;
   return {
-    ...pick(a, ["status", "phase", "guaranteeFee", "baselineFee", "splitFrozen", "feeApprovalRequired", "inviteExpiresAt", "artistRateSource", "unfilledReason", "unfilledAt"]),
+    ...pick(a, ["status", "phase", "splitFrozen", "feeApprovalRequired", "inviteExpiresAt", "artistRateSource", "unfilledReason", "unfilledAt"]),
+    guaranteeFee: money ? (a.guaranteeFee ?? null) : null,
+    baselineFee: money ? (a.baselineFee ?? null) : null,
     artist,
     lastArtist: full && a.lastArtist ? { ...pick(a.lastArtist, ["name", "area", "guaranteeFee", "vendorId"]), id: a.lastArtist.id ?? null } : null,
-    route: (a.route || []).map((r) => full
-      ? pick(r, ["slot", "startTime", "endTime", "vendor", "vendorId", "count", "durationMins", "travelMins", "travelSource", "bufferMins", "lat", "lng", "coordSource", "coordArea"])
-      : pick(r, ["slot", "vendor", "vendorId", "count"])),
-    split: full ? Object.freeze((a.split || []).map((s) => Object.freeze(pick(s, ["vendor", "vendorId", "slot", "count", "revenue", "feeShare", "keeps", "lowMargin"])))) : [],
-    payments: full ? (a.payments || []).map((p) => pick(p, ["vendor", "vendorId", "amount", "status", "simulation", "previousStatus", "refundPendingAt", "refundReason"])) : [],
+    route: (a.route || []).map((x) => full || artistSelf || ownVendorIds.has(x.vendorId)
+      ? pick(x, ["slot", "startTime", "endTime", "vendor", "vendorId", "count", "durationMins", "travelMins", "travelSource", "bufferMins", "lat", "lng", "coordSource", "coordArea"])
+      : participant ? pick(x, ["slot", "startTime", "endTime", "vendor", "vendorId", "count"])
+      : pick(x, ["slot", "vendor", "vendorId", "count"])),
+    split: Object.freeze((a.split || []).map(splitRow).filter(Boolean).map((x) => Object.freeze(x))),
+    payments: (a.payments || [])
+      .filter((p) => full || participant)
+      .map((p) => pick(p, ["vendor", "vendorId", "amount", "status", "simulation", "previousStatus", "refundPendingAt", "refundReason"])),
     feeApproval: a.feeApproval ? {
-      ...pick(a.feeApproval, ["required", "approved", "previousFee", "newFee"]),
-      previousSplit: full ? (a.feeApproval.previousSplit || []).map((s) => pick(s, ["vendor", "vendorId", "slot", "count", "revenue", "feeShare", "keeps", "lowMargin"])) : [],
+      ...pick(a.feeApproval, ["required", "approved"]),
+      previousFee: money ? (a.feeApproval.previousFee ?? null) : null,
+      newFee: money ? (a.feeApproval.newFee ?? null) : null,
+      previousSplit: (a.feeApproval.previousSplit || []).map(splitRow).filter(Boolean),
       approvedBy: full ? (a.feeApproval.approvedBy || []) : [],
     } : null,
     rejectedBy: full ? (a.rejectedBy || []) : [],
     timedOutBy: full ? (a.timedOutBy || []) : [],
   };
 };
-export function publicPool(pool, cfg = CATEGORIES[pool.category], viewer = undefined) {
+export function publicPool(pool, cfg = CATEGORIES[pool.category], viewer = null) {
   const total = pool.bookings.reduce((s, x) => s + x.count, 0);
   const cutoff = new Date(pool.date + "T00:00:00Z"); cutoff.setUTCHours(cutoff.getUTCHours() - 48);
   const openSlots = cfg.slots.filter((s) => pool.bookings.filter((x) => x.slot === s).reduce((n, x) => n + x.count, 0) < cfg.slotCapacity);
   const expired = pool.date < demoDate();
   const demoPool = pool.bookings.length > 0 && pool.bookings.every((b) => b.demo);
-  const full = viewer === undefined || demoPool || isPoolParticipant(pool, viewer);
+  const full = viewer === INTERNAL_VIEWER || viewer?.role === "admin" || demoPool;
+  const ownVendorIds = new Set(viewer && !full
+    ? pool.bookings.filter((b) => b.ownerUserId && b.ownerUserId === viewer.id).map((b) => b.vendorId) : []);
+  const artistSelf = !!viewer && !full && pool.assignment?.artist?.id === viewer.id;
+  const participant = ownVendorIds.size > 0 || artistSelf;
+  const ctx = { full, participant, artistSelf, ownVendorIds };
   return { id: pool.id, date: pool.date, area: pool.area, category: pool.category, status: pool.status,
     expired, displayStatus: expired && ["open","released","unfilled"].includes(pool.status) ? "expired" : pool.status,
     counter: total, threshold: cfg.threshold,
-    bookings: pool.bookings.map((b) => publicBooking(pool, b, full)),
-    commitments: full ? (pool.commitments || []) : [],
-    ledger: full ? (pool.ledger || []).map((l) => pick(l, ["id", "type", "simulation", "vendor", "vendorId", "amount", "status", "at"])) : [],
+    bookings: pool.bookings.map((b) => publicBooking(pool, b,
+      full || ownVendorIds.has(b.vendorId) ? "full" : artistSelf ? "route" : "aggregate")),
+    commitments: full || participant ? (pool.commitments || []) : [],
+    ledger: (pool.ledger || [])
+      .filter((l) => full || participant)
+      .map((l) => pick(l, ["id", "type", "simulation", "vendor", "vendorId", "amount", "status", "at"])),
     notices: (pool.notices || []).map((n) => pick(n, ["id", "type", "message", "at", "poolId", "channel"])),
     releasedAt: pool.releasedAt || null, unfilledReason: pool.unfilledReason || null,
     unfilledDetails: full ? (pool.unfilledDetails || null) : null,
@@ -1043,9 +1073,9 @@ export function publicPool(pool, cfg = CATEGORIES[pool.category], viewer = undef
       ...pick(pool.cancellation, ["reason", "actorRole", "previousStatus", "feePolicy", "feeNote", "cancelledAt"]),
       ...(full ? pick(pool.cancellation, ["actorId"]) : {}),
     } : null,
-    assignment: publicAssignment(pool.assignment, full), triggerCount: pool.triggerCount,
+    assignment: publicAssignment(pool.assignment, ctx), triggerCount: pool.triggerCount,
     seatsLeft: Math.max(0, cfg.threshold - total), openSlots, cutoffAt: cutoff.toISOString(),
-    routeLegs: full ? routeLegs(pool.bookings) : [],
+    routeLegs: full || artistSelf ? routeLegs(pool.bookings) : [],
     timeline: ["open", "assigned", "confirmed"] };
 }
 // Local Hinglish parser (Day 1). Day 2: Bedrock Nova Micro returns same JSON shape; form is fallback.
@@ -1120,5 +1150,5 @@ export function updateArtistDayRate(store, artistUserId, dayRate) {
   vendor.dayRate = rate;
   vendor.dayRateUpdatedAt = new Date().toISOString();
   pushTrace(store, "artist_day_rate_updated", { vendor: vendor.id, artist: artistUserId });
-  return publicVendor(vendor, store);
+  return publicVendor(vendor, store, INTERNAL_VIEWER);
 }

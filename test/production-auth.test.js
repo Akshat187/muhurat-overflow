@@ -112,7 +112,7 @@ test("real Hyderabad pool assigns approved available artist, backup, fee approva
 
   assert.equal(api.handle("POST", "/api/reject", { poolId: pool.id, artistId: artist1.user.id }, auth(artist2)).status, 403);
   const rejected = api.handle("POST", "/api/reject", { poolId: pool.id, artistId: artist1.user.id }, auth(artist1));
-  assert.equal(rejected.body.assignment.artist.id, artist2.user.id);
+  assert.equal(rejected.body.assignment.artist.id, null); // backup artist id not exposed to rejecting artist
   assert.equal(rejected.body.assignment.feeApprovalRequired, true);
   for (const salon of salons) {
     assert.equal(api.handle("POST", "/api/approve-fee", { poolId: pool.id, vendorId: salon.user.vendorId }, auth(salon)).status, 200);

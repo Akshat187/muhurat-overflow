@@ -102,6 +102,12 @@ export function createApi(options = {}) {
     demoDate: DEMO_DATE,
   });
 
+  // API boundary: domain functions return INTERNAL_VIEWER detail; every
+  // mutation response is re-serialized for the real actor (or anonymous).
+  const poolFor = (pool, actor) => pool?.id && store.pools.get(pool.id)
+    ? publicPool(store.pools.get(pool.id), undefined, actor) : pool;
+  const vendorFor = (vendor, actor) => vendor?.id && store.vendors.get(vendor.id)
+    ? publicVendor(store.vendors.get(vendor.id), store, actor) : vendor;
   const forbidden = (message) => { const e = new RuleError("FORBIDDEN", message); e.status = 403; return e; };
   const isDemoVendor = (vendorId) => !!store.vendors.get(vendorId)?.demo;
   const isDemoPool = (pool) => !!pool?.bookings?.length && pool.bookings.every((b) => b.demo || isDemoVendor(b.vendorId));
@@ -319,31 +325,31 @@ export function createApi(options = {}) {
         assertPoolSalon(actor, body.poolId, body.vendorId);
         const pool = cancelBooking(store, body.poolId, body.vendorId, { all: body.all === true });
         audit(store, actor, "booking_cancelled", body.poolId, { vendorId: body.vendorId });
-        return ok(200, { pool, state: state(actor) });
+        return ok(200, { pool: poolFor(pool, actor), state: state(actor) });
       }
       if (path === "/api/pools/cancel") {
         assertPoolControl(actor, body.poolId, normalizedHeaders);
         const pool = cancelPool(store, body.poolId, { reason: body.reason, actor });
         audit(store, actor, "pool_cancelled", body.poolId, { reason: pool.cancellation?.reason, feePolicy: pool.cancellation?.feePolicy });
-        for (const b of pool.bookings || []) { const owner = store.users.get(b.ownerUserId);
+        for (const b of store.pools.get(body.poolId)?.bookings || []) { const owner = store.users.get(b.ownerUserId);
           if (owner) enqueueWhatsapp(store, { user: owner, template: "pool_cancelled",
             message: `Muhurat Overflow pool ${pool.date} ${pool.area} cancelled (${pool.cancellation?.reason || "pool_cancelled"}). Policy: ${pool.cancellation?.feePolicy || "review"}.`, target: pool.id }); }
-        return ok(200, { pool, state: state(actor) });
+        return ok(200, { pool: poolFor(pool, actor), state: state(actor) });
       }
       if (path === "/api/pools/recover") {
         assertPoolControl(actor, body.poolId, normalizedHeaders);
         const pool = recoverPool(store, body.poolId, body._today, { allowWithPendingRefund: actor?.role === "admin" && body.allowWithPendingRefund === true });
         audit(store, actor, "pool_recovered", body.poolId, { status: pool.status });
-        return ok(200, { pool, state: state(actor) });
+        return ok(200, { pool: poolFor(pool, actor), state: state(actor) });
       }
       if (path === "/api/assignments/artist-cancel") {
         assertArtistOwnership(actor, body.artistId, body.poolId);
         const pool = artistCancelAssignment(store, body.poolId, body.artistId, { reason: body.reason });
         audit(store, actor, "artist_cancelled_post_accept", body.poolId, { artistId: body.artistId, status: pool.status });
-        for (const b of pool.bookings || []) { const owner = store.users.get(b.ownerUserId);
+        for (const b of store.pools.get(body.poolId)?.bookings || []) { const owner = store.users.get(b.ownerUserId);
           if (owner) enqueueWhatsapp(store, { user: owner, template: "assignment_update",
             message: `Muhurat Overflow pool ${pool.date} ${pool.area}: artist cancelled; status ${pool.status}.`, target: pool.id }); }
-        return ok(200, { pool, state: state(actor) });
+        return ok(200, { pool: poolFor(pool, actor), state: state(actor) });
       }
       if (path === "/api/seed" || path === "/api/reset") {
         // Demo seed is isolated by x-demo-session on Lambda. Production reset
@@ -372,7 +378,7 @@ export function createApi(options = {}) {
         const vendor = store.vendors.get(body.vendorId);
         const result = addBooking(store, { ...body, ownerUserId: vendor?.ownerUserId || null }, normalizedHeaders["idempotency-key"] || body.idempotencyKey);
         audit(store, actor, "booking_added", result.pool.id, { vendorId: body.vendorId, counter: result.pool.counter });
-        return ok(201, { ...result, state: state(actor) });
+        return ok(201, { ...result, ...(result.pool ? { pool: poolFor(result.pool, actor) } : {}), state: state(actor) });
       }
       if (path === "/api/waitlist") {
         rateLimit("waitlist", String(body.email || "").toLowerCase());
@@ -418,7 +424,7 @@ export function createApi(options = {}) {
         const vendor = joinVendor(store, { ...payload, ownerUserId });
         if (actor && !actor.vendorId) actor.vendorId = vendor.id;
         audit(store, actor, "vendor_applied", vendor.id, { type: vendor.type });
-        return ok(201, { vendor, state: state(actor) });
+        return ok(201, { vendor: vendorFor(vendor, actor), state: state(actor) });
       }
       if (vendorReview) {
         requireRole(actor, ["admin"]);
@@ -428,7 +434,7 @@ export function createApi(options = {}) {
         const owner = [...store.users.values()].find((u) => u.vendorId === vendorId);
         if (owner) enqueueWhatsapp(store, { user: owner, template: "vendor_review",
           message: `Muhurat Overflow: your ${vendor.type} profile is ${vendor.status}. Open https://muhurat.amplify.app`, target: vendorId });
-        return ok(200, { vendor, state: state(actor) });
+        return ok(200, { vendor: vendorFor(vendor, actor), state: state(actor) });
       }
       if (path === "/api/parse") {
         rateLimit("parse", normalizedHeaders["x-demo-session"] || actor?.id || "");
@@ -440,20 +446,20 @@ export function createApi(options = {}) {
         requireRole(actor, ["artist"]);
         const vendor = updateArtistDayRate(store, actor.id, body.dayRate);
         audit(store, actor, "artist_day_rate_updated", vendor.id, { dayRate: vendor.dayRate });
-        return ok(200, { vendor, state: state(actor) });
+        return ok(200, { vendor: vendorFor(vendor, actor), state: state(actor) });
       }
       if (path === "/api/commit-share") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
         const pool = commitShare(store, body.poolId, body.vendorId,
           { customerConsent: body.customerConsent === true });
         audit(store, actor, "share_committed", body.poolId, { vendorId: body.vendorId });
-        return ok(200, pool);
+        return ok(200, poolFor(pool, actor));
       }
       if (path === "/api/pay-simulation") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
         const pool = payShareSimulation(store, body.poolId, body.vendorId);
         audit(store, actor, "payment_simulation", body.poolId, { vendorId: body.vendorId, simulation: true });
-        return ok(200, pool);
+        return ok(200, poolFor(pool, actor));
       }
       if (path === "/api/availability") {
         assertArtistOwnership(actor, body.artistId);
@@ -467,16 +473,16 @@ export function createApi(options = {}) {
         else if (body.vendorId) assertPoolSalon(actor, body.poolId, body.vendorId);
         const result = approveRevisedFee(store, body.poolId, body.vendorId || null);
         audit(store, actor, "revised_fee_approved", body.poolId, { vendorId: body.vendorId || null });
-        return ok(200, result);
+        return ok(200, poolFor(result, actor));
       }
       if (path === "/api/accept" || path === "/api/reject") {
         assertArtistOwnership(actor, body.artistId, body.poolId);
         const pool = respondAssignment(store, body.poolId, body.artistId, path === "/api/accept");
         audit(store, actor, path === "/api/accept" ? "artist_accepted" : "artist_rejected", body.poolId, { artistId: body.artistId, status: pool.status });
-        for (const b of pool.bookings) { const owner = store.users.get(b.ownerUserId);
+        for (const b of store.pools.get(body.poolId)?.bookings || []) { const owner = store.users.get(b.ownerUserId);
           if (owner) enqueueWhatsapp(store, { user: owner, template: "assignment_update",
             message: `Muhurat Overflow pool ${pool.date} ${pool.area}: artist ${pool.assignment?.artist?.name || "pending"}, status ${pool.status}.`, target: pool.id }); }
-        return ok(200, pool);
+        return ok(200, poolFor(pool, actor));
       }
       if (path === "/api/jobs/run") {
         if (normalizedHeaders["x-scheduler"] !== "muhurat" && (!normalizedHeaders["x-demo-session"] || actor)) requireRole(actor, ["admin"]);
