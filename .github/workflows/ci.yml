@@ -9,62 +9,62 @@ jobs:
         with:
           node-version: 22
       - run: npm test
-  browser-e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Verify Chrome or Chromium is available
-        run: |
-          if [ -x /usr/bin/google-chrome ]; then
-            echo "CHROME_PATH=/usr/bin/google-chrome" >> "$GITHUB_ENV"
-          elif [ -x /usr/bin/chromium ]; then
-            echo "CHROME_PATH=/usr/bin/chromium" >> "$GITHUB_ENV"
-          elif [ -x /usr/bin/chromium-browser ]; then
-            echo "CHROME_PATH=/usr/bin/chromium-browser" >> "$GITHUB_ENV"
-          else
-            sudo apt-get update && sudo apt-get install -y chromium-browser
-            echo "CHROME_PATH=/usr/bin/chromium-browser" >> "$GITHUB_ENV"
-          fi
-      - name: Run browser E2E suite (CDP)
-        run: node scripts/e2e-browser.mjs
-      dynamodb:
-        name: DynamoDB Local concurrency
-        runs-on: ubuntu-latest
-        timeout-minutes: 10
-        services:
-          dynamodb:
-            image: amazon/dynamodb-local:latest
-            ports:
-              - "8000:8000"
-          env:
-                
-            AWS_REGION: ap-southeast-2
-            AWS_ACCESS_KEY_ID: local-test
-            AWS_SECRET_ACCESS_KEY: local-test
-            AWS_ENDPOINT_URL_DYNAMODB: http://localhost:8000
-            CONFIRM_AWS_TEST: "1"
-            TABLE_NAME: MuhuratOverflowTest
-        steps:
-    
-          - uses: actions/checkout@v4
-          - uses: actions/setup-node@v4
-            with:
-              node-version: 22
-          - name: Install DynamoDB client for the concurrency check
-            run: npm install --no-save @aws-sdk/client-dynamodb
-          - name: Wait for DynamoDB Local
-            run: |
-              for attempt in $(seq 1 30); do
-                if curl --silent --output /dev/null http://localhost:8000/; then
-                  exit 0
-                fi
-                sleep 2
-              done
-              echo "DynamoDB Local did not become ready" >&2
-              exit 1
-          - name: Run DynamoDB concurrency check
-            run: node scripts/aws-concurrency-check.mjs
+    browser-e2e:
+      runs-on: ubuntu-latest
+      timeout-minutes: 10
+      steps:
+        - uses: actions/checkout@v4
+        - uses: actions/setup-node@v4
+          with:
+            node-version: 22
+        - name: Verify Chrome or Chromium is available
+          run: |
+            if [ -x /usr/bin/google-chrome ]; then
+              echo "CHROME_PATH=/usr/bin/google-chrome" >> "$GITHUB_ENV"
+            elif [ -x /usr/bin/chromium ]; then
+              echo "CHROME_PATH=/usr/bin/chromium" >> "$GITHUB_ENV"
+            elif [ -x /usr/bin/chromium-browser ]; then
+              echo "CHROME_PATH=/usr/bin/chromium-browser" >> "$GITHUB_ENV"
+            else
+              sudo apt-get update && sudo apt-get install -y chromium-browser
+              echo "CHROME_PATH=/usr/bin/chromium-browser" >> "$GITHUB_ENV"
+            fi
+        - name: Run browser E2E suite (CDP)
+          run: node scripts/e2e-browser.mjs
+        dynamodb:
+          name: DynamoDB Local concurrency
+          runs-on: ubuntu-latest
+          timeout-minutes: 10
+          services:
+            dynamodb:
+              image: amazon/dynamodb-local:latest
+              ports:
+                - "8000:8000"
+            env:
+                  
+              AWS_REGION: ap-southeast-2
+              AWS_ACCESS_KEY_ID: local-test
+              AWS_SECRET_ACCESS_KEY: local-test
+              AWS_ENDPOINT_URL_DYNAMODB: http://localhost:8000
+              CONFIRM_AWS_TEST: "1"
+              TABLE_NAME: MuhuratOverflowTest
+          steps:
+      
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                node-version: 22
+            - name: Install DynamoDB client for the concurrency check
+              run: npm install --no-save @aws-sdk/client-dynamodb
+            - name: Wait for DynamoDB Local
+              run: |
+                for attempt in $(seq 1 30); do
+                  if curl --silent --output /dev/null http://localhost:8000/; then
+                    exit 0
+                  fi
+                  sleep 2
+                done
+                echo "DynamoDB Local did not become ready" >&2
+                exit 1
+            - name: Run DynamoDB concurrency check
+              run: node scripts/aws-concurrency-check.mjs
