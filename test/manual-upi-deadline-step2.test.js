@@ -478,3 +478,148 @@ test("API review: screenshot timestamp metadata cannot beat server deadline", ()
   assert.notEqual(payment.paidAt, before);
   assert.equal(api.store.payouts.filter((x) => x.paymentId === payment.id).length, 0);
 });
+
+// ---- Concurrency: deadline/review races must have exactly one winner ----
+// Domain functions are synchronous, so a "race" is modelled as interleaved
+// async callers (two admins, scheduler vs admin, stale-clock retry) whose
+// bodies run in either order; every order must keep the money invariants:
+// one payout XOR one refund record, never paid + unfilled together.
+const race = (...fns) => Promise.allSettled(
+  fns.map(async (fn) => { await Promise.resolve(); return fn(); }));
+
+test("concurrency: two admins verify same proof, exactly one payout", async () => {
+  const { api, payment } = confirmedPoolWithProof();
+  const before = new Date(new Date(payment.verificationDeadlineAt).getTime() - 3600e3);
+  const admin2 = { id: "admin-step2-b", role: "admin" };
+  const results = await race(
+    () => reviewManualUpiProof(api.store, admin, { paymentId: payment.id, decision: "verify" }, before),
+    () => reviewManualUpiProof(api.store, admin2, { paymentId: payment.id, decision: "verify" }, before),
+    () => reviewManualUpiProof(api.store, admin, { paymentId: payment.id, decision: "verify" }, before));
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  for (const r of results.filter((r) => r.status === "rejected"))
+    assert.equal(r.reason.code, "NOT_PENDING");
+  assert.equal(payment.status, "paid_manual_upi");
+  assert.equal(api.store.payouts.filter((x) => x.paymentId === payment.id).length, 1);
+  assert.equal(api.store.metrics.manualUpiVerified, 1);
+  assert.equal(api.store.audit.filter((a) => a.action === "manual_upi_verified").length, 1);
+});
+
+test("concurrency: verify vs reject race, exactly one decision sticks", async () => {
+  for (const verifyFirst of [true, false]) {
+    const { api, payment } = confirmedPoolWithProof();
+    const before = new Date(new Date(payment.verificationDeadlineAt).getTime() - 3600e3);
+    const verify = () => reviewManualUpiProof(api.store, admin,
+      { paymentId: payment.id, decision: "verify" }, before);
+    const reject = () => reviewManualUpiProof(api.store, admin,
+      { paymentId: payment.id, decision: "reject" }, before);
+    const results = await race(...(verifyFirst ? [verify, reject] : [reject, verify]));
+    assert.equal(results.filter((r) => r.status === "fulfilled").length, 1, String(verifyFirst));
+    assert.equal(results.find((r) => r.status === "rejected").reason.code, "NOT_PENDING");
+    if (verifyFirst) {
+      assert.equal(payment.status, "paid_manual_upi");
+      assert.equal(api.store.payouts.filter((x) => x.paymentId === payment.id).length, 1);
+      assert.equal(api.store.metrics.manualUpiRejected, 0);
+    } else {
+      assert.equal(payment.status, "manual_upi_rejected");
+      assert.equal(api.store.payouts.length, 0);
+      assert.equal(api.store.metrics.manualUpiVerified, 0);
+    }
+  }
+});
+
+test("concurrency: scheduler expiry vs late verify, one refund, no payout", async () => {
+  const { runScheduledJobs } = await import("../src/rules.js");
+  for (const schedulerFirst of [true, false]) {
+    const { api, pool, payment } = confirmedPoolWithProof();
+    const late = new Date(new Date(payment.verificationDeadlineAt).getTime() + 3600e3);
+    const scheduler = () => runScheduledJobs(api.store, late);
+    const verify = () => reviewManualUpiProof(api.store, admin,
+      { paymentId: payment.id, decision: "verify" }, late);
+    const results = await race(...(schedulerFirst ? [scheduler, verify] : [verify, scheduler]));
+    const verifyResult = results[schedulerFirst ? 1 : 0];
+    assert.equal(verifyResult.status, "rejected", String(schedulerFirst));
+    assert.equal(verifyResult.reason.code,
+      schedulerFirst ? "NOT_PENDING" : "VERIFICATION_DEADLINE_PASSED");
+    assert.equal(pool.status, "unfilled");
+    assert.equal(payment.status, "refund_pending");
+    assert.equal(payment.seatStatus, "released_refund_pending");
+    assert.equal(api.store.payouts.length, 0);
+    const records = api.store.refunds.filter((r) => r.paymentId === payment.id);
+    assert.equal(records.length, 1, "exactly one refund record");
+    assert.equal(records[0].amount, payment.amount);
+    assert.equal(records[0].amountPaise, payment.amount * 100);
+    assert.deepEqual(pool.unfilledDetails.expiredUnverifiedPaymentIds, [payment.id]);
+    assert.equal(pool.notices.filter((n) => n.type === "pool_unfilled").length, 1);
+  }
+});
+
+test("concurrency: two late reviews of two overdue proofs expire pool once", async () => {
+  const { api, pool, payment } = confirmedPoolWithProof();
+  const shareB = pool.assignment.split.find((x) => x.vendorId === "demo-salon-b");
+  const other = submitManualUpiProof(api.store, admin, {
+    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, utr: "STEP2UTR202020",
+  }, env, submitAt);
+  const late = new Date(new Date(payment.verificationDeadlineAt).getTime() + 3600e3);
+  const results = await race(
+    () => reviewManualUpiProof(api.store, admin, { paymentId: payment.id, decision: "verify" }, late),
+    () => reviewManualUpiProof(api.store, admin, { paymentId: other.id, decision: "reject" }, late));
+  assert.ok(results.every((r) => r.status === "rejected"));
+  assert.deepEqual(results.map((r) => r.reason.code).sort(),
+    ["NOT_PENDING", "VERIFICATION_DEADLINE_PASSED"]);
+  assert.equal(pool.status, "unfilled");
+  assert.deepEqual([...pool.unfilledDetails.expiredUnverifiedPaymentIds].sort(),
+    [payment.id, other.id].sort());
+  for (const p of [payment, other]) {
+    assert.equal(p.status, "refund_pending", p.id);
+    assert.equal(api.store.refunds.filter((r) => r.paymentId === p.id).length, 1, p.id);
+  }
+  assert.equal(api.store.payouts.length, 0);
+  assert.equal(api.store.audit.filter((a) => a.action === "manual_upi_verification_expired").length, 1);
+  assert.equal(pool.notices.filter((n) => n.type === "pool_unfilled").length, 1);
+});
+
+test("concurrency: deadline boundary, verify-1ms vs scheduler, never paid+unfilled", async () => {
+  const { runScheduledJobs } = await import("../src/rules.js");
+  // Verify lands 1ms before deadline: scheduler at deadline must not expire it.
+  const a = confirmedPoolWithProof();
+  const deadlineA = new Date(a.payment.verificationDeadlineAt);
+  const resultsA = await race(
+    () => reviewManualUpiProof(a.api.store, admin,
+      { paymentId: a.payment.id, decision: "verify" }, new Date(deadlineA.getTime() - 1)),
+    () => runScheduledJobs(a.api.store, deadlineA));
+  assert.ok(resultsA.every((r) => r.status === "fulfilled"));
+  assert.equal(a.payment.status, "paid_manual_upi");
+  assert.equal(a.pool.status, "confirmed");
+  assert.equal(a.api.store.payouts.filter((x) => x.paymentId === a.payment.id).length, 1);
+  assert.equal(a.api.store.refunds.length, 0);
+  // Scheduler lands at deadline first: a stale-clock verify stamped 1ms
+  // before the deadline must still lose, never resurrect the seat.
+  const b = confirmedPoolWithProof();
+  const deadlineB = new Date(b.payment.verificationDeadlineAt);
+  const resultsB = await race(
+    () => runScheduledJobs(b.api.store, deadlineB),
+    () => reviewManualUpiProof(b.api.store, admin,
+      { paymentId: b.payment.id, decision: "verify" }, new Date(deadlineB.getTime() - 1)));
+  assert.equal(resultsB[1].status, "rejected");
+  assert.equal(resultsB[1].reason.code, "NOT_PENDING");
+  assert.equal(b.payment.status, "refund_pending");
+  assert.equal(b.pool.status, "unfilled");
+  assert.equal(b.api.store.payouts.length, 0);
+  assert.equal(b.api.store.refunds.filter((r) => r.paymentId === b.payment.id).length, 1);
+});
+
+test("concurrency: API double-review race returns one 200, one 409, one payout", async () => {
+  const { api, payment } = confirmedPoolWithProof();
+  const adminUser = api.handle("POST", "/api/auth/register", {
+    role: "admin", name: "Admin", email: "step2-race@test.in", phone: "9811111132",
+    area: "Madhapur", password: "password1234",
+  }).body;
+  const review = () => api.handle("POST", "/api/payments/manual-upi/review",
+    { paymentId: payment.id, decision: "verify" },
+    { authorization: `Bearer ${adminUser.token}` });
+  const results = await race(review, review, review);
+  const statuses = results.map((r) => r.value.status).sort();
+  assert.deepEqual(statuses, [200, 409, 409]);
+  assert.equal(payment.status, "paid_manual_upi");
+  assert.equal(api.store.payouts.filter((x) => x.paymentId === payment.id).length, 1);
+});
