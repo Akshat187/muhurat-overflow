@@ -2,7 +2,7 @@
 // travel matching, backup export and monitoring. Provider keys are read from
 // env only; absent keys mean honestly disabled, never fake sent/paid claims.
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { RuleError, appointmentInterval, AREA_COORDS, coordsFor, poolCutoffAt, routeLegs } from "./rules.js";
+import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, markPoolUnfilled, poolCutoffAt, routeLegs } from "./rules.js";
 import { audit, createSession } from "./auth.js";
 import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, sendOtpEmail, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
 import { SNAPSHOT_MIGRATION_PLAN, snapshotSizeInfo } from "./persistence.js";
@@ -688,6 +688,43 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
   const approve = input?.approve === true || input?.decision === "verify";
   const reject = input?.approve === false || input?.decision === "reject";
   if (!approve && !reject) throw err("BAD_DECISION", "Decision must be verify or reject");
+  const pool = store.pools.get(payment.poolId);
+  // Step 2 (ChatGPT strict review P1): the verification deadline is enforced
+  // here, not only by the scheduler. If the job has not run yet, a late
+  // review must not approve an expired proof or keep the seat reserved:
+  // expire exactly like runScheduledJobs (pool unfilled, payments
+  // refund-pending, payouts blocked), then refuse the review.
+  const deadlineAt = payment.verificationDeadlineAt ? new Date(payment.verificationDeadlineAt) : null;
+  if (deadlineAt && !Number.isNaN(deadlineAt.getTime()) && now >= deadlineAt) {
+    payment.verificationExpiredAt = now.toISOString();
+    if (pool?.status === "confirmed") {
+      const affectedVerifiedPaymentIds = (store.payments || [])
+        .filter((x) => x.poolId === pool.id && ["paid_manual_upi", "paid", "captured"].includes(x.status))
+        .map((x) => x.id);
+      markPoolUnfilled(store, pool, "manual_upi_verification_cutoff", now);
+      pool.unfilledDetails = { expiredUnverifiedPaymentIds: [payment.id], affectedVerifiedPaymentIds };
+      if (affectedVerifiedPaymentIds.length)
+        addPoolNotice(store, pool, "verified_payments_priority_refund",
+          `${affectedVerifiedPaymentIds.length} already-verified salon payment(s) require priority manual refund to the original payer; payouts are blocked.`, now);
+    } else {
+      payment.seatStatus = "released_refund_pending";
+    }
+    audit(store, actor, "manual_upi_verification_expired", payment.id,
+      { poolId: payment.poolId, vendorId: payment.vendorId, deadlineAt: deadlineAt.toISOString() });
+    throw err("VERIFICATION_DEADLINE_PASSED",
+      "Verification deadline has passed. This proof can no longer be approved; the seat is released and any payment is refund-pending after statement check.", 409);
+  }
+  if (approve) {
+    // Never approve into a cancelled/unfilled/missing pool, and never for a
+    // share that no longer exists or no longer matches the submitted amount.
+    if (!pool?.assignment || pool.status !== "confirmed")
+      throw err("POOL_NOT_CONFIRMED",
+        `Pool is ${pool?.status || "missing"}; a manual UPI proof can only be verified for a confirmed pool.`, 409);
+    const share = pool.assignment.split?.find((x) => x.vendorId === payment.vendorId);
+    if (!share || share.feeShare !== payment.amount)
+      throw err("SHARE_MISMATCH",
+        "Pool share for this salon no longer matches the submitted amount; do not approve.", 409);
+  }
   payment.reviewedAt = now.toISOString(); payment.reviewedBy = actor.id;
   payment.reviewNote = String(input.note || "").slice(0, 200);
   if (approve) {
@@ -696,7 +733,6 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
     payment.paidVia = "manual_upi_admin_verified";
     payment.message = "Admin verified this UPI payment manually. Not a gateway transaction.";
     store.metrics.manualUpiVerified++;
-    const pool = store.pools.get(payment.poolId);
     if (!store.payouts.some((x) => x.paymentId === payment.id))
       store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
         artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
