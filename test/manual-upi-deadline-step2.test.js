@@ -330,6 +330,7 @@ test("stale refund record is reconciled to payment amount/references before payo
   const openRecords = open.api.store.refunds.filter((r) => r.paymentId === open.payment.id);
   assert.equal(openRecords.length, 1);
   assert.equal(openRecords[0].amount, open.payment.amount);
+  assert.equal(openRecords[0].amountPaise, open.payment.amount * 100);
   assert.equal(openRecords[0].poolId, open.pool.id);
   assert.equal(openRecords[0].vendorId, open.payment.vendorId);
   assert.equal(openRecords[0].source, "manual_upi");
@@ -425,4 +426,55 @@ test("regression: partial refund already processed is not re-pended at full amou
   const pending2 = store.refunds.filter((r) => r.status === "refund_pending");
   assert.equal(pending2.length, 1);
   assert.equal(pending2[0].amount, 900);
+});
+
+test("stale refund with mismatched paymentId is reconciled, no duplicate id", () => {
+  // Terminal path (markPaymentsRefundPending) and non-terminal path
+  // (production.js): record carries this payment's deterministic id but a
+  // wrong paymentId. It must be reused with paymentId corrected, never
+  // duplicated under the same id.
+  for (const poolStatus of ["cancelled", "assigned"]) {
+    const { api, pool, payment } = confirmedPoolWithProof();
+    api.store.refunds.push({ id: `refund-${payment.id}`, paymentId: "pay-someone-else",
+      poolId: "wrong-pool", vendorId: "wrong-vendor", source: "razorpay",
+      amount: 3, amountPaise: 300, status: "failed", reason: "old_attempt" });
+    pool.status = poolStatus;
+    const late = new Date(new Date(payment.verificationDeadlineAt).getTime() + 3600e3);
+    assert.throws(
+      () => reviewManualUpiProof(api.store, admin, { paymentId: payment.id, decision: "verify" }, late),
+      (e) => e.code === "VERIFICATION_DEADLINE_PASSED", poolStatus);
+    const sameId = api.store.refunds.filter((r) => r.id === `refund-${payment.id}`);
+    assert.equal(sameId.length, 1, `${poolStatus}: exactly one record with deterministic id`);
+    assert.equal(sameId[0].paymentId, payment.id, poolStatus);
+    assert.equal(sameId[0].status, "refund_pending", poolStatus);
+    assert.equal(sameId[0].amount, payment.amount, poolStatus);
+    assert.equal(sameId[0].amountPaise, payment.amount * 100, poolStatus);
+    assert.equal(sameId[0].poolId, pool.id, poolStatus);
+    assert.equal(sameId[0].vendorId, payment.vendorId, poolStatus);
+    assert.equal(api.store.refunds.filter((r) => r.paymentId === "pay-someone-else").length, 0,
+      poolStatus);
+  }
+});
+
+test("API review: screenshot timestamp metadata cannot beat server deadline", () => {
+  const { api, payment } = confirmedPoolWithProof();
+  const adminUser = api.handle("POST", "/api/auth/register", {
+    role: "admin", name: "Admin", email: "step2-shot@test.in", phone: "9811111131",
+    area: "Madhapur", password: "password1234",
+  }).body;
+  // Server deadline already passed; client claims the screenshot/proof was
+  // taken and submitted well before it. Metadata must be ignored.
+  payment.verificationDeadlineAt = new Date(Date.now() - 3600e3).toISOString();
+  const before = new Date(Date.now() - 86400e3).toISOString();
+  const res = api.handle("POST", "/api/payments/manual-upi/review", {
+    paymentId: payment.id, decision: "verify",
+    screenshotTakenAt: before, screenshotTimestamp: before,
+    proofTimestamp: before, paidAt: before, submittedAt: before,
+    exifDateTimeOriginal: before,
+  }, { authorization: `Bearer ${adminUser.token}` });
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error, "VERIFICATION_DEADLINE_PASSED");
+  assert.equal(payment.status, "refund_pending");
+  assert.notEqual(payment.paidAt, before);
+  assert.equal(api.store.payouts.filter((x) => x.paymentId === payment.id).length, 0);
 });

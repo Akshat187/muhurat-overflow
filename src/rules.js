@@ -85,18 +85,28 @@ export function markPaymentsRefundPending(store, pool, reason, now = new Date())
       // non-completed record (e.g. a failed/provider_error attempt with the
       // same deterministic id) instead of pushing a duplicate id
       // mark-refunded could match wrongly.
-      const existingRefund = store.refunds.find((x) => x.paymentId === payment.id &&
-        !["refunded_manual", "processed"].includes(x.status) &&
-        (x.status === "refund_pending" || x.id === `refund-${payment.id}`));
-      if (!existingRefund)
-        store.refunds.push({ id: `refund-${payment.id}`, paymentId: payment.id,
+      // A stale record may carry this payment's deterministic id but a
+      // mismatched paymentId (corrupt/legacy row): match by id first and
+      // reconcile paymentId below, never push a duplicate id that
+      // mark-refunded could match wrongly.
+      const existingRefund = store.refunds.find((x) => x.id === `refund-${payment.id}` &&
+        !["refunded_manual", "processed"].includes(x.status)) ||
+        store.refunds.find((x) => x.paymentId === payment.id &&
+          !["refunded_manual", "processed"].includes(x.status) &&
+          x.status === "refund_pending");
+      if (!existingRefund) {
+        // Deterministic id may be held by a completed record: suffix it.
+        let refundId = `refund-${payment.id}`;
+        for (let n = 2; store.refunds.some((x) => x.id === refundId); n++)
+          refundId = `refund-${payment.id}-${n}`;
+        store.refunds.push({ id: refundId, paymentId: payment.id,
           poolId: pool.id, vendorId: payment.vendorId,
           source: payment.provider || "manual_upi",
           verificationState: payment.verificationState,
           amount: remaining,
           amountPaise: remainingPaise,
           status: "refund_pending", reason, createdAt: at });
-      else {
+      } else {
         // Reconcile a stale record (failed attempt, wrong amount/references
         // from an earlier state) to this payment before it can be paid out:
         // mark-refunded must never refund a different amount or salon.
@@ -104,6 +114,7 @@ export function markPaymentsRefundPending(store, pool, reason, now = new Date())
         if (existingRefund.status !== "refund_pending")
           existingRefund.reactivatedAt = at;
         existingRefund.status = "refund_pending";
+        existingRefund.paymentId = payment.id;
         existingRefund.poolId = pool.id;
         existingRefund.vendorId = payment.vendorId;
         existingRefund.source = payment.provider || "manual_upi";

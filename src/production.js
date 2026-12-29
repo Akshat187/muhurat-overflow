@@ -747,15 +747,21 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
         const remainingPaise = x.amount > 0 && x.amountPaise != null
           ? Math.round(x.amountPaise * remaining / x.amount) : remaining * 100;
         if (remaining <= 0) { x.status = "refunded"; continue; }
-        const existingRefund = store.refunds.find((r) => r.paymentId === x.id &&
-          !["refunded_manual", "processed"].includes(r.status) &&
-          (r.status === "refund_pending" || r.id === `refund-${x.id}`));
+        // Match deterministic id first: a stale record may carry this
+        // payment's id with a mismatched paymentId; reconcile it instead
+        // of pushing a duplicate id (see markPaymentsRefundPending).
+        const existingRefund = store.refunds.find((r) => r.id === `refund-${x.id}` &&
+          !["refunded_manual", "processed"].includes(r.status)) ||
+          store.refunds.find((r) => r.paymentId === x.id &&
+            !["refunded_manual", "processed"].includes(r.status) &&
+            r.status === "refund_pending");
         if (existingRefund) {
           // Reconcile stale amount/references to this payment (see
           // markPaymentsRefundPending); completed refunds untouched.
           if (existingRefund.status !== "refund_pending")
             existingRefund.reactivatedAt = now.toISOString();
           existingRefund.status = "refund_pending";
+          existingRefund.paymentId = x.id;
           existingRefund.poolId = x.poolId;
           existingRefund.vendorId = x.vendorId;
           existingRefund.source = "manual_upi";
@@ -763,13 +769,18 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
           existingRefund.amountPaise = remainingPaise;
           existingRefund.reason = "manual_upi_verification_cutoff";
           existingRefund.verificationState = x.verificationState;
-        } else if (!existingRefund)
-          store.refunds.push({ id: `refund-${x.id}`, paymentId: x.id,
+        } else if (!existingRefund) {
+          // Deterministic id may be held by a completed record: suffix it.
+          let refundId = `refund-${x.id}`;
+          for (let n = 2; store.refunds.some((r) => r.id === refundId); n++)
+            refundId = `refund-${x.id}-${n}`;
+          store.refunds.push({ id: refundId, paymentId: x.id,
             poolId: x.poolId, vendorId: x.vendorId, source: "manual_upi",
             verificationState: x.verificationState, amount: remaining,
             amountPaise: remainingPaise,
             status: "refund_pending", reason: "manual_upi_verification_cutoff",
             createdAt: now.toISOString() });
+        }
       }
     }
     audit(store, actor, "manual_upi_verification_expired", payment.id,
