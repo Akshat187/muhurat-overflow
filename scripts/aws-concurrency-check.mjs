@@ -6,7 +6,7 @@ const region = process.env.AWS_REGION || "ap-southeast-2";
 const table = process.env.TABLE_NAME || "MuhuratOverflowTest";
 if (table === "MuhuratOverflow") { console.error("Refusing production table"); process.exit(2); }
 const sdk = await import("@aws-sdk/client-dynamodb");
-const db = new sdk.DynamoDBClient({ region });
+const endpoint = process.env.DYNAMODB_ENDPOINT; const db = new sdk.DynamoDBClient({ region, endpoint });
 const { createReservationService } = await import("../src/reservation.js");
 const { createDynamoReservationAdapter } = await import("../src/reservation-dynamo.js");
 try {
