@@ -456,6 +456,11 @@ export function eligibleArtists(store, pool, rejectedBy = []) {
   const poolOwnerIds = new Set(pool.bookings.map((x) => x.ownerUserId).filter(Boolean));
   const poolSalons = pool.bookings.map((x) => store.vendors.get(x.vendorId)).filter(Boolean);
   const poolPhones = new Set(poolSalons.map((x) => x.phone).filter(Boolean));
+  const phoneHash = (v) => {
+    const p = String(v || "").replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
+    return p ? createHash("sha256").update(p).digest("hex") : null;
+  };
+  const poolPhoneHashes = new Set(poolSalons.map((x) => x.phoneHash || phoneHash(x.phone)).filter(Boolean));
   // Generic placeholder links (instagram.com/example) are not identity;
   // only a specific proof link counts for the self-dealing block.
   const specificProof = (link) => { const k = normalizeProofLink(link);
@@ -465,9 +470,14 @@ export function eligibleArtists(store, pool, rejectedBy = []) {
   return [...store.vendors.values()]
     .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId && !rejectedBy.includes(v.ownerUserId))
     // Admin trust SOP: same person cannot be salon + artist in same pool
-    // (self-dealing / fake pool), matched by owner id, phone, or proof link.
-    .filter((v) => !poolOwnerIds.has(v.ownerUserId) && !poolPhones.has(v.phone) &&
-      !poolProofs.has(specificProof(v.proofLink)))
+    // (self-dealing / fake pool), matched by owner id, phone/phoneHash, or proof link.
+    .filter((v) => {
+      const vPhoneHash = v.phoneHash || phoneHash(v.phone);
+      return !poolOwnerIds.has(v.ownerUserId) &&
+        !(v.phone && poolPhones.has(v.phone)) &&
+        !(vPhoneHash && poolPhoneHashes.has(vPhoneHash)) &&
+        !poolProofs.has(specificProof(v.proofLink));
+    })
     .filter((v) => {
       const slots = store.availability?.[v.ownerUserId]?.[pool.date];
       return Array.isArray(slots) && routeSlots.every((slot) => slots.includes(slot));

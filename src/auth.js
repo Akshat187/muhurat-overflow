@@ -5,6 +5,7 @@
 // DynamoDB snapshots contain only the SHA-256 hash and expiry of each token.
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { RuleError, joinVendor } from "./rules.js";
+import { ensureRateLimitStore } from "./ratelimit.js";
 
 export const ROLES = new Set(["salon", "artist", "admin"]);
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -175,17 +176,28 @@ export function registerUser(store, input, actor = null, env = process.env) {
 // its password reset (old sessions revoked) instead of duplicating it.
 export function recoverProductionAdmin(store, input = {}, env = process.env, now = new Date()) {
   ensureAuthStore(store);
+  ensureRateLimitStore(store);
+  const recoveryKey = createHash("sha256").update("adminRecovery|global").digest("hex");
+  const hourAgo = now.getTime() - 60 * 60 * 1000;
+  const recordReject = () => {
+    const active = (store.rateLimits[recoveryKey] || []).filter((t) => t > hourAgo);
+    active.push(now.getTime());
+    store.rateLimits[recoveryKey] = active;
+  };
   const fail = (code, message, status, reason) => {
+    recordReject();
     audit(store, null, "admin_recovery_rejected", null, { reason });
     const e = new RuleError(code, message); e.status = status; throw e;
   };
-  // Rate-limit secret guessing: too many rejected attempts in the last hour
-  // locks recovery briefly. 429s are not audited so the lock cannot extend
-  // itself; the owner retries after the window.
-  const hourAgo = now.getTime() - 60 * 60 * 1000;
+  // Rate-limit secret guessing in store.rateLimits (persisted across
+  // snapshot/entity modes and immune to the 500-entry audit ring buffer).
+  // Audit count remains as a fallback for pre-upgrade snapshots. 429s do
+  // not extend the lock window.
+  const bucketHits = (store.rateLimits[recoveryKey] || []).filter((t) => t > hourAgo);
+  store.rateLimits[recoveryKey] = bucketHits;
   const recentRejects = store.audit.filter((x) =>
     x.action === "admin_recovery_rejected" && new Date(x.at).getTime() > hourAgo).length;
-  if (recentRejects >= 20) {
+  if (Math.max(bucketHits.length, recentRejects) >= 20) {
     const e = new RuleError("ADMIN_RECOVERY_RATE_LIMITED", "Too many recovery attempts. Wait an hour and retry");
     e.status = 429; throw e;
   }
@@ -208,6 +220,7 @@ export function recoverProductionAdmin(store, input = {}, env = process.env, now
     const previousRole = byEmail.role;
     byEmail.name = data.name;
     byEmail.phone = data.phone;
+    byEmail.phoneHash = createHash("sha256").update(data.phone).digest("hex");
     byEmail.area = data.area;
     byEmail.role = "admin";
     byEmail.vendorId = null;

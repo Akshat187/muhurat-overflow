@@ -9,12 +9,18 @@ import { RuleError } from "./rules.js";
 export const RATE_LIMITS = {
   // bucket: [max attempts, window ms]
   login: [10, 15 * 60 * 1000],
+  loginIp: [30, 15 * 60 * 1000],
   register: [5, 60 * 60 * 1000],
+  registerIp: [15, 60 * 60 * 1000],
   vendorJoin: [5, 60 * 60 * 1000],
+  vendorJoinIp: [15, 60 * 60 * 1000],
   parse: [30, 60 * 60 * 1000],
   otpRequest: [10, 60 * 60 * 1000],
+  otpRequestIp: [30, 60 * 60 * 1000],
   waitlist: [5, 60 * 60 * 1000],
+  waitlistIp: [15, 60 * 60 * 1000],
   contactReveal: [20, 60 * 60 * 1000],
+  adminRecovery: [20, 60 * 60 * 1000],
 };
 
 export function ensureRateLimitStore(store) {

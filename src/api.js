@@ -14,7 +14,7 @@ import { pushTrace } from "./trace.js";
 import { publicCategories } from "./categories.js";
 import { validateWaitlist, publicWaitlistLead, adminWaitlistLead, WAITLIST_STATUSES } from "./waitlist.js";
 import { REVEAL_PURPOSES, decryptContactKms, encryptContactKms } from "./contact-vault.js";
-import { checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
+import { RATE_LIMITS, checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markManualRefundPaid, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
   automaticRouteTravelLegs, providerStatus, requestOtp, requestOtpAsync, reviewManualUpiProof, scheduledBackupRecord, setWhatsappOptIn, submitManualUpiProof, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
@@ -146,9 +146,24 @@ export function createApi(options = {}) {
     const normalizedHeaders = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k).toLowerCase(), v]));
     try {
       const actor = authenticate(store, normalizedHeaders);
+      const ipScopedBuckets = new Set(["login", "register", "otpRequest", "waitlist", "vendorJoin"]);
+      const ipLimitMap = (bucket) => {
+        const ipKey = `${bucket}Ip`;
+        const src = options.rateLimits || RATE_LIMITS;
+        if (src[ipKey]) return options.rateLimits;
+        const base = src[bucket];
+        return base ? { ...src, [ipKey]: [base[0] * 3, base[1]] } : options.rateLimits;
+      };
       const rateLimit = (bucket, extra = "") => {
-        try { checkRateLimit(store, bucket, requestIdentity(normalizedHeaders, extra), options.now ? new Date(options.now) : new Date(), options.rateLimits); }
-        catch (e) { audit(store, actor, "rate_limited", null, { bucket }); throw e; }
+        const now = options.now ? new Date(options.now) : new Date();
+        const ip = requestIdentity(normalizedHeaders);
+        try {
+          checkRateLimit(store, bucket, requestIdentity(normalizedHeaders, extra), now, options.rateLimits);
+          // Independent IP-only brake (3x headroom for shared salon Wi-Fi/NAT)
+          // so rotating email/phone cannot bypass public endpoint limits.
+          if (extra && ipScopedBuckets.has(bucket) && ip !== "unknown")
+            checkRateLimit(store, `${bucket}Ip`, ip, now, ipLimitMap(bucket));
+        } catch (e) { audit(store, actor, "rate_limited", null, { bucket }); throw e; }
       };
       if (path === "/healthz" || path === "/api/health") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
@@ -197,7 +212,9 @@ export function createApi(options = {}) {
       if (path === "/api/auth/otp/request") { rateLimit("otpRequest", String(body.email || body.phone || "").toLowerCase()); return ok(200, requestOtp(store, body, envOf())); }
       if (path === "/api/auth/otp/verify") {
         const v = verifyOtp(store, body);
-        if (actor && v.phone && actor.phone === v.phone) actor.phoneVerifiedAt = new Date().toISOString();
+        const vPhoneDigits = v.phone ? String(v.phone).replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "") : "";
+        const vPhoneHash = vPhoneDigits ? createHash("sha256").update(vPhoneDigits).digest("hex") : null;
+        if (actor && v.phone && (actor.phone === v.phone || (actor.phoneHash && vPhoneHash && actor.phoneHash === vPhoneHash))) actor.phoneVerifiedAt = new Date().toISOString();
         if (actor && v.email && actor.email === v.email) actor.emailVerifiedAt = new Date().toISOString();
         return ok(200, { verified: true, purpose: v.purpose });
       }
@@ -477,18 +494,34 @@ export function createApi(options = {}) {
         catch{audit(store,actor,"contact_reveal_denied",vendorId,{reason:"decrypt_failed"});throw new RuleError("CONTACT_UNAVAILABLE","Contact unavailable")}
       }
       if (verb==="POST" && path==="/api/auth/register" && options.kms && body.phone && body.role !== "admin") {
-        // Check rate limit before invoking paid KMS operations.
+        // Check both identity and IP-only rate limits before invoking paid KMS operations.
+        const nowMs = (options.now ? new Date(options.now) : new Date()).getTime();
         const idKey = requestIdentity(normalizedHeaders, String(body.email || "").toLowerCase());
-        const [max, windowMs] = (options.rateLimits || {}).register || [5, 60 * 60 * 1000];
+        const ip = requestIdentity(normalizedHeaders);
+        const srcLimits = options.rateLimits || RATE_LIMITS;
+        const [max, windowMs] = srcLimits.register || RATE_LIMITS.register;
+        const [ipMax, ipWindowMs] = srcLimits.registerIp || [max * 3, windowMs];
         const peek = store.rateLimits?.[createHash("sha256").update(`register|${idKey}`).digest("hex")] || [];
-        if (peek.filter((t) => t > Date.now() - windowMs).length >= max)
+        const ipPeek = ip !== "unknown"
+          ? (store.rateLimits?.[createHash("sha256").update(`registerIp|${ip}`).digest("hex")] || [])
+          : [];
+        if (peek.filter((t) => t > nowMs - windowMs).length >= max ||
+            ipPeek.filter((t) => t > nowMs - ipWindowMs).length >= ipMax)
           throw Object.assign(new RuleError("RATE_LIMITED", "Too many attempts. Please wait and try again."), { status: 429 });
         body={...body,contactVault:await encryptContactKms(String(body.phone).replace(/\D/g,""),{kms:options.kms,keyId:options.kmsKeyId||"alias/muhurat-contact-vault",hmacSecret:options.hmacSecret,hmacKeyId:options.hmacKeyId})};
       }
       if (verb === "POST" && path === "/api/auth/otp/request") {
         const actor = authenticate(store, normalizedHeaders);
-        try { checkRateLimit(store, "otpRequest", requestIdentity(normalizedHeaders, String(body.email || body.phone || "").toLowerCase()), options.now ? new Date(options.now) : new Date(), options.rateLimits); }
-        catch (e) { audit(store, actor, "rate_limited", null, { bucket: "otpRequest" }); throw e; }
+        const now = options.now ? new Date(options.now) : new Date();
+        const ip = requestIdentity(normalizedHeaders);
+        const extra = String(body.email || body.phone || "").toLowerCase();
+        const srcLimits = options.rateLimits || RATE_LIMITS;
+        const ipLimits = srcLimits.otpRequestIp ? options.rateLimits
+          : { ...srcLimits, otpRequestIp: [(srcLimits.otpRequest || RATE_LIMITS.otpRequest)[0] * 3, (srcLimits.otpRequest || RATE_LIMITS.otpRequest)[1]] };
+        try {
+          checkRateLimit(store, "otpRequest", requestIdentity(normalizedHeaders, extra), now, options.rateLimits);
+          if (extra && ip !== "unknown") checkRateLimit(store, "otpRequestIp", ip, now, ipLimits);
+        } catch (e) { audit(store, actor, "rate_limited", null, { bucket: "otpRequest" }); throw e; }
         return ok(200, await requestOtpAsync(store, body, envOf(), new Date(), options.fetch || globalThis.fetch, options.smtpSend || null));
       }
       if (verb === "POST" && path === "/api/payments/order") {

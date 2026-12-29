@@ -11,7 +11,7 @@ import { SnapshotTooLargeError, assertSnapshotWithinLimit } from "./persistence.
 import { assertManifestSafe } from "./reservation.js";
 import { validateWaitlist, waitlistItems, publicWaitlistLead, adminWaitlistLead, WAITLIST_CATEGORY_IDS, WAITLIST_STATUSES, waitlistLockKey } from "./waitlist.js";
 import { RuleError } from "./rules.js";
-import { entityChecksum, entityItemsToStore, marshallItem, storageMode,
+import { entityChecksum, entityItemsToStore, marshallItem, phoneHashOf, storageMode,
   storeToEntityItems, unmarshallItem } from "./entity-store.js";
 import { getDualWriteStatus, hydrateDualWriteStatus, markBackupFailed, markBackupStored, recordDualWriteError, recordDualWriteOk } from "./production.js";
 
@@ -141,6 +141,18 @@ export function dynamoPersistence(tableName, sessionId, scope = "demo", injected
     // set + version + checksum so load is BatchGet (no table Scan) and
     // deletions are honoured. GSI attributes are on the items for the V3
     // access patterns once GSIs are added to the table with approval.
+    async loadEntityManifestMeta() {
+      const { sdk, db } = await client();
+      const manifestKey = { PK: { S: `ENTITY#${scope}` }, SK: { S: "MANIFEST" } };
+      const manifestOut = await db.send(new sdk.GetItemCommand({
+        TableName: tableName, Key: manifestKey, ConsistentRead: true }));
+      if (!manifestOut.Item) return null;
+      const manifest = unmarshallItem(manifestOut.Item);
+      return {
+        version: Number(manifest.version) || 0,
+        snapshotVersion: manifest.snapshotVersion != null ? Number(manifest.snapshotVersion) : null,
+      };
+    },
     async loadEntities() {
       const { sdk, db } = await client();
       const manifestKey = { PK: { S: `ENTITY#${scope}` }, SK: { S: "MANIFEST" } };
@@ -188,8 +200,22 @@ export function dynamoPersistence(tableName, sessionId, scope = "demo", injected
           rawItems.length === keys.length &&
           rawItems.every((i) => i.genId === manifest.genId);
         const expiredOnly = rawItems.length !== keys.length;
-        if (!completeGenV1 && !expiredOnly)
+        if (expiredOnly) {
+          // TTL expiry may delete SESSION/RATELIMIT/OTP/IDEMPOTENCY rows,
+          // so the aggregate checksum cannot match. Still verify genId and
+          // per-item SHA-256 hashes for every present item when recorded.
+          if (manifest.genId && rawItems.some((r) => r.genId && r.genId !== manifest.genId))
+            throw new Error("Entity manifest checksum mismatch: refusing half-saved state");
+          if (manifest.itemHashes && typeof manifest.itemHashes === "object") {
+            for (const item of items) {
+              const expectedHash = manifest.itemHashes[`${item.PK}\n${item.SK}`];
+              if (!expectedHash || entityChecksum([item]) !== expectedHash)
+                throw new Error("Entity manifest checksum mismatch: refusing half-saved state");
+            }
+          }
+        } else if (!completeGenV1) {
           throw new Error("Entity manifest checksum mismatch: refusing half-saved state");
+        }
       }
       return { items, version: Number(manifest.version) || 0, checksum: manifest.checksum || null };
     },
@@ -203,11 +229,14 @@ export function dynamoPersistence(tableName, sessionId, scope = "demo", injected
     // one complete old or new generation, never a mix. Old/loser/orphan
     // generation rows are deleted best-effort after the switch/failure;
     // anything left behind is unreferenced by the manifest and ignored.
-    async saveEntities(items, expectedVersion) {
+    async saveEntities(items, expectedVersion, meta = {}) {
       assertManifestSafe(items);
       const logicalKeys = items.map((i) => `${i.PK}\n${i.SK}`);
       if (new Set(logicalKeys).size !== logicalKeys.length)
         throw new Error("Entity save contains duplicate item keys");
+      // Per-item canonical hashes let loadEntities still verify every live
+      // row strictly when TTL deletes expired SESSION/RATELIMIT/OTP rows.
+      const itemHashes = Object.fromEntries(items.map((item) => [`${item.PK}\n${item.SK}`, entityChecksum([item])]));
       const { sdk, db } = await client();
       const manifestKey = { PK: { S: `ENTITY#${scope}` }, SK: { S: "MANIFEST" } };
       const current = await db.send(new sdk.GetItemCommand({
@@ -258,7 +287,8 @@ export function dynamoPersistence(tableName, sessionId, scope = "demo", injected
           Item: marshallItem({ PK: `ENTITY#${scope}`, SK: "MANIFEST",
             entityType: "ENTITY_MANIFEST", format: "gen-v2", genId,
             version: creating ? 1 : expected + 1,
-            checksum: entityChecksum(items), itemCount: items.length,
+            ...(meta?.snapshotVersion != null ? { snapshotVersion: Number(meta.snapshotVersion) } : {}),
+            checksum: entityChecksum(items), itemHashes, itemCount: items.length,
             keys: newKeys, updatedAt: new Date().toISOString() }),
           ConditionExpression: creating ? "attribute_not_exists(PK)" : "version = :expected",
           ExpressionAttributeValues: creating ? undefined
@@ -470,14 +500,31 @@ export function createHandler(options = {}) {
     const source = [...demoApi.store.users.values()].find((u) => u.email === email && u.role === "admin");
     if (!source || !verifyPassword(body.password || "", source.password))
       return json(401, { error: "BAD_CREDENTIALS", message: "Admin email or password is incorrect for this browser snapshot" });
+    const prodMode = storageMode(env);
+    if (prodMode !== "snapshot" &&
+        (typeof prodPersistence.loadEntities !== "function" ||
+         typeof prodPersistence.saveEntities !== "function"))
+      return json(503, { error: "STORAGE_MODE_NOT_SUPPORTED",
+        message: `STORAGE_MODE=${prodMode} needs entity persistence; refusing to guess` });
+    const sourcePhoneHash = source.phoneHash || phoneHashOf(source.phone);
     for (let attempt = 0; attempt < 3; attempt++) {
-      const prodLoaded = await prodPersistence.load();
-      const prodApi = prodLoaded ? createApi({ snapshot: prodLoaded.payload, mode: "aws", scope: "production", env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null }) : createApi({ mode: "aws", scope: "production", env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null });
+      const prodLoadedEntities = prodMode === "entity" ? await prodPersistence.loadEntities() : null;
+      const prodLoaded = prodLoadedEntities ? null : await prodPersistence.load();
+      const prodApi = prodLoadedEntities
+        ? createApi({ store: entityItemsToStore(prodLoadedEntities.items), mode: "aws", scope: "production", env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null })
+        : prodLoaded ? createApi({ snapshot: prodLoaded.payload, mode: "aws", scope: "production", env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null })
+        : createApi({ mode: "aws", scope: "production", env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null });
       let user = [...prodApi.store.users.values()].find((u) => u.email === email);
       if (user && (user.role !== "admin" || !verifyPassword(body.password || "", user.password)))
         return json(409, { error: "EMAIL_EXISTS", message: "Production already has a different account with this email" });
       if (!user) {
-        const phoneOwner = [...prodApi.store.users.values()].find((u) => u.phone === source.phone);
+        if ([...prodApi.store.users.values()].some((u) => u.role === "admin"))
+          return json(403, { error: "ADMIN_BOOTSTRAP_CLOSED", message: "Production already has an admin account" });
+        const phoneOwner = [...prodApi.store.users.values()].find((u) => {
+          const uHash = u.phoneHash || phoneHashOf(u.phone);
+          return (source.phone && u.phone && u.phone === source.phone) ||
+            (sourcePhoneHash && uHash && uHash === sourcePhoneHash);
+        });
         if (phoneOwner) return json(409, { error: "PHONE_EXISTS", message: "Production already has an account with this phone" });
         user = { ...structuredClone(source), vendorId: null };
         if (prodApi.store.users.has(user.id)) user.id = `user-${++prodApi.store.userSeq}`;
@@ -486,8 +533,15 @@ export function createHandler(options = {}) {
         audit(prodApi.store, user, "admin_claimed_from_demo_snapshot", user.id, { migrated: true });
       }
       const session = createSession(prodApi.store, user);
-      try { const snap = prodApi.snapshot(); assertSnapshotWithinLimit(snap, env); await prodPersistence.save(snap, prodLoaded ? prodLoaded.version : null); }
-      catch (error) { if (error?.name === "ConditionalCheckFailedException" && attempt < 2) continue; throw error; }
+      try {
+        if (prodMode === "entity") {
+          const { items } = storeToEntityItems(prodApi.store, { scope: "production" });
+          await prodPersistence.saveEntities(items, prodLoadedEntities ? prodLoadedEntities.version : null);
+        } else {
+          const snap = prodApi.snapshot(); assertSnapshotWithinLimit(snap, env);
+          await prodPersistence.save(snap, prodLoaded ? prodLoaded.version : null);
+        }
+      } catch (error) { if (error?.name === "ConditionalCheckFailedException" && attempt < 2) continue; throw error; }
       return json(200, { claimed: true, user: publicUser(user, prodApi.store), token: session.token, expiresAt: session.expiresAt, state: prodApi.state(user) });
     }
     return json(409, { error: "STATE_CONFLICT", message: "Please retry the request" });
@@ -541,10 +595,10 @@ export function createHandler(options = {}) {
       if (!scheduled && method === "POST" && path === "/api/waitlist" && useDynamo && !options.persistence && !options.persistenceFor) {
         try {
           const lead = validateWaitlist(body, RuleError);
-          const sdk = await import("@aws-sdk/client-dynamodb");
-          const db = new sdk.DynamoDBClient({});
+          const { sdk, db } = await resolveWaitlistDb(options);
+          const waitlistTable = env.TABLE_NAME || process.env.TABLE_NAME;
           await db.send(new sdk.TransactWriteItemsCommand({ TransactItems: waitlistItems(lead).map(item => ({
-            Put: { TableName: process.env.TABLE_NAME, Item: marshallItem(item), ConditionExpression: "attribute_not_exists(PK)" } })) }));
+            Put: { TableName: waitlistTable, Item: marshallItem(item), ConditionExpression: "attribute_not_exists(PK)" } })) }));
           return json(201, publicWaitlistLead(lead));
         } catch (e) {
           if (e instanceof RuleError) return json(e.status || 422, { error: e.code, message: e.message });
@@ -574,8 +628,10 @@ export function createHandler(options = {}) {
             Item: marshallItem({ PK: "AUDIT#waitlist", SK: `${new Date().toISOString()}#${randomUUID()}`,
               entityType: "AUDIT", action, actorId: actor.id, ...details }) }));
           if (path.endsWith("/export")) {
-            await auditRow("waitlist_exported", { count: Number(body.count) || 0 });
-            return json(200, { exported: Number(body.count) || 0, audited: true });
+            const leads = await queryWaitlistRows(sdk, db, waitlistTable);
+            const count = leads.length;
+            await auditRow("waitlist_exported", { count });
+            return json(200, { exported: count, audited: true });
           }
           if (!WAITLIST_CATEGORY_IDS.includes(body.categoryId) || !/^[0-9a-f-]{36}$/i.test(String(body.id || "")))
             return json(422, { error: "BAD_LEAD", message: "Valid categoryId and lead id required" });
@@ -656,13 +712,7 @@ export function createHandler(options = {}) {
         const wantsBackup = scheduled || (method === "GET" && path.startsWith("/api/admin/backup"));
         const priorWaitlist = api.store.waitlist;
         if (wantsBackup && (options.waitlistDb || (useDynamo && !options.persistence && !options.persistenceFor))) {
-          let sdk, db;
-          if (options.waitlistDb) ({ sdk, db } = options.waitlistDb);
-          else {
-            sdk = await import("@aws-sdk/client-dynamodb");
-            if (!globalThis.__muhuratWaitlistDb) globalThis.__muhuratWaitlistDb = new sdk.DynamoDBClient({});
-            db = globalThis.__muhuratWaitlistDb;
-          }
+          const { sdk, db } = await resolveWaitlistDb(options);
           const waitlistTable = env.TABLE_NAME || process.env.TABLE_NAME;
           const pages = await Promise.all(WAITLIST_CATEGORY_IDS.map(async (categoryId) => {
             const rows = []; let startKey;
@@ -690,18 +740,24 @@ export function createHandler(options = {}) {
           api.store.waitlist = priorWaitlist;
         }
         const scrubConflicts = (list) => list.map((c) => ({ type: c.type || "conflict", id: c.id || null }));
+        let savedEntityVersion = null;
+        let savedSnapshotVersion = null;
+        let dualEntityVersion = null;
         if ((!loaded && !loadedEntities) ? (method !== "GET" || path !== "/healthz") : isMutating(method, path)) {
           try {
             if (mode === "entity") {
               const { items, conflicts } = storeToEntityItems(api.store, { scope });
               if (conflicts.length)
                 console.error("Entity save conflicts", JSON.stringify(scrubConflicts(conflicts)).slice(0, 500));
-              await persistence.saveEntities(items,
-                loadedEntities ? loadedEntities.version : null);
+              const expectedV = loadedEntities ? loadedEntities.version : null;
+              await persistence.saveEntities(items, expectedV);
+              savedEntityVersion = expectedV == null ? 1 : expectedV + 1;
             } else {
               const snap = api.snapshot();
               assertSnapshotWithinLimit(snap, env);
-              await persistence.save(snap, loaded ? loaded.version : null);
+              const expectedSnapV = loaded ? loaded.version : null;
+              await persistence.save(snap, expectedSnapV);
+              savedSnapshotVersion = expectedSnapV == null ? 1 : expectedSnapV + 1;
               if (mode === "dual") {
                 // Snapshot is source of truth in dual mode: an entity
                 // write failure is logged for reconciliation, never a
@@ -711,8 +767,17 @@ export function createHandler(options = {}) {
                   const { items, conflicts } = storeToEntityItems(api.store, { scope });
                   if (conflicts.length)
                     console.error("Dual-write entity conflicts", JSON.stringify(scrubConflicts(conflicts)).slice(0, 500));
-                  const prior = await persistence.loadEntities();
-                  await persistence.saveEntities(items, prior ? prior.version : null);
+                  // Prefer lightweight manifest GetItem over full BatchGetItem,
+                  // and skip stale writes when a newer snapshot version already landed.
+                  const priorMeta = typeof persistence.loadEntityManifestMeta === "function"
+                    ? await persistence.loadEntityManifestMeta()
+                    : (typeof persistence.loadEntities === "function" ? await persistence.loadEntities() : null);
+                  const stale = priorMeta?.snapshotVersion != null && savedSnapshotVersion <= priorMeta.snapshotVersion;
+                  if (!stale) {
+                    const expectedEntV = priorMeta ? priorMeta.version : null;
+                    const saved = await persistence.saveEntities(items, expectedEntV, { snapshotVersion: savedSnapshotVersion });
+                    dualEntityVersion = saved?.version ?? (expectedEntV == null ? 1 : expectedEntV + 1);
+                  }
                   const prevDualOk = getDualWriteStatus().ok;
                   const nextHealth = recordDualWriteOk();
                   if ((!prevDualOk || scheduled) && typeof persistence.saveDualWriteStatus === "function") {
@@ -778,6 +843,26 @@ export function createHandler(options = {}) {
             markBackupFailed(api.store, result.body.backup.id, "no-backup-writer");
             result.body.backup.independentStored = false;
             result.body.backup.storage = "not-stored-no-backup-writer";
+          }
+          // Best-effort follow-up save so monitoring reflects the final backup
+          // storage outcome instead of staying at pending-storage-write.
+          if (savedEntityVersion != null || savedSnapshotVersion != null) {
+            try {
+              if (mode === "entity" && savedEntityVersion != null) {
+                const { items } = storeToEntityItems(api.store, { scope });
+                await persistence.saveEntities(items, savedEntityVersion);
+              } else if (savedSnapshotVersion != null) {
+                const followSnap = api.snapshot();
+                assertSnapshotWithinLimit(followSnap, env);
+                await persistence.save(followSnap, savedSnapshotVersion);
+                if (mode === "dual" && dualEntityVersion != null) {
+                  const { items } = storeToEntityItems(api.store, { scope });
+                  await persistence.saveEntities(items, dualEntityVersion, { snapshotVersion: savedSnapshotVersion + 1 });
+                }
+              }
+            } catch (statusErr) {
+              console.error(JSON.stringify({ event: "backup_status_persist_failed", name: statusErr?.name || "Error", at: new Date().toISOString() }));
+            }
           }
         }
         if (scheduled && mode !== "snapshot" && typeof persistence.sweepOrphanGenerations === "function") {
