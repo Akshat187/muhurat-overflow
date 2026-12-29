@@ -69,9 +69,9 @@ test("duplicate proof link flagged for admin (normalized), rejected ignored", ()
   const two = joinVendor(store, { shopName: "Glow Two", ownerName: "Bina", area: "Madhapur",
     phone: "9811111113", type: "salon", dayRate: 6000, proofLink: "https://instagram.com/glow?utm=x" });
   assert.equal(two.duplicateProof, true);
-  assert.equal(publicVendor(store.vendors.get(one.id), store).duplicateProof, true);
+  assert.equal(publicVendor(store.vendors.get(one.id), store, { role: "admin" }).duplicateProof, true);
   reviewVendor(store, two.id, false);
-  assert.equal(publicVendor(store.vendors.get(one.id), store).duplicateProof, false);
+  assert.equal(publicVendor(store.vendors.get(one.id), store, { role: "admin" }).duplicateProof, false);
   assert.equal(normalizeProofLink("https://www.instagram.com/Glow/"), "instagram.com/glow");
 });
 
