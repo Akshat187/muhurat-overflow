@@ -406,14 +406,6 @@ export function createDemoApi() {
         }
         const review = path.match(/^\/api\/vendors\/([^/]+)\/(approve|reject)$/);
         if (review) return { status: 401, body: { error: "AUTH_REQUIRED", message: "Only a logged-in admin can approve vendors." } };
-        if (false) {
-          const v = vendors.get(decodeURIComponent(review[1]));
-          if (!v) throw err("NO_VENDOR", "Vendor not found");
-          if (v.status !== "pending") throw err("ALREADY_REVIEWED", `Vendor is already ${v.status}`);
-          v.status = review[2] === "approve" ? "approved" : "rejected";
-          push(review[2] === "approve" ? "vendor_approved_verified" : "vendor_rejected", { vendor: v.id });
-          return { status: 200, body: { vendor: pubVendor(v), state: state() } };
-        }
         if (path === "/api/vendors/find") {
           const want = String(body.area || "").trim().toLowerCase();
           const hasCoords = Number.isFinite(Number(body.lat)) && Number.isFinite(Number(body.lng)) && body.lat != null && body.lng != null;

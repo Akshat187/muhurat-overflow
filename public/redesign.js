@@ -528,7 +528,8 @@
           li.scrollIntoView({ behavior: "smooth", block: "center" });
           if (findMsg) findMsg.textContent = "Profile details are in this card: area, distance/availability and verification as returned by the API. Shortlist to compare. No ratings are shown unless real reviews exist.";
         };
-        li.appendChild(b);
+        const actions = $(".vactions", li);
+        (actions || li).appendChild(b);
       });
     };
     enhance(); new MutationObserver(enhance).observe(results, { childList: true });
