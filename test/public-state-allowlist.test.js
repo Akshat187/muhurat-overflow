@@ -394,21 +394,66 @@ test("mutation responses are re-serialized: bookings, pay-simulation, cancel, ve
   }).body;
   const pool = seedRealPool(api, salon.user.id);
   pool.bookings.push({ vendor: "Other Salon", vendorId: "vendor-other", ownerUserId: "other-secret",
+    ownerCustomerId: "other-customer-secret",
     demo: false, slot: "13:00", startTime: "13:00", endTime: "14:00", count: 2, pricePer: 7777,
-    area: "Madhapur", customerConsent: true, detail: { customerName: "Other Secret" } });
+    area: "Madhapur", customerConsent: true, customerConsentAt: "2098-12-02T00:00:00Z",
+    customerConsentVersion: "customer-consent-v1",
+    detail: { customerName: "Other Secret" } });
   pool.assignment.split.push({ vendor: "Other Salon", vendorId: "vendor-other", slot: "13:00", count: 2, revenue: 15554, feeShare: 1500, keeps: 14054 });
   pool.assignment.payments.push({ vendor: "Other Salon", vendorId: "vendor-other", amount: 1500, status: "PENDING_SIMULATION", simulation: true });
   pool.ledger.push({ id: "led-2", type: "payment_simulation", vendorId: "vendor-other", amount: 1500, status: "PAID_SIMULATION" });
   const noLeak = (body, label) => {
     const json = JSON.stringify(body);
-    for (const secret of ["other-secret", "Other Secret", "7777", "15554", "customer-secret"])
+    for (const secret of ["other-secret", "other-customer-secret", "Other Secret", "7777", "15554", "customer-secret"])
       assert.equal(json.includes(secret), false, `${label} leaked ${secret}`);
+  };
+  // Explicit field-level redaction (ChatGPT round 4): a renamed or newly
+  // added leaking field must fail by name, not slip past string-absence
+  // checks. Every sensitive field on a non-own booking is absent/null.
+  const assertBookingRedacted = (booking, label) => {
+    assert.notEqual(booking, undefined, `${label}: booking missing, assertions would be vacuous`);
+    assert.equal(booking.ownerUserId, undefined, `${label}: ownerUserId present`);
+    assert.equal(booking.ownerCustomerId, undefined, `${label}: ownerCustomerId present`);
+    assert.equal(booking.detail, undefined, `${label}: detail present`);
+    assert.equal(booking.customerConsent, undefined, `${label}: customerConsent present`);
+    assert.equal(booking.customerConsentAt, undefined, `${label}: customerConsentAt present`);
+    assert.equal(booking.customerConsentVersion, undefined, `${label}: customerConsentVersion present`);
+    assert.equal(booking.pricePer, null, `${label}: pricePer not null`);
+    assert.equal(booking.consentSlipText, null, `${label}: consentSlipText not null`);
+  };
+  // Other salon's money rows: split keeps only the fairness feeShare (for
+  // participants) with revenue/keeps absent; payment/ledger rows for the
+  // other salon are absent entirely (own rows only, artist: none).
+  const assertOtherMoneyHidden = (poolView, label, { ownVendorId = null } = {}) => {
+    assert.notEqual(poolView, undefined, `${label}: pool view missing`);
+    const otherSplit = (poolView.assignment?.split || [])
+      .find((x) => x.vendorId === "vendor-other");
+    if (otherSplit) {
+      assert.equal(otherSplit.revenue, undefined, `${label}: other revenue present`);
+      assert.equal(otherSplit.keeps, undefined, `${label}: other keeps present`);
+      assert.equal(otherSplit.feeShare, 1500, `${label}: other feeShare should stay visible`);
+    }
+    // Every payment/ledger row present belongs to the viewer (or none).
+    for (const [kind, rows] of [["payment", poolView.assignment?.payments || []],
+      ["ledger", poolView.ledger || []]])
+      for (const row of rows)
+        assert.equal(row.vendorId, ownVendorId,
+          `${label}: ${kind} row for ${row.vendorId} leaked`);
   };
 
   // pay-simulation mutation: own payment row only
   const paid = api.handle("POST", "/api/pay-simulation",
     { poolId: pool.id, vendorId: "vendor-real-salon" }, auth(salon.token)).body;
   assert.deepEqual(paid.assignment.payments.map((x) => x.vendorId), ["vendor-real-salon"]);
+  assertBookingRedacted(paid.bookings.find((b) => b.vendorId === "vendor-other"), "pay-simulation other");
+  assertOtherMoneyHidden(paid, "pay-simulation", { ownVendorId: "vendor-real-salon" });
+  // Own booking: price/consent visible to its owner, ids/detail never.
+  const ownPaid = paid.bookings.find((b) => b.vendorId === "vendor-real-salon");
+  assert.equal(ownPaid.pricePer, 5000);
+  assert.equal(ownPaid.customerConsent, true);
+  assert.equal(ownPaid.ownerUserId, undefined);
+  assert.equal(ownPaid.ownerCustomerId, undefined);
+  assert.equal(ownPaid.detail, undefined);
   noLeak(paid, "pay-simulation");
 
   // bookings mutation into a fresh open pool containing another salon
@@ -416,8 +461,11 @@ test("mutation responses are re-serialized: bookings, pay-simulation, cancel, ve
     category: "party-makeup", status: "open", triggerCount: 0, commitments: [], ledger: [],
     notices: [], assignment: null,
     bookings: [{ vendor: "Other Salon", vendorId: "vendor-other", ownerUserId: "other-secret",
+      ownerCustomerId: "other-customer-secret",
       demo: false, slot: "13:00", startTime: "13:00", endTime: "14:00", count: 2, pricePer: 7777,
-      area: "Madhapur", customerConsent: true, detail: { customerName: "Other Secret" } }] };
+      area: "Madhapur", customerConsent: true, customerConsentAt: "2098-12-02T00:00:00Z",
+      customerConsentVersion: "customer-consent-v1",
+      detail: { customerName: "Other Secret" } }] };
   api.store.pools.set(open.id, open);
   api.store.vendors.get("vendor-real-salon").ownerUserId = salon.user.id;
   const booked = api.handle("POST", "/api/bookings", {
@@ -426,12 +474,21 @@ test("mutation responses are re-serialized: bookings, pay-simulation, cancel, ve
   }, auth(salon.token));
   assert.equal(booked.status, 201);
   const other = booked.body.pool.bookings.find((b) => b.vendorId === "vendor-other");
-  assert.equal(other.pricePer, null);
+  assertBookingRedacted(other, "bookings other");
+  assertOtherMoneyHidden(booked.body.pool, "bookings");
   noLeak(booked.body, "bookings");
 
-  // cancel-booking mutation response
+  // cancel-booking mutation response: explicit field-level assertions on
+  // the remaining other-salon booking in both pool and embedded state.
   const cancelled = api.handle("POST", "/api/bookings/cancel",
     { poolId: open.id, vendorId: "vendor-real-salon" }, auth(salon.token)).body;
+  assertBookingRedacted(
+    cancelled.pool.bookings.find((b) => b.vendorId === "vendor-other"), "bookings/cancel other");
+  assertOtherMoneyHidden(cancelled.pool, "bookings/cancel");
+  const cancelledStatePool = cancelled.state.pools.find((p) => p.id === open.id);
+  assertBookingRedacted(
+    cancelledStatePool.bookings.find((b) => b.vendorId === "vendor-other"),
+    "bookings/cancel state other");
   noLeak(cancelled, "bookings/cancel");
 
   // anonymous vendor-join mutation: no owner id, no exact coordinates echoed
@@ -461,9 +518,11 @@ test("mutation responses are re-serialized: bookings, pay-simulation, cancel, ve
   assert.equal(accepted.status, 200);
   assert.equal(accepted.body.status, "confirmed");
   assert.equal(accepted.body.assignment.status, "accepted");
-  assert.equal(accepted.body.bookings[0].pricePer, null);
-  assert.deepEqual(accepted.body.assignment.payments, []);
-  assert.deepEqual(accepted.body.ledger, []);
+  // Artist view: EVERY salon booking field-redacted by name, no money rows.
+  assert.ok(accepted.body.bookings.length >= 2, "accept: bookings missing");
+  for (const b of accepted.body.bookings)
+    assertBookingRedacted(b, `accept ${b.vendorId}`);
+  assertOtherMoneyHidden(accepted.body, "accept");
   noLeak(accepted.body, "accept");
 
   // artist reject mutation (reset to awaiting): backup id hidden, no leaks
@@ -472,8 +531,9 @@ test("mutation responses are re-serialized: bookings, pay-simulation, cancel, ve
   const rejected = api.handle("POST", "/api/reject",
     { poolId: pool.id, artistId: artist.user.id }, auth(artist.token));
   assert.equal(rejected.status, 200);
-  assert.equal(rejected.body.bookings[0].pricePer, null);
-  assert.deepEqual(rejected.body.assignment.payments, []);
-  assert.deepEqual(rejected.body.ledger, []);
+  assert.ok(rejected.body.bookings.length >= 2, "reject: bookings missing");
+  for (const b of rejected.body.bookings)
+    assertBookingRedacted(b, `reject ${b.vendorId}`);
+  assertOtherMoneyHidden(rejected.body, "reject");
   noLeak(rejected.body, "reject");
 });
