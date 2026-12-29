@@ -741,11 +741,19 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
           (["refund_pending", "refunded_manual", "processed"].includes(r.status) ||
             r.id === `refund-${x.id}`));
         if (existingRefund &&
-            !["refund_pending", "refunded_manual", "processed"].includes(existingRefund.status)) {
+            !["refunded_manual", "processed"].includes(existingRefund.status)) {
+          // Reconcile stale amount/references to this payment (see
+          // markPaymentsRefundPending); completed refunds untouched.
+          if (existingRefund.status !== "refund_pending")
+            existingRefund.reactivatedAt = now.toISOString();
           existingRefund.status = "refund_pending";
+          existingRefund.poolId = x.poolId;
+          existingRefund.vendorId = x.vendorId;
+          existingRefund.source = "manual_upi";
+          existingRefund.amount = x.amount;
+          existingRefund.amountPaise = x.amountPaise ?? x.amount * 100;
           existingRefund.reason = "manual_upi_verification_cutoff";
           existingRefund.verificationState = x.verificationState;
-          existingRefund.reactivatedAt = now.toISOString();
         } else if (!existingRefund)
           store.refunds.push({ id: `refund-${x.id}`, paymentId: x.id,
             poolId: x.poolId, vendorId: x.vendorId, source: "manual_upi",

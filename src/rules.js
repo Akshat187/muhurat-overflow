@@ -82,11 +82,21 @@ export function markPaymentsRefundPending(store, pool, reason, now = new Date())
           amount: payment.amount,
           amountPaise: payment.amountPaise ?? payment.amount * 100,
           status: "refund_pending", reason, createdAt: at });
-      else if (!["refund_pending", "refunded_manual", "processed"].includes(existingRefund.status)) {
+      else if (!["refunded_manual", "processed"].includes(existingRefund.status)) {
+        // Reconcile a stale record (failed attempt, wrong amount/references
+        // from an earlier state) to this payment before it can be paid out:
+        // mark-refunded must never refund a different amount or salon.
+        // Completed refunds are left untouched (no duplicate payout).
+        if (existingRefund.status !== "refund_pending")
+          existingRefund.reactivatedAt = at;
         existingRefund.status = "refund_pending";
+        existingRefund.poolId = pool.id;
+        existingRefund.vendorId = payment.vendorId;
+        existingRefund.source = payment.provider || "manual_upi";
+        existingRefund.amount = payment.amount;
+        existingRefund.amountPaise = payment.amountPaise ?? payment.amount * 100;
         existingRefund.reason = reason;
         existingRefund.verificationState = payment.verificationState;
-        existingRefund.reactivatedAt = at;
       }
     }
   }
