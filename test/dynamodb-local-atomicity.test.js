@@ -1,0 +1,254 @@
+// DynamoDB Local atomicity evidence for PR #14 (Step 2 manual-UPI deadline).
+//
+// test/pr14-production-atomicity.test.js proves the handler logic against a
+// fake conditional persistence. This file proves the same invariants against
+// a REAL DynamoDB engine (DynamoDB Local): real ConditionExpression
+// evaluation, real ConditionalCheckFailedException /
+// TransactionCanceledException, real BatchWrite/BatchGet marshalling and the
+// real manifest conditional switch. No fake can prove those.
+//
+// Zero new dependencies: the repo ships with no npm deps (AWS SDK v3 comes
+// from the Lambda runtime), so this test speaks the DynamoDB JSON API over
+// HTTP directly and injects it through the existing { sdk, db } seam in
+// dynamoPersistence()/createHandler(). Command stubs carry the same input
+// shape the SDK commands do; only the transport differs.
+//
+// Run it (CI does this in the `dynamodb-local` job):
+//   docker run -p 8000:8000 amazon/dynamodb-local
+//   DYNAMODB_LOCAL_ENDPOINT=http://localhost:8000 \
+//     node --test test/dynamodb-local-atomicity.test.js
+// Without DYNAMODB_LOCAL_ENDPOINT every test here is skipped, so the normal
+// `npm test` suite stays hermetic. When the endpoint IS set, an unreachable
+// or broken DynamoDB Local fails the tests instead of skipping.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createApi, DEMO_DATE } from "../src/api.js";
+import { createHandler, dynamoPersistence } from "../src/lambda.js";
+import { submitManualUpiProof } from "../src/production.js";
+import { approveRevisedFee, commitShare, addBooking, respondAssignment } from "../src/rules.js";
+import { storeToEntityItems, entityItemsToStore } from "../src/entity-store.js";
+
+const ENDPOINT = process.env.DYNAMODB_LOCAL_ENDPOINT || "";
+const skip = ENDPOINT ? false : "DYNAMODB_LOCAL_ENDPOINT not set (DynamoDB Local not running)";
+
+// --- Minimal DynamoDB JSON-API client with the SDK command shape ---------
+class Command { constructor(input) { this.input = input; } }
+const sdk = Object.fromEntries(
+  ["GetItem", "PutItem", "UpdateItem", "DeleteItem", "BatchGetItem",
+   "BatchWriteItem", "Query", "Scan", "TransactWriteItems",
+   "CreateTable", "DescribeTable", "DeleteTable"]
+    .map((op) => [`${op}Command`, class extends Command {
+      constructor(input) { super(input); this.op = op; }
+    }]));
+
+async function dynamo(op, input) {
+  const res = await fetch(ENDPOINT, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-amz-json-1.0",
+      "x-amz-target": `DynamoDB_20120810.${op}`,
+      // DynamoDB Local accepts any well-formed Authorization header.
+      authorization: "AWS4-HMAC-SHA256 Credential=local/20260101/ap-southeast-2/dynamodb/aws4_request, SignedHeaders=host, Signature=local",
+    },
+    body: JSON.stringify(input),
+  });
+  const text = await res.text();
+  const body = text ? JSON.parse(text) : {};
+  if (!res.ok) {
+    const e = new Error(body.message || body.Message || `${op} failed (${res.status})`);
+    e.name = String(body.__type || "DynamoDBError").split("#").pop();
+    e.$metadata = { httpStatusCode: res.status };
+    throw e;
+  }
+  return body;
+}
+const db = { send: (command) => dynamo(command.op, command.input) };
+const injected = { sdk, db };
+
+// Fresh table per test: same PK/SK key schema as infra/template.yaml.
+async function makeTable(t) {
+  const tableName = `MuhuratAtomicity-${randomUUID().slice(0, 8)}`;
+  await dynamo("CreateTable", {
+    TableName: tableName,
+    AttributeDefinitions: [
+      { AttributeName: "PK", AttributeType: "S" },
+      { AttributeName: "SK", AttributeType: "S" },
+    ],
+    KeySchema: [
+      { AttributeName: "PK", KeyType: "HASH" },
+      { AttributeName: "SK", KeyType: "RANGE" },
+    ],
+    BillingMode: "PAY_PER_REQUEST",
+  });
+  for (let i = 0; i < 50; i++) {
+    const { Table } = await dynamo("DescribeTable", { TableName: tableName });
+    if (Table.TableStatus === "ACTIVE") break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  t.after(() => dynamo("DeleteTable", { TableName: tableName }).catch(() => {}));
+  return tableName;
+}
+
+// --- Seeded confirmed pool + pending manual-UPI proof (as in PR #14 test) -
+const env = { MANUAL_UPI_ID: "test-pilot@upi", MANUAL_UPI_PAYEE_NAME: "Test Only" };
+const admin = { id: "admin-ddb-local", role: "admin" };
+const dayMs = 24 * 3600e3;
+const submitAt = new Date(new Date(DEMO_DATE + "T00:00:00Z").getTime() - 10 * dayMs);
+
+function seededState({ expired = false } = {}) {
+  const api = createApi();
+  const poolId = `${DEMO_DATE}|sector 12|party-makeup`;
+  commitShare(api.store, poolId, "demo-salon-a", { customerConsent: true });
+  addBooking(api.store, {
+    vendorId: "demo-salon-c", vendor: "Salon C (demo)", date: DEMO_DATE,
+    area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000,
+  }, "ddb-local-c");
+  respondAssignment(api.store, poolId, "priya", false);
+  for (const v of ["demo-salon-a", "demo-salon-b", "demo-salon-c"])
+    approveRevisedFee(api.store, poolId, v);
+  respondAssignment(api.store, poolId, "neha", true);
+  const pool = api.store.pools.get(poolId);
+  assert.equal(pool.status, "confirmed");
+  const share = pool.assignment.split.find((x) => x.vendorId === "demo-salon-a");
+  const payment = submitManualUpiProof(api.store, admin, {
+    poolId, vendorId: "demo-salon-a", amount: share.feeShare, utr: "DDBLOCALUTR12345",
+  }, env, submitAt);
+  if (expired) payment.verificationDeadlineAt = new Date(Date.now() - 3600e3).toISOString();
+  const adminUser = api.handle("POST", "/api/auth/register", {
+    role: "admin", name: "Admin", email: "ddb-local-admin@test.in", phone: "9811111141",
+    area: "Madhapur", password: "password1234",
+  }).body;
+  assert.ok(adminUser.token);
+  return { api, pool, payment, auth: { authorization: `Bearer ${adminUser.token}` } };
+}
+
+const review = (handler, paymentId, auth, decision = "verify") => handler({
+  rawPath: "/api/payments/manual-upi/review",
+  requestContext: { http: { method: "POST", sourceIp: "127.0.0.1" } },
+  headers: auth, body: JSON.stringify({ paymentId, decision }),
+}).then((r) => ({ status: r.statusCode, body: JSON.parse(r.body) }));
+
+// Two handler instances with SEPARATE persistence objects over one table:
+// two warm Lambdas, no shared in-memory state. Only DynamoDB arbitrates.
+const twoHandlers = (tableName, handlerEnv = env) => [1, 2].map(() => createHandler({
+  persistence: dynamoPersistence(tableName, null, "production", injected),
+  invokeBedrock: null, env: handlerEnv,
+}));
+
+test("dynamodb-local: conditional save race has exactly one winner (real ConditionExpression)", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const p1 = dynamoPersistence(tableName, null, "production", injected);
+  const p2 = dynamoPersistence(tableName, null, "production", injected);
+  // Create race: attribute_not_exists(PK) admits exactly one creator.
+  const creates = await Promise.allSettled([p1.save("{}", null), p2.save("{}", null)]);
+  assert.equal(creates.filter((r) => r.status === "fulfilled").length, 1);
+  const createLoser = creates.find((r) => r.status === "rejected");
+  assert.equal(createLoser.reason.name, "ConditionalCheckFailedException");
+  // Version race: both writers expect version 1, exactly one lands version 2.
+  const writes = await Promise.allSettled([
+    p1.save(JSON.stringify({ writer: 1 }), 1),
+    p2.save(JSON.stringify({ writer: 2 }), 1),
+  ]);
+  assert.equal(writes.filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal(writes.find((r) => r.status === "rejected").reason.name,
+    "ConditionalCheckFailedException");
+  const loaded = await p1.load();
+  assert.equal(loaded.version, 2, "loser's write never landed");
+});
+
+test("dynamodb-local: concurrent Lambda verify persists exactly one payout", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const { api, payment, auth } = seededState();
+  await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+  const [h1, h2] = twoHandlers(tableName);
+  const results = await Promise.all([
+    review(h1, payment.id, auth), review(h2, payment.id, auth),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(results.find((r) => r.status === 409).body.error, "NOT_PENDING");
+  // Read back through a brand-new persistence object (fresh Lambda view).
+  const loaded = await dynamoPersistence(tableName, null, "production", injected).load();
+  const state = JSON.parse(loaded.payload);
+  assert.equal(state.payments.find((p) => p.id === payment.id).status, "paid_manual_upi");
+  assert.equal(state.payouts.filter((x) => x.paymentId === payment.id).length, 1);
+  assert.equal(state.audit.filter((a) => a.action === "manual_upi_verified").length, 1);
+  assert.equal(state.metrics.manualUpiVerified, 1);
+  assert.equal(state.refunds.length, 0);
+});
+
+test("dynamodb-local: late review 409 expiry is persisted, one refund, no payout", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const { api, pool, payment, auth } = seededState({ expired: true });
+  await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+  const [h1, h2] = twoHandlers(tableName);
+  // Both Lambdas review the expired proof at once: expiry must happen once.
+  const results = await Promise.all([
+    review(h1, payment.id, auth), review(h2, payment.id, auth),
+  ]);
+  assert.deepEqual(results.map((r) => r.status), [409, 409]);
+  assert.deepEqual(results.map((r) => r.body.error).sort(),
+    ["NOT_PENDING", "VERIFICATION_DEADLINE_PASSED"]);
+  const loaded = await dynamoPersistence(tableName, null, "production", injected).load();
+  const state = JSON.parse(loaded.payload);
+  const savedPayment = state.payments.find((p) => p.id === payment.id);
+  assert.equal(savedPayment.status, "refund_pending");
+  assert.equal(savedPayment.seatStatus, "released_refund_pending");
+  assert.equal(new Map(state.pools).get(pool.id).status, "unfilled");
+  assert.equal(state.refunds.filter((r) => r.paymentId === payment.id).length, 1);
+  assert.equal(state.payouts.filter((x) => x.paymentId === payment.id).length, 0);
+  assert.equal(state.audit.filter((a) => a.action === "manual_upi_verification_expired").length, 1);
+});
+
+test("dynamodb-local entity mode: manifest switch race persists exactly one payout", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const { api, payment, auth } = seededState();
+  const { items } = storeToEntityItems(api.store, { scope: "production" });
+  const seed = dynamoPersistence(tableName, null, "production", injected);
+  await seed.saveEntities(items, null);
+  const entityEnv = { ...env, STORAGE_MODE: "entity" };
+  const [h1, h2] = twoHandlers(tableName, entityEnv);
+  const results = await Promise.all([
+    review(h1, payment.id, auth), review(h2, payment.id, auth),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  // Full round-trip: BatchGet + checksum verification inside loadEntities.
+  const loaded = await dynamoPersistence(tableName, null, "production", injected).loadEntities();
+  const store = entityItemsToStore(loaded.items);
+  assert.equal(store.payments.find((p) => p.id === payment.id).status, "paid_manual_upi");
+  assert.equal(store.payouts.filter((x) => x.paymentId === payment.id).length, 1);
+  assert.equal(store.audit.filter((a) => a.action === "manual_upi_verified").length, 1);
+  assert.equal(store.refunds.length, 0);
+});
+
+test("dynamodb-local: concurrent duplicate waitlist TransactWriteItems writes one lead + one lock", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const previousTable = process.env.TABLE_NAME;
+  process.env.TABLE_NAME = tableName;
+  t.after(() => {
+    if (previousTable === undefined) delete process.env.TABLE_NAME;
+    else process.env.TABLE_NAME = previousTable;
+  });
+  const handler = createHandler({
+    waitlistDb: injected, invokeBedrock: null,
+    env: { ...env, TABLE_NAME: tableName },
+  });
+  const submit = () => handler({
+    rawPath: "/api/waitlist",
+    requestContext: { http: { method: "POST", sourceIp: "127.0.0.1" } },
+    headers: {},
+    body: JSON.stringify({
+      categoryId: "mehndi", name: "Atomicity Test",
+      email: "atomicity-waitlist@test.in", area: "Madhapur", consent: true,
+    }),
+  }).then((r) => ({ status: r.statusCode, body: JSON.parse(r.body) }));
+  const results = await Promise.all([submit(), submit(), submit()]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 200, 201]);
+  assert.equal(results.filter((r) => r.body.duplicate).length, 2);
+  // All-or-nothing: exactly the winner's LEAD + LOCK rows exist, no partial
+  // transaction from either loser.
+  const scan = await dynamo("Scan", { TableName: tableName, ConsistentRead: true });
+  assert.equal(scan.Items.length, 2);
+  assert.deepEqual(scan.Items.map((i) => i.entityType.S).sort(),
+    ["WAITLIST", "WAITLIST_LOCK"]);
+});
