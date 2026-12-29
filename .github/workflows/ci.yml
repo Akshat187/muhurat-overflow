@@ -9,26 +9,26 @@ jobs:
         with:
           node-version: 22
       - run: npm test
-    browser-e2e:
-      runs-on: ubuntu-latest
-      timeout-minutes: 10
-      steps:
-        - uses: actions/checkout@v4
-        - uses: actions/setup-node@v4
-          with:
-            node-version: 22
-        - name: Verify Chrome or Chromium is available
-          run: |
-            if [ -x /usr/bin/google-chrome ]; then
-              echo "CHROME_PATH=/usr/bin/google-chrome" >> "$GITHUB_ENV"
-            elif [ -x /usr/bin/chromium ]; then
-              echo "CHROME_PATH=/usr/bin/chromium" >> "$GITHUB_ENV"
-            elif [ -x /usr/bin/chromium-browser ]; then
-              echo "CHROME_PATH=/usr/bin/chromium-browser" >> "$GITHUB_ENV"
-            else
-              sudo apt-get update && sudo apt-get install -y chromium-browser
-              echo "CHROME_PATH=/usr/bin/chromium-browser" >> "$GITHUB_ENV"
-            fi
-        - name: Run browser E2E suite (CDP)
-          run: node scripts/e2e-browser.mjs
-        
+      browser-e2e:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+          - uses: actions/checkout@v4
+          - uses: actions/setup-node@v4
+            with:
+              node-version: 22
+          - name: Verify Chrome or Chromium is available
+            run: |
+              if [ -x /usr/bin/google-chrome ]; then
+                echo "CHROME_PATH=/usr/bin/google-chrome" >> "$GITHUB_ENV"
+              elif [ -x /usr/bin/chromium ]; then
+                echo "CHROME_PATH=/usr/bin/chromium" >> "$GITHUB_ENV"
+              elif [ -x /usr/bin/chromium-browser ]; then
+                echo "CHROME_PATH=/usr/bin/chromium-browser" >> "$GITHUB_ENV"
+              else
+                sudo apt-get update && sudo apt-get install -y chromium-browser
+                echo "CHROME_PATH=/usr/bin/chromium-browser" >> "$GITHUB_ENV"
+              fi
+          - name: Run browser E2E suite (CDP)
+            run: node scripts/e2e-browser.mjs
+          
