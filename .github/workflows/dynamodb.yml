@@ -40,6 +40,6 @@ jobs:
         run: node scripts/aws-concurrency-check.mjs
 
       - name: Run DynamoDB Local atomicity tests
-      run: node --test test/dynamodb-local-atomicity.test.js
+        run: node --test test/dynamodb-local-atomicity.test.js
 
 
