@@ -458,8 +458,27 @@ test("mutation responses are re-serialized: bookings, pay-simulation, cancel, ve
 
   // bookings mutation into a fresh open pool containing another salon
   const open = { id: "2099-03-03|madhapur|party-makeup", date: "2099-03-03", area: "Madhapur",
-    category: "party-makeup", status: "open", triggerCount: 0, commitments: [], ledger: [],
-    notices: [], assignment: null,
+    category: "party-makeup", status: "open", triggerCount: 0,
+    // Money/commitment rows for BOTH salons so the bookings + cancel
+    // assertions below are non-vacuous: other-salon rows exist in the
+    // fixture and must be filtered out of every mutation response.
+    commitments: ["vendor-real-salon", "vendor-other"],
+    ledger: [
+      { id: "led-open-own", type: "payment_simulation", vendorId: "vendor-real-salon", amount: 1500, status: "PAID_SIMULATION" },
+      { id: "led-open-other", type: "payment_simulation", vendorId: "vendor-other", amount: 1500, status: "PAID_SIMULATION" },
+    ],
+    notices: [],
+    assignment: { status: "awaiting_accept", guaranteeFee: 4500, baselineFee: 4500,
+      artist: { id: "artist-secret-id", name: "Artist", area: "Madhapur", guaranteeFee: 4500 },
+      route: [],
+      split: [
+        { vendor: "Real Salon", vendorId: "vendor-real-salon", slot: "10:00", count: 2, revenue: 10000, feeShare: 1500, keeps: 8500 },
+        { vendor: "Other Salon", vendorId: "vendor-other", slot: "13:00", count: 2, revenue: 15554, feeShare: 1500, keeps: 14054 },
+      ],
+      payments: [
+        { vendor: "Real Salon", vendorId: "vendor-real-salon", amount: 1500, status: "PENDING_SIMULATION", simulation: true },
+        { vendor: "Other Salon", vendorId: "vendor-other", amount: 1500, status: "PENDING_SIMULATION", simulation: true },
+      ] },
     bookings: [{ vendor: "Other Salon", vendorId: "vendor-other", ownerUserId: "other-secret",
       ownerCustomerId: "other-customer-secret",
       demo: false, slot: "13:00", startTime: "13:00", endTime: "14:00", count: 2, pricePer: 7777,
@@ -475,7 +494,14 @@ test("mutation responses are re-serialized: bookings, pay-simulation, cancel, ve
   assert.equal(booked.status, 201);
   const other = booked.body.pool.bookings.find((b) => b.vendorId === "vendor-other");
   assertBookingRedacted(other, "bookings other");
-  assertOtherMoneyHidden(booked.body.pool, "bookings");
+  assertOtherMoneyHidden(booked.body.pool, "bookings", { ownVendorId: "vendor-real-salon" });
+  // Non-vacuous: fixture had own+other rows; only own payment/ledger and
+  // own commitment survive, other split row keeps feeShare only.
+  assert.deepEqual(booked.body.pool.assignment.payments.map((x) => x.vendorId), ["vendor-real-salon"]);
+  assert.deepEqual(booked.body.pool.ledger.map((x) => x.vendorId), ["vendor-real-salon"]);
+  assert.deepEqual(booked.body.pool.commitments, ["vendor-real-salon"]);
+  assert.equal(booked.body.pool.commitmentsCount, 2);
+  assert.notEqual(booked.body.pool.assignment.split.find((x) => x.vendorId === "vendor-other"), undefined);
   noLeak(booked.body, "bookings");
 
   // cancel-booking mutation response: explicit field-level assertions on
@@ -485,6 +511,17 @@ test("mutation responses are re-serialized: bookings, pay-simulation, cancel, ve
   assertBookingRedacted(
     cancelled.pool.bookings.find((b) => b.vendorId === "vendor-other"), "bookings/cancel other");
   assertOtherMoneyHidden(cancelled.pool, "bookings/cancel");
+  // After cancelling its only booking the salon is no longer a
+  // participant: fixture money rows must all disappear (not merely be
+  // absent from an empty fixture), split rows and artist fee included.
+  assert.deepEqual(cancelled.pool.assignment.payments, []);
+  assert.deepEqual(cancelled.pool.ledger, []);
+  assert.deepEqual(cancelled.pool.assignment.split, []);
+  assert.deepEqual(cancelled.pool.commitments, []);
+  // Own commitment removed by cancel; other salon's stays counted, hidden.
+  assert.equal(cancelled.pool.commitmentsCount, 1);
+  assert.equal(cancelled.pool.assignment.guaranteeFee, null);
+  assert.equal(cancelled.pool.assignment.artist.id, null);
   const cancelledStatePool = cancelled.state.pools.find((p) => p.id === open.id);
   assertBookingRedacted(
     cancelledStatePool.bookings.find((b) => b.vendorId === "vendor-other"),
