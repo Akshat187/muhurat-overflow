@@ -346,7 +346,7 @@ test("travelMatch returns vendor id, never artist account id", () => {
   assert.equal(JSON.stringify(r).includes("artist-user-secret"), false);
 });
 
-test("mutation responses are re-serialized: bookings, pay-simulation, cancel, vendor join, reject", () => {
+test("mutation responses are re-serialized: bookings, pay-simulation, cancel, vendor join, accept, reject", () => {
   const api = createApi();
   const salon = api.handle("POST", "/api/auth/register", {
     role: "salon", name: "Salon Owner", email: "mut@test.in", phone: "9811111121",
@@ -415,11 +415,26 @@ test("mutation responses are re-serialized: bookings, pay-simulation, cancel, ve
   pool.status = "assigned";
   pool.assignment.status = "awaiting_accept";
   pool.assignment.artist.id = artist.user.id;
-  const accepted = api.handle("POST", "/api/reject",
+  api.store.availability[artist.user.id] = { [pool.date]: ["10:00", "13:00"] };
+  // artist accept mutation: real /api/accept, re-serialized for the artist
+  const accepted = api.handle("POST", "/api/accept",
     { poolId: pool.id, artistId: artist.user.id }, auth(artist.token));
   assert.equal(accepted.status, 200);
+  assert.equal(accepted.body.status, "confirmed");
+  assert.equal(accepted.body.assignment.status, "accepted");
   assert.equal(accepted.body.bookings[0].pricePer, null);
   assert.deepEqual(accepted.body.assignment.payments, []);
   assert.deepEqual(accepted.body.ledger, []);
-  noLeak(accepted.body, "reject");
+  noLeak(accepted.body, "accept");
+
+  // artist reject mutation (reset to awaiting): backup id hidden, no leaks
+  pool.status = "assigned";
+  pool.assignment.status = "awaiting_accept";
+  const rejected = api.handle("POST", "/api/reject",
+    { poolId: pool.id, artistId: artist.user.id }, auth(artist.token));
+  assert.equal(rejected.status, 200);
+  assert.equal(rejected.body.bookings[0].pricePer, null);
+  assert.deepEqual(rejected.body.assignment.payments, []);
+  assert.deepEqual(rejected.body.ledger, []);
+  noLeak(rejected.body, "reject");
 });
