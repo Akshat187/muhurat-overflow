@@ -68,14 +68,61 @@ export function markPaymentsRefundPending(store, pool, reason, now = new Date())
         : "Pool could not be completed. This payment is refund-pending; admin must refund manually to the original payer and record the refund UTR.";
       refundPaymentIds.add(payment.id);
       store.refunds ||= [];
-      if (!store.refunds.some((x) => x.paymentId === payment.id && ["refund_pending", "refunded_manual", "processed"].includes(x.status)))
-        store.refunds.push({ id: `refund-${payment.id}`, paymentId: payment.id,
+      // Regression guard: a partial refund already processed for this
+      // payment must reduce the new refund-pending amount, never be
+      // re-pended at full amount (over-refund). Completed records are
+      // summed, not reused as the pending record.
+      const alreadyRefunded = store.refunds
+        .filter((x) => x.paymentId === payment.id &&
+          ["refunded_manual", "processed"].includes(x.status))
+        .reduce((s, x) => s + (Number(x.amount) || 0), 0);
+      const remaining = Math.max(0, (Number(payment.amount) || 0) - alreadyRefunded);
+      const remainingPaise = payment.amount > 0 && payment.amountPaise != null
+        ? Math.round(payment.amountPaise * remaining / payment.amount)
+        : remaining * 100;
+      if (remaining <= 0) { payment.status = "refunded"; continue; }
+      // One pending refund record per payment: reuse/reactivate an existing
+      // non-completed record (e.g. a failed/provider_error attempt with the
+      // same deterministic id) instead of pushing a duplicate id
+      // mark-refunded could match wrongly.
+      // A stale record may carry this payment's deterministic id but a
+      // mismatched paymentId (corrupt/legacy row): match by id first and
+      // reconcile paymentId below, never push a duplicate id that
+      // mark-refunded could match wrongly.
+      const existingRefund = store.refunds.find((x) => x.id === `refund-${payment.id}` &&
+        !["refunded_manual", "processed"].includes(x.status)) ||
+        store.refunds.find((x) => x.paymentId === payment.id &&
+          !["refunded_manual", "processed"].includes(x.status) &&
+          x.status === "refund_pending");
+      if (!existingRefund) {
+        // Deterministic id may be held by a completed record: suffix it.
+        let refundId = `refund-${payment.id}`;
+        for (let n = 2; store.refunds.some((x) => x.id === refundId); n++)
+          refundId = `refund-${payment.id}-${n}`;
+        store.refunds.push({ id: refundId, paymentId: payment.id,
           poolId: pool.id, vendorId: payment.vendorId,
           source: payment.provider || "manual_upi",
           verificationState: payment.verificationState,
-          amount: payment.amount,
-          amountPaise: payment.amountPaise ?? payment.amount * 100,
+          amount: remaining,
+          amountPaise: remainingPaise,
           status: "refund_pending", reason, createdAt: at });
+      } else {
+        // Reconcile a stale record (failed attempt, wrong amount/references
+        // from an earlier state) to this payment before it can be paid out:
+        // mark-refunded must never refund a different amount or salon.
+        // Completed refunds are left untouched (no duplicate payout).
+        if (existingRefund.status !== "refund_pending")
+          existingRefund.reactivatedAt = at;
+        existingRefund.status = "refund_pending";
+        existingRefund.paymentId = payment.id;
+        existingRefund.poolId = pool.id;
+        existingRefund.vendorId = payment.vendorId;
+        existingRefund.source = payment.provider || "manual_upi";
+        existingRefund.amount = remaining;
+        existingRefund.amountPaise = remainingPaise;
+        existingRefund.reason = reason;
+        existingRefund.verificationState = payment.verificationState;
+      }
     }
   }
   // Never allow artist payouts linked to a cancelled/unfilled or refund-pending pool/payment.

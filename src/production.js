@@ -2,7 +2,7 @@
 // travel matching, backup export and monitoring. Provider keys are read from
 // env only; absent keys mean honestly disabled, never fake sent/paid claims.
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { RuleError, appointmentInterval, AREA_COORDS, coordsFor, poolCutoffAt, routeLegs } from "./rules.js";
+import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, markPaymentsRefundPending, markPoolUnfilled, poolCutoffAt, routeLegs } from "./rules.js";
 import { audit, createSession } from "./auth.js";
 import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, sendOtpEmail, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
 import { SNAPSHOT_MIGRATION_PLAN, snapshotSizeInfo } from "./persistence.js";
@@ -687,7 +687,118 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
     throw err("NOT_PENDING", `This proof is already ${payment.status}.`, 409);
   const approve = input?.approve === true || input?.decision === "verify";
   const reject = input?.approve === false || input?.decision === "reject";
-  if (!approve && !reject) throw err("BAD_DECISION", "Decision must be verify or reject");
+  if (approve === reject) throw err("BAD_DECISION", "Decision must be exactly one of verify or reject");
+  const pool = store.pools.get(payment.poolId);
+  // Step 2 (ChatGPT strict review P1): the verification deadline is enforced
+  // here, not only by the scheduler. If the job has not run yet, a late
+  // review must not approve an expired proof or keep the seat reserved:
+  // expire exactly like runScheduledJobs (pool unfilled, payments
+  // refund-pending, payouts blocked), then refuse the review.
+  const deadlineAt = payment.verificationDeadlineAt ? new Date(payment.verificationDeadlineAt) : null;
+  // Fail closed: a missing/corrupt deadline must never approve (legacy or
+  // tampered rows). Reject stays available so admin can clear a bad proof.
+  if (approve && (!deadlineAt || Number.isNaN(deadlineAt.getTime())))
+    throw err("VERIFICATION_DEADLINE_MISSING",
+      "This proof has no valid verification deadline; it cannot be approved. Reject it and ask the salon to resubmit.", 409);
+  if (deadlineAt && !Number.isNaN(deadlineAt.getTime()) && now >= deadlineAt) {
+    // Expire every overdue pending proof for this pool, not only the one
+    // under review, so unfilledDetails/refunds match the scheduler.
+    const expired = (store.payments || []).filter((x) => x.poolId === payment.poolId &&
+      x.provider === "manual_upi" && x.status === "manual_upi_pending_verification" &&
+      x.verificationDeadlineAt && now >= new Date(x.verificationDeadlineAt));
+    for (const x of expired) { x.verificationExpiredAt = now.toISOString(); x.seatStatus = "released_refund_pending"; }
+    if (pool?.status === "confirmed") {
+      const affectedVerifiedPaymentIds = (store.payments || [])
+        .filter((x) => x.poolId === pool.id && ["paid_manual_upi", "paid", "captured"].includes(x.status))
+        .map((x) => x.id);
+      markPoolUnfilled(store, pool, "manual_upi_verification_cutoff", now);
+      pool.unfilledDetails = { expiredUnverifiedPaymentIds: expired.map((x) => x.id), affectedVerifiedPaymentIds };
+      if (affectedVerifiedPaymentIds.length)
+        addPoolNotice(store, pool, "verified_payments_priority_refund",
+          `${affectedVerifiedPaymentIds.length} already-verified salon payment(s) require priority manual refund to the original payer; payouts are blocked.`, now);
+    } else if (!pool || ["cancelled", "unfilled", "released"].includes(pool.status)) {
+      // Pool already gone/terminal: close EVERY pending proof for the pool
+      // (not only the reviewed one) and refund-pend verified co-payments,
+      // creating the refund records markManualRefundPaid needs to complete
+      // the lifecycle. Without a refund record the payment was a dead end:
+      // refund_pending forever, mark-refunded answered NO_REFUND. A missing
+      // pool row still works: the helper only needs the pool id.
+      markPaymentsRefundPending(store, pool || { id: payment.poolId },
+        "manual_upi_verification_cutoff", now);
+    } else {
+      // Pool exists but is not confirmed (e.g. backup artist pending):
+      // close only the overdue proofs, with refund records, and leave
+      // verified co-payments untouched until the pool outcome is known.
+      for (const x of expired) {
+        x.previousStatus = x.status;
+        x.status = "refund_pending";
+        x.seatStatus = "released_refund_pending";
+        x.verificationState = "unverified_check_statement_before_refund";
+        x.refundPendingAt = now.toISOString();
+        x.refundReason = "manual_upi_verification_cutoff";
+        x.message = "Verification deadline passed while the pool was not confirmed. Admin must confirm on the bank/UPI statement whether funds arrived before refunding.";
+        // Partial refunds already processed reduce the pending amount
+        // (see markPaymentsRefundPending); never re-pend the full amount.
+        const alreadyRefunded = (store.refunds || [])
+          .filter((r) => r.paymentId === x.id &&
+            ["refunded_manual", "processed"].includes(r.status))
+          .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+        const remaining = Math.max(0, (Number(x.amount) || 0) - alreadyRefunded);
+        const remainingPaise = x.amount > 0 && x.amountPaise != null
+          ? Math.round(x.amountPaise * remaining / x.amount) : remaining * 100;
+        if (remaining <= 0) { x.status = "refunded"; continue; }
+        // Match deterministic id first: a stale record may carry this
+        // payment's id with a mismatched paymentId; reconcile it instead
+        // of pushing a duplicate id (see markPaymentsRefundPending).
+        const existingRefund = store.refunds.find((r) => r.id === `refund-${x.id}` &&
+          !["refunded_manual", "processed"].includes(r.status)) ||
+          store.refunds.find((r) => r.paymentId === x.id &&
+            !["refunded_manual", "processed"].includes(r.status) &&
+            r.status === "refund_pending");
+        if (existingRefund) {
+          // Reconcile stale amount/references to this payment (see
+          // markPaymentsRefundPending); completed refunds untouched.
+          if (existingRefund.status !== "refund_pending")
+            existingRefund.reactivatedAt = now.toISOString();
+          existingRefund.status = "refund_pending";
+          existingRefund.paymentId = x.id;
+          existingRefund.poolId = x.poolId;
+          existingRefund.vendorId = x.vendorId;
+          existingRefund.source = "manual_upi";
+          existingRefund.amount = remaining;
+          existingRefund.amountPaise = remainingPaise;
+          existingRefund.reason = "manual_upi_verification_cutoff";
+          existingRefund.verificationState = x.verificationState;
+        } else if (!existingRefund) {
+          // Deterministic id may be held by a completed record: suffix it.
+          let refundId = `refund-${x.id}`;
+          for (let n = 2; store.refunds.some((r) => r.id === refundId); n++)
+            refundId = `refund-${x.id}-${n}`;
+          store.refunds.push({ id: refundId, paymentId: x.id,
+            poolId: x.poolId, vendorId: x.vendorId, source: "manual_upi",
+            verificationState: x.verificationState, amount: remaining,
+            amountPaise: remainingPaise,
+            status: "refund_pending", reason: "manual_upi_verification_cutoff",
+            createdAt: now.toISOString() });
+        }
+      }
+    }
+    audit(store, actor, "manual_upi_verification_expired", payment.id,
+      { poolId: payment.poolId, vendorId: payment.vendorId, deadlineAt: deadlineAt.toISOString() });
+    throw err("VERIFICATION_DEADLINE_PASSED",
+      "Verification deadline has passed. This proof can no longer be approved; the seat is released and any payment is refund-pending after statement check.", 409);
+  }
+  if (approve) {
+    // Never approve into a cancelled/unfilled/missing pool, and never for a
+    // share that no longer exists or no longer matches the submitted amount.
+    if (!pool?.assignment || pool.status !== "confirmed")
+      throw err("POOL_NOT_CONFIRMED",
+        `Pool is ${pool?.status || "missing"}; a manual UPI proof can only be verified for a confirmed pool.`, 409);
+    const share = pool.assignment.split?.find((x) => x.vendorId === payment.vendorId);
+    if (!share || share.feeShare !== payment.amount)
+      throw err("SHARE_MISMATCH",
+        "Pool share for this salon no longer matches the submitted amount; do not approve.", 409);
+  }
   payment.reviewedAt = now.toISOString(); payment.reviewedBy = actor.id;
   payment.reviewNote = String(input.note || "").slice(0, 200);
   if (approve) {
@@ -696,7 +807,6 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
     payment.paidVia = "manual_upi_admin_verified";
     payment.message = "Admin verified this UPI payment manually. Not a gateway transaction.";
     store.metrics.manualUpiVerified++;
-    const pool = store.pools.get(payment.poolId);
     if (!store.payouts.some((x) => x.paymentId === payment.id))
       store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
         artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
