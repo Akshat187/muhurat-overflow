@@ -23,14 +23,14 @@ TEST_SUMMARY="$(grep -E '^ℹ (tests|pass|fail) ' "$TEST_LOG" | tr '\n' ' ' || t
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/frontend" "$OUT_DIR/lambda/src"
 
-cp public/index.html public/style.css public/app.js public/i18n.js public/config.js public/demo-engine.js public/google-map.js public/classical-state.js "$OUT_DIR/frontend/"
+cp public/index.html public/style.css public/redesign.css public/app.js public/redesign.js public/i18n.js public/config.js public/demo-engine.js public/google-map.js public/classical-state.js public/journey-state.js public/favicon.svg public/favicon.ico "$OUT_DIR/frontend/"
 mkdir -p "$OUT_DIR/frontend/assets" && cp public/assets/*.webp "$OUT_DIR/frontend/assets/"
 if [[ -n "$API_BASE" ]]; then
   printf 'window.MUHURAT_API_BASE = "%s";\n' "${API_BASE%/}" > "$OUT_DIR/frontend/config.js"
 fi
 
 cp package.json "$OUT_DIR/lambda/"
-cp src/api.js src/auth.js src/aws-plan.js src/categories.js src/entity-store.js src/lambda.js src/persistence.js src/production.js src/providers.js src/ratelimit.js src/reservation.js src/reservation-dynamo.js src/rules.js src/trace.js src/waitlist.js "$OUT_DIR/lambda/src/"
+cp src/api.js src/auth.js src/aws-plan.js src/categories.js src/contact-vault.js src/entity-store.js src/lambda.js src/lifecycle.js src/persistence.js src/production.js src/providers.js src/ratelimit.js src/reservation.js src/reservation-dynamo.js src/rules.js src/server.js src/trace.js src/waitlist.js "$OUT_DIR/lambda/src/"
 
 # SAM template for the package layout (lambda/ sits beside the template).
 sed -e 's#CodeUri: ../#CodeUri: ./lambda#' \
