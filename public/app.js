@@ -8,6 +8,7 @@ const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let pool = null, role = "demo-salon-c", lastState = null;
 let selectedDashboardPoolId = ""; let userCoords = null;
+let areaEdited = false; // Step 5: hand-edited booking area is never overwritten
 let currentUser = null;
 let demoRole = sessionStorage.getItem("muhurat-demo-role") || "";
 let offlineDemo = false;
@@ -160,7 +161,7 @@ function restoreDraft(showMessage = false) {
         if (name === "customerConsent") { if (f.elements.customerConsent) f.elements.customerConsent.checked = !!value; continue; }
         if (f.elements[name] && value !== "") f.elements[name].value = value;
       }
-      updateDateHint(); updateRoutePreview(); updateConsentSlipPreview(); restored = true;
+      updateDateHint(); updateRoutePreview(); updateConsentSlipPreview(); updateBookingSummary(); restored = true;
     }
   }
   if (draft.payment && ($("#manualUpiUtr") || $("#manualUpiProof"))) {
@@ -284,6 +285,12 @@ function renderVendors(vendors) {
   if (bookable.some((v) => v.id === keep)) sel.value = keep;
   else if (bookable.some((v) => v.id === role)) sel.value = role;
   sel.disabled = !bookable.length;
+  // Step 5: area follows the chosen salon (no re-typing, no stale
+  // "Sector 12" default) until the salon edits it by hand.
+  const chosenVendor = bookable.find((v) => v.id === sel.value);
+  const areaInput = $("#form")?.elements.area;
+  if (areaInput && chosenVendor)
+    areaInput.value = window.MuhuratSalonJourney.areaForVendor(chosenVendor.area, areaInput.value, areaEdited);
   const addBtn = $("#addBtn"); if (addBtn) addBtn.disabled = !bookable.length;
   const guidance = $("#vendorGuidance");
   if (guidance) guidance.textContent = ownVendor?.status === "pending"
@@ -1263,7 +1270,8 @@ $("#parseBtn").onclick = async (e) => {
     const f = $("#form");
     for (const k of ["date", "area", "slot", "count", "pricePer"]) if (d[k] != null) f.elements[k].value = d[k];
     if (d.slot) f.elements.startTime.value = d.slot;
-    updateDateHint(); updateRoutePreview();
+    if (d.area) areaEdited = true;
+    updateDateHint(); updateRoutePreview(); updateBookingSummary();
     const parts = [d.count ? `${d.count} extra makeup` : "", d.date ? fmtDate(d.date) : "", d.slot ? `at ${d.slot}` : "", d.area || "", d.pricePer ? `${inr(d.pricePer)} each` : ""].filter(Boolean);
     setMsg(parts.length ? `✓ Read your message: ${parts.join(" · ")}. Please check the form, then tap Add to pool.` : t().chatFail);
   } catch (err) { setMsg("⚠ " + err.message); }
@@ -1357,14 +1365,38 @@ function updateRoutePreview() {
   const legText = legs.length ? legs.map(l=>`${esc(l.fromVendor)} → ${esc(l.toVendor)}: <b>${l.travelMins} min</b> (${esc(l.travelSource)}, ${l.distanceKm ?? "?"} km)`).join("<br>") : "Travel will be calculated automatically by OSRM from salon locations (area-coordinate fallback).";
   $("#routePreview").innerHTML = `<b>${clockLabel(start)}–${clockLabel(end)}</b> at this salon · <b>${buffer} min</b> safety buffer · travel automatic, not entered by you; earliest next salon start is checked on Add.<br>${legText}`;
 }
-$("#form").addEventListener("input", () => { updateRoutePreview(); updateConsentSlipPreview(); captureBookingDraft(); });
+function updateBookingSummary() {
+  const f = $("#form"), el = $("#bookingSummary");
+  if (!f || !el) return;
+  el.textContent = t().bookingSummary(
+    f.elements.count.value || "?", fmtDate(f.elements.date.value),
+    f.elements.startTime.value || f.elements.slot.value,
+    f.elements.area.value || "—", inr(Number(f.elements.pricePer.value) || 0));
+}
+$("#form").addEventListener("input", (e) => {
+  if (e.target?.name === "area") areaEdited = true;
+  updateRoutePreview(); updateConsentSlipPreview(); updateBookingSummary(); captureBookingDraft();
+});
+$("#form").elements.vendorId.addEventListener("change", (e) => {
+  const vendor = (lastState?.vendors || []).find((v) => v.id === e.target.value);
+  const areaInput = $("#form").elements.area;
+  if (vendor) areaInput.value = window.MuhuratSalonJourney.areaForVendor(vendor.area, areaInput.value, areaEdited);
+  updateBookingSummary();
+});
+// Slot and exact start are one choice: changing start to a pool slot
+// selects that slot (slot -> start already synced below).
+$("#form").elements.startTime.addEventListener("change", (e) => {
+  const slotEl = $("#form").elements.slot;
+  slotEl.value = window.MuhuratSalonJourney.slotForStartTime(e.target.value, slotEl.value);
+  updateRoutePreview(); updateBookingSummary();
+});
 document.addEventListener("input", (e) => {
   if (["manualUpiUtr", "manualUpiProof"].includes(e.target.id)) capturePaymentDraft();
   if (e.target.id === "commitConsent") captureCommitDraft();
   if (e.target.id === "chat") captureBookingDraft();
 });
-$("#form").elements.slot.addEventListener("change", (e) => { $("#form").elements.startTime.value = e.target.value; updateRoutePreview(); });
-updateRoutePreview();
+$("#form").elements.slot.addEventListener("change", (e) => { $("#form").elements.startTime.value = e.target.value; updateRoutePreview(); updateBookingSummary(); });
+updateRoutePreview(); updateBookingSummary();
 // ---- Pool-first views: pool is home; vendor + find are separate pages ----
 let view = "pool", budget = 15000, lastFind = null;
 function setAuthTab(tab) {

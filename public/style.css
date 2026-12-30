@@ -1111,3 +1111,12 @@ body[data-role="artist"] .subnav [data-view-link="salon"]{opacity:.55}
 .admin-bootstrap summary{cursor:pointer;font-size:13px;color:#8a6d3b;text-decoration:underline;text-underline-offset:3px}
 .admin-bootstrap[open] summary{margin-bottom:12px}
 .admin-bootstrap label{margin-top:10px}
+
+/* Step 5 — simplify salon journey: essentials first, advanced collapsed */
+.chat-shortcut{margin:10px 0 14px;border:1px dashed #c49a55;border-radius:14px;padding:10px 14px}
+.chat-shortcut summary{cursor:pointer;color:#651d32;font-weight:800;padding:4px 0}
+details.route-panel>summary{cursor:pointer;list-style:none}
+details.route-panel>summary::-webkit-details-marker{display:none}
+details.route-panel>summary b{color:#651d32;font-size:20px;display:block}
+details.route-panel>summary small{display:block;margin:5px 0 0;color:#6b4a3a;line-height:1.45}
+.booking-summary{margin:14px 0 10px;padding:12px 14px;border:1.5px solid #c49a55;border-radius:14px;background:#fff8ec;color:#4a2430;font-weight:700;line-height:1.5}

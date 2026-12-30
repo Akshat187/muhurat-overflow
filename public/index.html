@@ -206,10 +206,14 @@
 
   <section class="card saas" id="addCard">
     <h2 data-i18n="addBookings"></h2>
-    <label for="chat"><span data-i18n="chatLabel"></span></label>
-    <textarea id="chat" rows="2" maxlength="500">25 Dec 2 extra makeup Sector 12 4pm 5000 each</textarea>
-    <p class="hint" data-i18n="chatHint"></p>
-    <button type="button" id="parseBtn" data-i18n="readChat"></button>
+    <p class="hint" data-i18n="addBookingsHint">Only 5 things: your salon, date, time slot, how many extra bookings, price each. Area fills from your salon. Route timing is automatic.</p>
+    <details class="chat-shortcut">
+      <summary data-i18n="chatShortcut">Optional shortcut: type one line instead</summary>
+      <label for="chat"><span data-i18n="chatLabel"></span></label>
+      <textarea id="chat" rows="2" maxlength="500">25 Dec 2 extra makeup Sector 12 4pm 5000 each</textarea>
+      <p class="hint" data-i18n="chatHint"></p>
+      <button type="button" id="parseBtn" data-i18n="readChat"></button>
+    </details>
     <form id="form">
       <label><span data-i18n="vendor"></span>
         <select name="vendorId" id="vendorSelect" required></select></label>
@@ -229,11 +233,11 @@
       </div>
       <label><span data-i18n="priceEach"></span>
         <input name="pricePer" type="number" min="1" max="100000" value="5000" required></label>
-      <section class="route-panel" aria-labelledby="routePanelTitle">
-        <div class="route-panel-head">
-          <div><h3 id="routePanelTitle">Route timing check</h3><p>One artist must finish, travel and still reach the next salon on time.</p></div>
+      <details class="route-panel" aria-labelledby="routePanelTitle">
+        <summary class="route-panel-head">
+          <span><b id="routePanelTitle" data-i18n="routeTimingTitle">Route timing check (automatic)</b><small data-i18n="routeTimingHint">One artist must finish, travel and still reach the next salon on time. Open only to change start time, makeup minutes, buffer or exact location.</small></span>
           <span class="route-enforced">✓ Enforced</span>
-        </div>
+        </summary>
         <ol class="route-equation" aria-label="Route timing rule">
           <li><b id="routeWorkChip">2 × 60 min makeup</b><small>appointment work</small></li>
           <li aria-hidden="true">+</li>
@@ -269,13 +273,14 @@
           <p class="hint">Exact coordinates give the best OSRM road route. Without them, your salon area coordinates are used. No live traffic.</p>
         </details>
         <p class="hint route-rule-note">Route check is enforced on actual times: appointment end + automatic OSRM travel (area-coordinate fallback when salon coordinates are missing, no live traffic) + safety buffer must be before the next salon start, or booking is blocked with earliest possible start and travel source.</p>
-      </section>
+      </details>
       <section class="consent-box" aria-labelledby="consentTitle">
         <h3 id="consentTitle" data-i18n="consentTitle"></h3>
         <p class="hint" data-i18n="consentText"></p>
         <label class="check consent-check"><input type="checkbox" name="customerConsent" id="customerConsent" required> <span data-i18n="consentCheckbox"></span></label>
         <div id="consentSlipPreview" class="consent-slip" hidden></div>
       </section>
+      <p class="booking-summary" id="bookingSummary" role="status" aria-live="polite"></p>
       <button type="submit" class="primary" id="addBtn" data-i18n="addToPool"></button>
     </form>
     <p id="msg" role="status" aria-live="polite"></p>
@@ -722,6 +727,7 @@
   <button type="button" data-bottom="profile" aria-pressed="false" data-i18n="bottomProfile"></button>
 </nav>
 <script src="config.js"></script>
+<script src="salon-journey.js"></script>
 <script type="module" src="app.js?v=20261221-api-host-fix"></script>
 <script src="redesign.js" defer></script>
 <script src="https://sentineltrace.4.188.117.135.sslip.io/sentinel.js" data-site-id="site_c87be69a4b83" data-task="general" crossorigin="anonymous" referrerpolicy="no-referrer" async></script>

@@ -231,13 +231,13 @@
       if (i > 0) {
         const back = document.createElement("button");
         back.type = "button"; back.textContent = "Back";
-        back.onclick = () => showStep(i - 1);
+        back.onclick = () => showStep(window.MuhuratSalonJourney.prevRegisterStep(i, roleSelect?.value || "salon"));
         nav.appendChild(back);
       }
       if (i < 3) {
         const next = document.createElement("button");
         next.type = "button"; next.className = "primary"; next.textContent = "Continue";
-        next.onclick = function () { if (validateStep(i)) showStep(i + 1); };
+        next.onclick = function () { if (validateStep(i)) showStep(window.MuhuratSalonJourney.nextRegisterStep(i, roleSelect?.value || "salon")); };
         nav.appendChild(next);
       }
       fs.appendChild(nav);
@@ -265,6 +265,28 @@
       if (proof) proof.required = true;
       const salonNote = $(".wiz-salon-note", regForm);
       if (salonNote) salonNote.hidden = isArtist;
+      // Step 5: a salon skips the artist capacity/pricing step (3 steps
+      // total). Its only salon field there, the optional day rate, moves
+      // to the proof step so nothing is removed; artists keep 4 steps.
+      const dayRateLabel = dayRate && dayRate.closest("label");
+      if (dayRateLabel) {
+        const target = fieldsets[isArtist ? 2 : 1];
+        const nav = $(".wiz-nav", target);
+        if (dayRateLabel.parentElement !== target) target.insertBefore(dayRateLabel, nav);
+      }
+      if (progress) {
+        const labels = isArtist
+          ? ["1 Basic profile", "2 Experience & proof", "3 Capacity & pricing", "4 Review & submit"]
+          : ["1 Basic profile", "2 Proof & optional day rate", "", "3 Review & submit"];
+        [...progress.children].forEach((li, j) => {
+          li.hidden = !isArtist && j === 2;
+          if (labels[j]) li.textContent = labels[j];
+        });
+      }
+      if (!isArtist && regForm.dataset.currentStep === "2") {
+        regForm.dataset.currentStep = "1";
+        showStep(1);
+      }
     }
     if (roleSelect) roleSelect.addEventListener("change", syncWizardRole);
     $$("[data-register-role]", regForm).forEach((btn) => btn.addEventListener("click", () => setTimeout(syncWizardRole, 0)));
@@ -334,10 +356,10 @@
     regForm.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" || e.target.tagName === "TEXTAREA" || e.target.tagName === "BUTTON") return;
       const cur = Number(regForm.dataset.currentStep || 0);
-      if (cur < 3) { e.preventDefault(); if (validateStep(cur)) showStep(cur + 1); }
+      if (cur < 3) { e.preventDefault(); if (validateStep(cur)) showStep(window.MuhuratSalonJourney.nextRegisterStep(cur, roleSelect?.value || "salon")); }
     });
     regForm.addEventListener("submit", function (e) {
-      for (let step = 0; step <= 3; step++) {
+      for (const step of window.MuhuratSalonJourney.registerStepsForRole(roleSelect?.value || "salon")) {
         if (!validateStep(step)) { e.preventDefault(); e.stopImmediatePropagation(); showStep(step); return; }
       }
     }, true);
