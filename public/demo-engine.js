@@ -85,8 +85,8 @@ export function createDemoApi() {
           const b = sorted[i + 1];
         if([a.lat,a.lng,b.lat,b.lng].some(x=>x===null||x===undefined))
           return{fromVendor:a.vendor,toVendor:b.vendor,travelMins:null,distanceKm:null,travelSource:"unknown-location",needsManualVerification:true,latestDepartureTime:null};
-        const rad=d=>d*Math.PI/180,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng);const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2;const km=Math.round(6371*2*Math.asin(Math.sqrt(h))*10)/10;const travel=Math.max(1,Math.ceil(km/25*60));const buffer=Math.max(Number(a.bufferMins??15),Number(b.bufferMins??15),15);
-        return{fromVendor:a.vendor,toVendor:b.vendor,travelMins:travel,distanceKm:km,travelSource:"area-coordinates-fallback",latestDepartureTime:minsTime(timeMins(b.startTime||b.slot)-travel-buffer)};}); })() };
+        const rad=d=>d*Math.PI/180,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng);const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2;const straightKm=6371*2*Math.asin(Math.sqrt(h));const km=Math.round(straightKm*1.35*10)/10;const travel=Math.max(1,Math.ceil(straightKm*1.35/20*60));const buffer=Math.max(Number(a.bufferMins??15),Number(b.bufferMins??15),15);const slack=timeMins(b.startTime||b.slot)-(timeMins(a.startTime||a.slot)+a.count*Number(a.durationMins||60))-travel-buffer;
+        return{fromVendor:a.vendor,toVendor:b.vendor,travelMins:travel,distanceKm:km,straightLineKm:Math.round(straightKm*10)/10,slackMins:slack,provisional:true,travelConfidence:"provisional-fallback",needsRouteVerification:slack<0,travelSource:"area-coordinates-fallback",latestDepartureTime:minsTime(timeMins(b.startTime||b.slot)-travel-buffer)};}); })() };
   };
   const state = () => ({
     pools: pool ? [pubPool()] : [],
@@ -148,14 +148,18 @@ export function createDemoApi() {
   const err = (code, message) => Object.assign(new Error(message), { code });
   const timeMins=(t)=>Number(String(t).slice(0,2))*60+Number(String(t).slice(3,5)||0);
   const minsTime=(m)=>`${String(Math.floor(m/60)).padStart(2,"0")}:${String(m%60).padStart(2,"0")}`;
-  function assertRouteFeasible(bookings) {
+  function assertRouteFeasible(bookings, stage = "booking") {
     const stops=[...bookings].map(b=>{const start=timeMins(b.startTime||b.slot);const work=b.count*Number(b.durationMins||60);return {...b,start,end:start+work,work};}).sort((a,b)=>a.start-b.start);
     for(let i=0;i<stops.length-1;i++){const a=stops[i],b=stops[i+1];let travel=0;
       if(a.vendorId!==b.vendorId&&[a.lat,a.lng,b.lat,b.lng].some(x=>x===null||x===undefined))
         throw err("ROUTE_LOCATION_UNKNOWN",`Route needs manual verification — salon location unknown for ${a.vendor} → ${b.vendor}. Add salon coordinates; travel is not guessed.`);
-      if([a.lat,a.lng,b.lat,b.lng].every(x=>x!==null&&x!==undefined)){const rad=d=>d*Math.PI/180,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng);const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2;travel=Math.ceil(6371*2*Math.asin(Math.sqrt(h))/25*60);}
+      let optimistic=travel;
+      if([a.lat,a.lng,b.lat,b.lng].every(x=>x!==null&&x!==undefined)){const rad=d=>d*Math.PI/180,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng);const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2;const straightKm=6371*2*Math.asin(Math.sqrt(h));travel=Math.max(1,Math.ceil(straightKm*1.35/20*60));optimistic=Math.max(1,Math.ceil(straightKm/25*60));}
       const buffer=Math.max(Number(a.bufferMins??15),Number(b.bufferMins??15),15),earliest=a.end+travel+buffer;
-      if(b.start<earliest) throw err("ROUTE_TOO_TIGHT",`Route too tight — impossible route ${minsTime(a.start)}–${minsTime(a.end)} at ${a.vendor} → next starts ${minsTime(b.start)} at ${b.vendor}: need ${travel} min travel + ${buffer} min buffer, earliest possible start ${minsTime(earliest)} (short by ${earliest-b.start} min). Move the appointment later or reduce duration/travel.`);}
+      // Step 3 mirror: provisional-tight may collect, never confirm.
+      if(b.start<earliest && stage==="confirm" && b.start>=a.end+optimistic+buffer)
+        throw err("ROUTE_PROVISIONAL_TOO_TIGHT",`Route cannot be confirmed yet — ${a.vendor} → ${b.vendor} travel is a provisional conservative estimate (${travel} min + ${buffer} min buffer, earliest possible start ${minsTime(earliest)}, next starts ${minsTime(b.start)}) with no OSRM road route to verify it.`);
+      if(b.start<a.end+optimistic+buffer) throw err("ROUTE_TOO_TIGHT",`Route too tight — impossible route ${minsTime(a.start)}–${minsTime(a.end)} at ${a.vendor} → next starts ${minsTime(b.start)} at ${b.vendor}: need ${travel} min travel + ${buffer} min buffer, earliest possible start ${minsTime(earliest)} (short by ${earliest-b.start} min). Move the appointment later or reduce duration/travel.`);}
   }
   function addBooking(b, key) {
     if (key && idem.has(key)) return { ...idem.get(key), duplicate: true };
@@ -327,7 +331,7 @@ export function createDemoApi() {
             const avail = availability?.[body.artistId]?.[pool.date];
             if (avail) { const missing = a.route.map((r) => r.slot).filter((slot) => !avail.includes(slot));
               if (missing.length) throw err("ARTIST_UNAVAILABLE", `Artist unavailable at ${missing.join(", ")} on ${pool.date} — reject to invite backup`); }
-            assertRouteFeasible(pool.bookings);
+            assertRouteFeasible(pool.bookings, "confirm");
             push("artist_accepted", { pool: pool.id, artist: body.artistId });
             if (a.feeApprovalRequired && !a.feeApproval.approved) {
               a.status = "accepted_pending_fee_approval"; a.phase = "ACCEPTED"; pool.status = "assigned";

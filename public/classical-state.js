@@ -121,7 +121,7 @@ export function deriveArtistBlocks(pool) {
         slackMins: unknown ? null : leg.slackMins ?? null,
         latestDeparture: unknown ? null
           : leg.latestDepartureTime || timeOf(minsOf(start) - leg.travelMins - bufferMins),
-        bufferMins, unknown,
+        bufferMins, unknown, provisional: !unknown && leg.provisional === true,
         start: blocks.length ? blocks[blocks.length - 1].end : null, end: start,
       });
     }

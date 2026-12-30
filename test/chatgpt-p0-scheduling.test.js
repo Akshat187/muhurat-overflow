@@ -10,7 +10,7 @@ test("P0 actual interval: end derived from start + count*duration",()=>{
  {startTime:"10:15",startMins:615,workMins:150,endMins:765,endTime:"12:45"});});
 test("P0 zero-gap and overlap at different salons rejected with earliest start",()=>{
  const s=seeded();addBooking(s,{...base,vendorId:"demo-salon-a",slot:"10:00",startTime:"10:00",durationMins:90,bufferMins:30});
- assert.throws(()=>addBooking(s,{...base,vendorId:"demo-salon-b",slot:"13:00",startTime:"13:00",durationMins:60,bufferMins:30}),/earliest possible start 13:41/);
+ assert.throws(()=>addBooking(s,{...base,vendorId:"demo-salon-b",slot:"13:00",startTime:"13:00",durationMins:60,bufferMins:30}),/earliest possible start 13:48/);
  assert.throws(()=>addBooking(s,{...base,vendorId:"demo-salon-b",slot:"13:00",startTime:"12:30",durationMins:60}),/Route too tight/);});
 test("P0 coordinates drive travel, not declared zero",()=>{
  const legs=routeLegs([{vendor:"A",slot:"10:00",count:2,durationMins:60,travelMins:0,lat:17.4156,lng:78.4347},

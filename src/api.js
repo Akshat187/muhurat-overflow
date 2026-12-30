@@ -599,12 +599,12 @@ export function createApi(options = {}) {
         const pool = store.pools.get(body.poolId);
         if (pool?.assignment?.artist?.id === body.artistId && pool?.bookings?.length > 1) {
           const legs = await automaticRouteTravelLegs(store, pool.bookings, envOf(), options.fetch || globalThis.fetch);
-          const res = handle(method, path, body, headers, rawBody);
-          if (res.status < 400 && legs.length) {
-            const livePool = store.pools.get(body.poolId);
-            if (livePool?.bookings?.length) livePool.bookings[livePool.bookings.length - 1].routeTravelLegs = legs;
-          }
-          return res;
+          // Step 3: store the fresh legs BEFORE accept runs its route gate,
+          // so confirmation is decided on the current OSRM/provisional legs,
+          // not stale ones. A refused accept still keeps the fresher estimate.
+          if (legs.length && pool.bookings.length)
+            pool.bookings[pool.bookings.length - 1].routeTravelLegs = legs;
+          return handle(method, path, body, headers, rawBody);
         }
         return handle(method, path, body, headers, rawBody);
       }

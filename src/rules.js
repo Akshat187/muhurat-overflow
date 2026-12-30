@@ -349,9 +349,12 @@ export function validateBooking(b, today = new Date().toISOString().slice(0, 10)
 
 // ChatGPT P0: real appointment intervals are enforced, not advisory.
 // Each stop: startTime + count*durationMins = endTime. Next stop must start
-// at/after prevEnd + travel + safety buffer. Travel uses salon coordinates
-// (haversine planning estimate, 25 km/h, no live traffic) when both stops
-// have them, otherwise the declared travel estimate. Zero-gap and overlaps
+// at/after prevEnd + travel + safety buffer. Travel uses an OSRM road
+// route when available. Step 3 (ChatGPT strict review): when OSRM is
+// unavailable the straight-line fallback is PROVISIONAL and conservative —
+// road distance is longer than straight-line and Hyderabad traffic is
+// slower than the old 25 km/h straight-line estimate, which understated
+// travel and could call an impossible route feasible. Zero-gap and overlaps
 // at different salons are rejected at booking add AND artist accept.
 export const AREA_COORDS = {
   "banjara hills":[17.4156,78.4347],"jubilee hills":[17.4239,78.4738],"madhapur":[17.4483,78.3915],
@@ -375,9 +378,47 @@ export function appointmentInterval(b) {
   const workMins = b.count * Number(b.durationMins || 60);
   return { startTime, startMins, workMins, endMins: startMins + workMins, endTime: minsTime(startMins + workMins) };
 }
+// Provisional fallback constants: estimated road km = straight-line km x
+// 1.35, planned at 20 km/h, plus 10 min uncertainty when either end is only
+// an area centroid (two salons in one area are not 1 minute apart).
+export const PROVISIONAL_ROAD_FACTOR = 1.35;
+export const PROVISIONAL_PLANNING_SPEED_KMH = 20;
+export const PROVISIONAL_AREA_UNCERTAINTY_MINS = 10;
+export function provisionalTravelEstimate(straightLineKm, { areaFallback = false, speedKmh = PROVISIONAL_PLANNING_SPEED_KMH } = {}) {
+  const km = Math.max(0, Number(straightLineKm) || 0);
+  const speed = Math.min(Math.max(Number(speedKmh) || PROVISIONAL_PLANNING_SPEED_KMH, 1), PROVISIONAL_PLANNING_SPEED_KMH);
+  const uncertaintyMins = areaFallback ? PROVISIONAL_AREA_UNCERTAINTY_MINS : 0;
+  return { distanceKm: Math.round(km * PROVISIONAL_ROAD_FACTOR * 10) / 10,
+    straightLineKm: Math.round(km * 10) / 10,
+    travelMins: Math.max(1, Math.ceil(km * PROVISIONAL_ROAD_FACTOR / speed * 60) + uncertaintyMins),
+    // Optimistic bound (old straight-line estimate): if even this does not
+    // fit, the route is definitely impossible, not merely provisional.
+    optimisticTravelMins: Math.max(1, Math.ceil(km / 25 * 60)),
+    provisional: true, travelConfidence: "provisional-fallback", conservativeEstimate: true,
+    roadFactor: PROVISIONAL_ROAD_FACTOR, planningSpeedKmh: speed, uncertaintyMins };
+}
+// Normalise a stored leg: OSRM/same-salon legs are road-based; fallback
+// legs written before Step 3 stored the understated straight-line estimate,
+// so they are re-inflated conservatively at read/feasibility time instead of
+// being trusted. New fallback legs carry conservativeEstimate and pass as-is.
+export function normalizeTravelLeg(leg) {
+  if (!leg || typeof leg !== "object") return leg;
+  const source = leg.source || leg.travelSource;
+  if (source === "osrm-road-no-traffic" || source === "same-salon")
+    return { ...leg, provisional: false, travelConfidence: source === "same-salon" ? "same-salon" : "road-route-no-traffic" };
+  if (source === "unknown-location" || leg.travelMins === null || leg.travelMins === undefined)
+    return { ...leg, provisional: true, travelConfidence: "unknown-location", needsManualVerification: true };
+  if (leg.conservativeEstimate) return { ...leg, provisional: true, travelConfidence: "provisional-fallback" };
+  const areaFallback = source === "area-coordinates-fallback";
+  if (Number.isFinite(Number(leg.distanceKm)))
+    return { ...leg, ...provisionalTravelEstimate(Number(leg.distanceKm), { areaFallback }), source };
+  const uncertaintyMins = areaFallback ? PROVISIONAL_AREA_UNCERTAINTY_MINS : 0;
+  return { ...leg, travelMins: Math.max(1, Math.ceil(Number(leg.travelMins) * PROVISIONAL_ROAD_FACTOR * 25 / PROVISIONAL_PLANNING_SPEED_KMH) + uncertaintyMins),
+    provisional: true, travelConfidence: "provisional-fallback", conservativeEstimate: true, uncertaintyMins };
+}
 function coordTravelMins(a,b) {
   if((a.vendorId&&a.vendorId===b.vendorId)||(!a.vendorId&&a.vendor&&a.vendor===b.vendor))
-    return { travelMins:0, distanceKm:0, source:"same-salon" };
+    return { travelMins:0, distanceKm:0, source:"same-salon", provisional:false, travelConfidence:"same-salon" };
   if(a.coordSource==="unknown-location"||b.coordSource==="unknown-location")
     return { travelMins:null, distanceKm:null, source:"unknown-location", needsManualVerification:true };
   const ca=coordsFor(a.coordArea||a.area,a.lat,a.lng), cb=coordsFor(b.coordArea||b.area,b.lat,b.lng);
@@ -387,7 +428,7 @@ function coordTravelMins(a,b) {
   const h=Math.sin(dLat/2)**2+Math.cos(rad(ca.lat))*Math.cos(rad(cb.lat))*Math.sin(dLng/2)**2;
   const km=6371*2*Math.asin(Math.sqrt(h));
   const fallback=ca.source!=="salon-coordinates"||cb.source!=="salon-coordinates";
-  return { travelMins: Math.max(1,Math.ceil(km/25*60)), distanceKm: Math.round(km*10)/10,
+  return { ...provisionalTravelEstimate(km, { areaFallback: fallback }),
     source: fallback?"area-coordinates-fallback":"coordinates-estimate-no-live-traffic" };
 }
 export function routeLegs(bookings) {
@@ -397,7 +438,7 @@ export function routeLegs(bookings) {
   const legs=[];
   for(let i=0;i<stops.length-1;i++){
     const a=stops[i], b=stops[i+1];
-    const auto=overrides.get(`${a.vendorId}|${b.vendorId}`)||coordTravelMins(a,b);
+    const auto=normalizeTravelLeg(overrides.get(`${a.vendorId}|${b.vendorId}`)||coordTravelMins(a,b));
     const travelMins=auto.travelMins;
     const bufferMins=Math.max(Number(a.bufferMins??15),Number(b.bufferMins??15),15);
     const unknown=travelMins===null||travelMins===undefined;
@@ -409,20 +450,38 @@ export function routeLegs(bookings) {
       earliestStartTime:unknown?null:minsTime(earliestStartMins),
       latestDepartureTime:unknown?null:minsTime(b.startMins-travelMins-bufferMins),
       needsManualVerification:unknown,distanceKm:auto.distanceKm??null,
+      straightLineKm:auto.straightLineKm??null,
+      provisional:auto.provisional===true,travelConfidence:auto.travelConfidence||null,
+      optimisticTravelMins:auto.optimisticTravelMins??(unknown?null:travelMins),
+      definiteSlackMins:unknown?null:(b.startMins-earliestStartMins)+Math.max(0,travelMins-(auto.optimisticTravelMins??travelMins)),
+      provisionalTight:auto.provisional===true&&!unknown&&(b.startMins-earliestStartMins)<0,
+      needsRouteVerification:auto.provisional===true&&!unknown&&(b.startMins-earliestStartMins)<0,
       travelSource:auto.source,durationMins:Number(a.durationMins||60)});
   }
   return legs;
 }
+export function routeIsProvisional(bookings) {
+  return routeLegs(bookings).some(l=>l.provisional);
+}
 export function routeConflict(bookings) {
   return routeLegs(bookings).find(l=>l.slackMins<0)||null;
 }
-export function assertRouteFeasible(bookings) {
-  const unknown=routeLegs(bookings).find(l=>l.needsManualVerification);
+export function assertRouteFeasible(bookings, { stage = "booking" } = {}) {
+  const legs = routeLegs(bookings);
+  const unknown=legs.find(l=>l.needsManualVerification);
   if(unknown) throw new RuleError("ROUTE_LOCATION_UNKNOWN",
     `Route needs manual verification — salon location unknown for ${unknown.fromVendor} → ${unknown.toVendor}. Add salon coordinates or a recognised Hyderabad area; travel is not guessed from a default city centre, so this route cannot be confirmed yet.`);
-  const c=routeConflict(bookings);
+  // Step 3: a provisional (non-OSRM) leg that only fails the conservative
+  // estimate may still collect bookings, flagged needsRouteVerification —
+  // booking acceptance must not depend on the public OSRM server being up.
+  // But it can never CONFIRM a route (artist accept): confirmation needs an
+  // OSRM road route or a slot change. A leg that fails even the optimistic
+  // bound is definitely impossible and is rejected at booking too.
+  const c=legs.find(l=>l.slackMins<0 && (!l.provisional || l.definiteSlackMins<0 || stage==="confirm"));
+  if(c && c.provisional && c.definiteSlackMins>=0) throw new RuleError("ROUTE_PROVISIONAL_TOO_TIGHT",
+    `Route cannot be confirmed yet — ${c.fromVendor} → ${c.toVendor} travel is a provisional conservative estimate (${c.travelMins} min + ${c.bufferMins} min buffer, earliest possible start ${c.earliestStartTime}, next starts ${c.nextStartTime}) with no OSRM road route to verify it. Retry when the road route can be checked, or move the appointment later / reduce makeup duration.`);
   if(c) throw new RuleError("ROUTE_TOO_TIGHT",
-    `Route too tight — impossible route ${c.startTime}–${c.endTime} at ${c.fromVendor} → next starts ${c.nextStartTime} at ${c.toVendor}: need ${c.travelMins} min travel + ${c.bufferMins} min buffer, earliest possible start ${c.earliestStartTime} (short by ${-c.slackMins} min). Move the appointment later or reduce makeup duration. Travel was calculated automatically (${c.travelSource}), not guessed.`);
+    `Route too tight — impossible route ${c.startTime}–${c.endTime} at ${c.fromVendor} → next starts ${c.nextStartTime} at ${c.toVendor}: need ${c.travelMins} min travel + ${c.bufferMins} min buffer, earliest possible start ${c.earliestStartTime} (short by ${-c.slackMins} min). Move the appointment later or reduce makeup duration. Travel was calculated automatically (${c.travelSource}${c.provisional ? ", provisional conservative estimate — road route not confirmed" : ""}), not guessed.`);
   return true;
 }
 const bookingFingerprint = (b) => JSON.stringify({
@@ -793,7 +852,7 @@ export function respondAssignment(store, poolId, artistId, accept) {
     if (pool.bookings.some((x) => x.ownerUserId && x.ownerUserId === artistId))
       throw new RuleError("SELF_DEALING_BLOCKED", "Same person cannot be salon and artist in the same pool (manual pilot trust rule)");
     assertArtistCanAccept(store, pool, artistId);
-    assertRouteFeasible(pool.bookings);
+    assertRouteFeasible(pool.bookings, { stage: "confirm" });
     pushTrace(store, "artist_accepted", { pool: poolId, artist: artistId });
     if (a.feeApprovalRequired && !a.feeApproval.approved) {
       a.status = "accepted_pending_fee_approval"; a.phase = "ACCEPTED"; pool.status = "assigned";
@@ -931,9 +990,10 @@ export function routeFeasibility({ counts = [2, 2, 2], durationMins = 60, distan
     const workMins = counts[i] * durationMins;
     const travelMins = Math.ceil(km / speedKmh * 60);
     const slackMins = gapMins - workMins - travelMins - bufferMins;
-    return { from: DEMO_SLOTS[i], to: DEMO_SLOTS[i + 1], workMins, travelMins, bufferMins, gapMins, slackMins, feasible: slackMins >= 0 };
+    return { from: DEMO_SLOTS[i], to: DEMO_SLOTS[i + 1], workMins, travelMins, bufferMins, gapMins, slackMins, feasible: slackMins >= 0, provisional: true };
   });
-  return { feasible: legs.every((l) => l.feasible), legs, manualEstimate: true };
+  return { feasible: legs.every((l) => l.feasible), legs, manualEstimate: true, provisional: true,
+    feasibilityBasis: "provisional-manual-estimate" };
 }
 // Savings calculator: alone (full fee / reject) vs pool share.
 export function savingsCalculator({ bookings = 2, pricePer = 5000, artistFeeAlone = 4500, poolFee = 4500, poolBookings = 6 } = {}) {
@@ -1063,7 +1123,7 @@ export function isPoolParticipant(pool, viewer) {
     pool.assignment?.artist?.id === viewer.id;
 }
 const publicRouteTravelLegs = (legs) => (Array.isArray(legs) ? legs : []).map((l) =>
-  pick(l, ["fromVendorId", "toVendorId", "distanceKm", "travelMins", "source", "needsManualVerification"]));
+  pick(normalizeTravelLeg(l), ["fromVendorId", "toVendorId", "distanceKm", "travelMins", "source", "needsManualVerification", "provisional", "travelConfidence"]));
 const publicBooking = (pool, b, level, coordsVisible = true) => ({
   ...pick(b, ["vendor", "vendorId", "demo", "slot", "startTime", "endTime", "count", "area", "categoryId"]),
   ...(level === "full" ? {
