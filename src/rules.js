@@ -2,7 +2,7 @@
 // Rules decide money and assignment. AI (Bedrock) only parses language.
 import { createHash } from "node:crypto";
 import { pushTrace } from "./trace.js";
-import { deriveRouteState, stampRouteState } from "./lifecycle.js";
+import { deriveRouteState, stampRouteState, derivePaymentState, stampPaymentState } from "./lifecycle.js";
 export { deriveRouteState } from "./lifecycle.js";
 export const MAX_BOOKINGS_PER_POOL = 6;
 export const MAX_SALONS_PER_POOL = 3;
@@ -51,9 +51,11 @@ export function markPaymentsRefundPending(store, pool, reason, now = new Date())
   const refundPaymentIds = new Set();
   for (const payment of pool.assignment?.payments || []) {
     if (["PAID_SIMULATION", "PENDING_SIMULATION"].includes(payment.status)) {
+      const simFrom = derivePaymentState(payment);
       payment.previousStatus = payment.status;
       payment.status = payment.status === "PAID_SIMULATION" ? "REFUND_PENDING_SIMULATION" : "REFUND_PENDING";
       payment.refundPendingAt = at; payment.refundReason = reason;
+      stampPaymentState(payment, "refund_pending", { from: simFrom, reason, now });
     }
   }
   for (const payment of store.payments || []) {
@@ -62,6 +64,8 @@ export function markPaymentsRefundPending(store, pool, reason, now = new Date())
       const wasUnverified = payment.status === "manual_upi_pending_verification";
       payment.previousStatus = payment.status;
       payment.status = "refund_pending";
+      stampPaymentState(payment, "refund_pending",
+        { from: derivePaymentState({ status: payment.previousStatus }), reason, now });
       payment.seatStatus = "released_refund_pending";
       payment.verificationState = wasUnverified ? "unverified_check_statement_before_refund" : "verified_owed_refund";
       payment.refundPendingAt = at; payment.refundReason = reason;
@@ -82,7 +86,9 @@ export function markPaymentsRefundPending(store, pool, reason, now = new Date())
       const remainingPaise = payment.amount > 0 && payment.amountPaise != null
         ? Math.round(payment.amountPaise * remaining / payment.amount)
         : remaining * 100;
-      if (remaining <= 0) { payment.status = "refunded"; continue; }
+      if (remaining <= 0) { payment.status = "refunded";
+        stampPaymentState(payment, "refunded", { from: derivePaymentState({ status: payment.previousStatus }), reason, now });
+        continue; }
       // One pending refund record per payment: reuse/reactivate an existing
       // non-completed record (e.g. a failed/provider_error attempt with the
       // same deterministic id) instead of pushing a duplicate id
@@ -986,7 +992,9 @@ export function payShareSimulation(store, poolId, vendorId) {
   const payment = (pool.assignment.payments || []).find((x) => x.vendorId === vendorId);
   if (!payment) throw new RuleError("NOT_IN_POOL", "Only a salon in this pool can pay its share (simulation)");
   if (payment.status === "PAID_SIMULATION") return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
+  const simPayFrom = derivePaymentState(payment);
   payment.status = "PAID_SIMULATION"; payment.paidAt = new Date().toISOString();
+  stampPaymentState(payment, "simulation_paid", { from: simPayFrom, reason: "payment_simulation_only" });
   pool.ledger = pool.ledger || [];
   pool.ledger.push({ id: `sim-${pool.ledger.length + 1}`, type: "payment_simulation", simulation: true,
     vendorId, vendor: payment.vendor, amount: payment.amount, status: "PAID_SIMULATION", at: payment.paidAt });
@@ -1186,7 +1194,7 @@ const publicAssignment = (a, ctx) => {
     // assigned artist sees none (fee total above is the permitted fee info).
     payments: (a.payments || [])
       .filter((p) => full || ownVendorIds.has(p.vendorId))
-      .map((p) => pick(p, ["vendor", "vendorId", "amount", "status", "simulation", "previousStatus", "refundPendingAt", "refundReason"])),
+      .map((p) => ({ ...pick(p, ["vendor", "vendorId", "amount", "status", "simulation", "previousStatus", "refundPendingAt", "refundReason"]), lifecycleState: derivePaymentState(p) })),
     feeApproval: a.feeApproval ? {
       ...pick(a.feeApproval, ["required", "approved"]),
       previousFee: money ? (a.feeApproval.previousFee ?? null) : null,
