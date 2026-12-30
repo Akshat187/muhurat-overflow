@@ -9,6 +9,9 @@ test("UI polish: classical palette, overflow/focus/image guards, no duplicate da
   assert.match(css, /:focus-visible/);
   assert.match(css, /object-fit:cover/);
   assert.match(css, /\.next-step-banner/);
+  // No clipping under fixed bottom nav + sticky pool bar on mobile/tablet
+  assert.match(css, /body\{padding-bottom:calc\(124px \+ env\(safe-area-inset-bottom,0px\)\)\}/);
+  assert.doesNotMatch(css, /body\{padding-bottom:env\(safe-area-inset-bottom\)\}/);
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   assert.match(html, /Pool\. Plan\. Prosper\.|heroTitle/);
   // One salon workspace section only (no duplicate top+left dashboard copies in markup).

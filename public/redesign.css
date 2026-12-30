@@ -923,8 +923,13 @@ img,video{max-width:100%;height:auto}
 .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .hint{color:#5c4a3a}
 .next-step-banner small{color:#F7EAD3}
+@media (max-width:1023px){
+  /* Clear fixed bottom nav (57px) + sticky pool bar (~40px): content must not clip under them */
+  body{padding-bottom:calc(124px + env(safe-area-inset-bottom,0px))}
+  main{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
+  html{scroll-padding-bottom:calc(124px + env(safe-area-inset-bottom,0px))}
+}
 @media (max-width:640px){
   .next-step-banner{padding:10px 12px}
   .journey-steps{font-size:.92rem}
-  body{padding-bottom:env(safe-area-inset-bottom)}
 }
