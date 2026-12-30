@@ -911,3 +911,6 @@ body.redesign-complete footer{background:linear-gradient(180deg,var(--lux-burgun
 .journey-steps{font-weight:600;color:#5B0F1D;background:#F7EAD3;border:1px solid #EAD9BE;border-radius:10px;padding:8px 12px;overflow-wrap:anywhere}
 details.advanced-timing{border:1px solid #EAD9BE;border-radius:12px;padding:10px 14px;margin:10px 0;background:#FFFDF8}
 details.advanced-timing>summary{cursor:pointer;font-weight:600;color:#5B0F1D;min-height:44px;display:flex;align-items:center}
+.reconciliation{border:1px solid #C99A3C;border-radius:12px;padding:10px 14px;margin:10px 0;background:#FFFDF8;overflow-wrap:anywhere}
+.reconciliation h4{margin:4px 0;color:#5B0F1D}
+.reconciliation-attention{color:#7A1830;font-weight:600}

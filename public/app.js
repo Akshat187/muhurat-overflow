@@ -599,6 +599,19 @@ function classicalLedgerHtml(state, p, fee, prefix, viewerSalonId = null) {
     ${card(inr(ledger.pendingTotal), t().classicalPendingReview, `${ledger.pendingCount} · UTR + bank check`)}
     ${card(ledger.payout ? ledger.payout.status.replaceAll("_", " ") : stage.paymentDue ? "Pending" : t().classicalNotDue, t().classicalPayout, ledger.payout?.status === "paid_manual" ? "UTR recorded" : stage.paymentDue ? "Real UTR required" : "After confirmation")}
   </div>
+  ${prefix === "admin" && state.paymentReconciliation ? `<section class="reconciliation" aria-label="${esc(t().reconciliationTitle)}">
+    <h4>${esc(t().reconciliationTitle)}</h4>
+    <ul>
+      <li>${esc(t().paymentStates.verified_paid)}: ${inr(state.paymentReconciliation.verifiedAmount)}</li>
+      <li>${esc(t().paymentStates.proof_pending_verification)}: ${inr(state.paymentReconciliation.proofPendingAmount)}</li>
+      <li>${esc(t().paymentStates.refund_pending)}: ${inr(state.paymentReconciliation.refundPendingAmount)}</li>
+      <li>${esc(t().paymentStates.refunded)}: ${inr(state.paymentReconciliation.refundedAmount)}</li>
+      <li>${esc(t().paymentStates.simulation_paid)}: ${inr(state.paymentReconciliation.simulationPaidAmount)}</li>
+    </ul>
+    ${state.paymentReconciliation.needsAttention.length
+      ? `<ul class="reconciliation-attention">${state.paymentReconciliation.needsAttention.map((x) => `<li>⚠ ${esc(x)}</li>`).join("")}</ul>` : ""}
+    <p class="hint">${esc(state.paymentReconciliation.realMoneyNote)} ${esc(state.paymentReconciliation.simulationNote)}</p>
+  </section>` : ""}
   <ol class="classical-steps">${steps}</ol>
   <div class="table-wrap"><table class="classical-table"><thead><tr><th scope="col">${esc(t().vendorShort)}</th><th scope="col">${esc(t().classicalExpected)}</th><th scope="col">UTR</th><th scope="col">${esc(t().status)}</th><th scope="col">${esc(t().classicalHistory)}</th></tr></thead>
   <tbody>${rows || `<tr><td colspan="5">${esc(t().poolEmpty)}</td></tr>`}</tbody></table></div>`;
@@ -628,6 +641,7 @@ function paymentTrackingHtml(state, p, salonId, fee, myShare) {
   const rows = [
     ["Artist fee (full route)", inr(fee)],
     ["Your salon contribution", inr(payment?.amount ?? myShare)],
+    [t().paymentStateLabel, payment?.lifecycleState ? (t().paymentStates[payment.lifecycleState] || payment.lifecycleState) : (p?.status === "confirmed" ? t().paymentStates.awaiting_proof : t().paymentStates.not_due)],
     ["Payment status", payment?.status === "PAID_SIMULATION" ? "SIMULATED — no money moved / no gateway / no settlement" : payment?.status || (p?.status === "confirmed" ? "Awaiting payment" : "Opens after confirmation")],
     ["Transaction ID", payment?.status === "PAID_SIMULATION" ? payment.id ? payment.id ? `Simulation ledger ID ${payment.id} (not a gateway transaction)` : "Simulation ledger only (not a gateway transaction)" : "Simulation ledger only (not a gateway transaction)" : payment?.razorpayPaymentId || payment?.id || "Not created yet"],
     ["Refund status", refund ? `${refund.status}${refund.razorpayRefundId ? " · " + refund.razorpayRefundId : ""}` : payment?.status === "refund_pending" ? "refund_pending — admin manual refund required" : "No refund"],

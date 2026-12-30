@@ -15,6 +15,7 @@ import { publicCategories } from "./categories.js";
 import { validateWaitlist, publicWaitlistLead, adminWaitlistLead, WAITLIST_STATUSES } from "./waitlist.js";
 import { REVEAL_PURPOSES, decryptContactKms, encryptContactKms } from "./contact-vault.js";
 import { RATE_LIMITS, checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
+import { derivePaymentState, paymentReconciliation } from "./lifecycle.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markManualRefundPaid, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
   automaticRouteTravelLegs, providerStatus, requestOtp, requestOtpAsync, reviewManualUpiProof, scheduledBackupRecord, setWhatsappOptIn, submitManualUpiProof, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
@@ -97,7 +98,11 @@ export function createApi(options = {}) {
         ...(bedrockOn ? ["Bedrock Nova Micro"] : []), "EventBridge Scheduler"],
     },
     production: actor?.role === "admin" ? monitoring(store, envOf()) : null,
-    payments: actor ? store.payments.filter((x) => actor.role === "admin" || x.createdBy === actor.id) : [],
+    payments: actor ? store.payments.filter((x) => actor.role === "admin" || x.createdBy === actor.id)
+      .map((x) => ({ ...x, lifecycleState: derivePaymentState(x) })) : [],
+    // Step 7: reconciliation visibility for admin only (money totals).
+    paymentReconciliation: actor?.role === "admin"
+      ? paymentReconciliation({ payments: store.payments, refunds: store.refunds, payouts: store.payouts }) : null,
     payouts: actor?.role === "admin" ? store.payouts : store.payouts.filter((x) => x.artistId === actor?.id),
     refunds: actor?.role === "admin" ? store.refunds : [],
     notifications: actor?.role === "admin" ? store.notifications.slice(-100).reverse() : store.notifications.filter((x) => x.userId === actor?.id),

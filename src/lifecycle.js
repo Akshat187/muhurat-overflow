@@ -68,3 +68,122 @@ export function stampRouteState(pool, to, { reason = null, now = new Date(), fro
     pool.assignment.routeHistory.push({ from, to, reason, at: now.toISOString() });
   return to;
 }
+
+// ---- Payment lifecycle (Step 7) ----
+// Canonical states over the existing record statuses. Manual UPI is the
+// pilot path; Razorpay stays OFF unless configured; simulation is labelled
+// and never counts as real money in reconciliation.
+export const PAYMENT_STATES = [
+  "not_due", "awaiting_proof", "proof_pending_verification", "verified_paid",
+  "proof_rejected", "refund_pending", "partially_refunded", "refunded",
+  "simulation_pending", "simulation_paid", "provider_pending", "provider_failed",
+];
+
+const PAYMENT_STATUS_MAP = {
+  PENDING_SIMULATION: "simulation_pending",
+  PAID_SIMULATION: "simulation_paid",
+  REFUND_PENDING_SIMULATION: "refund_pending",
+  REFUND_PENDING: "refund_pending",
+  manual_upi_pending_verification: "proof_pending_verification",
+  paid_manual_upi: "verified_paid",
+  manual_upi_rejected: "proof_rejected",
+  refund_pending: "refund_pending",
+  partially_refunded: "partially_refunded",
+  refunded: "refunded",
+  paid: "verified_paid",
+  captured: "verified_paid",
+  created: "provider_pending",
+  order_created: "provider_pending",
+  order_ready: "provider_pending",
+  provider_error: "provider_failed",
+  failed: "provider_failed",
+  awaiting_payment: "awaiting_proof",
+  not_due: "not_due",
+};
+
+export function derivePaymentState(payment) {
+  if (!payment) return "not_due";
+  return payment.lifecycleState && PAYMENT_STATES.includes(payment.lifecycleState)
+    && PAYMENT_STATUS_MAP[payment.status] === payment.lifecycleState
+    ? payment.lifecycleState
+    : (PAYMENT_STATUS_MAP[payment.status] || "awaiting_proof");
+}
+
+export const PAYMENT_TRANSITIONS = {
+  not_due: ["not_due", "awaiting_proof", "simulation_pending"],
+  awaiting_proof: ["awaiting_proof", "proof_pending_verification", "provider_pending", "not_due"],
+  proof_pending_verification: ["proof_pending_verification", "verified_paid",
+    "proof_rejected", "refund_pending", "refunded"],
+  proof_rejected: ["proof_rejected", "proof_pending_verification", "refund_pending"],
+  verified_paid: ["verified_paid", "refund_pending", "partially_refunded", "refunded"],
+  refund_pending: ["refund_pending", "partially_refunded", "refunded"],
+  partially_refunded: ["partially_refunded", "refund_pending", "refunded"],
+  refunded: ["refunded"],
+  simulation_pending: ["simulation_pending", "simulation_paid", "refund_pending"],
+  simulation_paid: ["simulation_paid", "refund_pending"],
+  provider_pending: ["provider_pending", "verified_paid", "provider_failed", "refund_pending"],
+  provider_failed: ["provider_failed", "provider_pending", "awaiting_proof"],
+};
+
+export function canPaymentTransition(from, to) {
+  return Boolean(PAYMENT_TRANSITIONS[from]?.includes(to));
+}
+
+export function assertPaymentTransition(from, to) {
+  if (!canPaymentTransition(from, to))
+    throw new LifecycleError("INVALID_PAYMENT_TRANSITION",
+      `Payment cannot move from ${from} to ${to}.`);
+  return to;
+}
+
+export function stampPaymentState(payment, to, { reason = null, now = new Date(), from: fromOverride = null } = {}) {
+  const from = fromOverride || derivePaymentState(payment);
+  assertPaymentTransition(from, to);
+  payment.lifecycleState = to;
+  payment.lifecycleHistory ||= [];
+  if (from !== to || !payment.lifecycleHistory.length)
+    payment.lifecycleHistory.push({ from, to, reason, at: now.toISOString() });
+  return to;
+}
+
+// Reconciliation visibility: totals per canonical state plus what still
+// needs admin action. Simulation money is reported separately and never
+// added to verified/refund totals.
+export function paymentReconciliation({ payments = [], refunds = [], payouts = [], poolId = null } = {}) {
+  const inPool = (x) => !poolId || x.poolId === poolId;
+  const rows = payments.filter(inPool);
+  const byState = {};
+  for (const p of rows) {
+    const st = derivePaymentState(p);
+    byState[st] ||= { count: 0, amount: 0 };
+    byState[st].count++; byState[st].amount += Number(p.amount) || 0;
+  }
+  const refundRows = refunds.filter(inPool);
+  const payoutRows = payouts.filter(inPool);
+  const sum = (list, pred) => list.filter(pred).reduce((n, x) => n + (Number(x.amount) || 0), 0);
+  const refundPendingAmount = sum(refundRows, (r) => r.status === "refund_pending");
+  const refundedAmount = sum(refundRows, (r) => ["refunded_manual", "processed"].includes(r.status));
+  const payoutPendingAmount = sum(payoutRows, (r) => r.status === "pending_manual_payout");
+  const payoutPaidAmount = sum(payoutRows, (r) => r.status === "paid_manual");
+  const payoutBlockedAmount = sum(payoutRows, (r) => String(r.status).startsWith("blocked"));
+  const needsAttention = [];
+  if (byState.proof_pending_verification?.count)
+    needsAttention.push(`${byState.proof_pending_verification.count} UPI proof(s) waiting for admin verification`);
+  if (refundPendingAmount > 0)
+    needsAttention.push(`₹${refundPendingAmount} refund pending — refund to original payer and record UTR`);
+  if (payoutPendingAmount > 0)
+    needsAttention.push(`₹${payoutPendingAmount} artist payout pending manual payment`);
+  if (payoutBlockedAmount > 0)
+    needsAttention.push(`₹${payoutBlockedAmount} payout blocked (refund/cancel) — do not pay`);
+  return {
+    poolId, byState,
+    verifiedAmount: byState.verified_paid?.amount || 0,
+    proofPendingAmount: byState.proof_pending_verification?.amount || 0,
+    refundPendingAmount, refundedAmount,
+    payoutPendingAmount, payoutPaidAmount, payoutBlockedAmount,
+    simulationPaidAmount: byState.simulation_paid?.amount || 0,
+    simulationNote: "Simulation amounts are test ledger only — no real money moved.",
+    realMoneyNote: "Manual UPI only in pilot; Razorpay/SMS/WhatsApp providers OFF unless configured. Verified means admin checked the UPI/bank statement.",
+    needsAttention,
+  };
+}

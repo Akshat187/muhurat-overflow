@@ -6,6 +6,8 @@ import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, 
 import { audit, createSession } from "./auth.js";
 import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, sendOtpEmail, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
 import { SNAPSHOT_MIGRATION_PLAN, snapshotSizeInfo } from "./persistence.js";
+import { derivePaymentState, stampPaymentState, paymentReconciliation } from "./lifecycle.js";
+export { paymentReconciliation, derivePaymentState } from "./lifecycle.js";
 
 export function ensureProductionStore(store) {
   store.otps ||= new Map(); store.payments ||= []; store.payouts ||= [];
@@ -515,7 +517,10 @@ export function markManualRefundPaid(store, actor, input, now = new Date()) {
   const totalRefunded = store.refunds
     .filter((r) => r.paymentId === payment.id && ["refunded_manual", "processed"].includes(r.status))
     .reduce((sum, r) => sum + Number(r.amount || 0), 0);
+  const refundFrom = derivePaymentState(payment);
   payment.status = totalRefunded >= payment.amount ? "refunded" : "partially_refunded";
+  stampPaymentState(payment, payment.status === "refunded" ? "refunded" : "partially_refunded",
+    { from: refundFrom, reason: "manual_refund_paid", now });
   payment.refundedAt = at;
   payment.refundUtrLast4 = utr.slice(-4);
   payment.seatStatus = "refunded_manual";
@@ -664,6 +669,7 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
       provider: "manual_upi", createdAt: now.toISOString(), createdBy: actor?.id || null };
     store.payments.push(payment);
   }
+  const paymentFrom = derivePaymentState(payment);
   const cutoffAt = poolCutoffAt(pool);
   const eventAt = new Date(pool.date + "T00:00:00+05:30");
   const verificationDeadlineAt = (now < cutoffAt ? cutoffAt : eventAt).toISOString();
@@ -675,6 +681,7 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
     payeeUpiId: cfg.upiId, payeeName: cfg.payeeName, submittedAt: now.toISOString(),
     submittedBy: actor?.id || null, reviewedAt: null, reviewedBy: null, reviewNote: null,
     message: `Submitted — seat reserved pending admin verification. Exact amount ₹${share.feeShare}; reference ${paymentReference}. Seat is held until admin decision or ${verificationDeadlineAt}; after that it is released and any payment becomes refund-pending. Manual verification, not a payment gateway.` });
+  stampPaymentState(payment, "proof_pending_verification", { from: paymentFrom, reason: "manual_upi_proof_submitted", now });
   store.metrics.manualUpiSubmitted++;
   audit(store, actor, "manual_upi_proof_submitted", payment.id,
     { poolId: pool.id, vendorId: input.vendorId, amount: payment.amount, utrLast4: utr.slice(-4) });
@@ -800,6 +807,7 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
       throw err("SHARE_MISMATCH",
         "Pool share for this salon no longer matches the submitted amount; do not approve.", 409);
   }
+  const reviewFrom = derivePaymentState(payment);
   payment.reviewedAt = now.toISOString(); payment.reviewedBy = actor.id;
   payment.reviewNote = String(input.note || "").slice(0, 200);
   if (approve) {
@@ -807,6 +815,7 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
     payment.seatStatus = "verified";
     payment.paidVia = "manual_upi_admin_verified";
     payment.message = "Admin verified this UPI payment manually. Not a gateway transaction.";
+    stampPaymentState(payment, "verified_paid", { from: reviewFrom, reason: "admin_verified_manual_upi", now });
     store.metrics.manualUpiVerified++;
     if (!store.payouts.some((x) => x.paymentId === payment.id))
       store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
@@ -816,6 +825,7 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
     payment.status = "manual_upi_rejected"; payment.paidAt = null;
     payment.seatStatus = "verification_rejected_resubmit_before_cutoff";
     payment.message = "Admin could not verify this UPI proof. Check UTR/amount and resubmit; do not pay again unless admin asks.";
+    stampPaymentState(payment, "proof_rejected", { from: reviewFrom, reason: "admin_rejected_proof", now });
     store.metrics.manualUpiRejected++;
   }
   audit(store, actor, approve ? "manual_upi_verified" : "manual_upi_rejected", payment.id,
