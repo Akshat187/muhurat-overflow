@@ -914,3 +914,17 @@ details.advanced-timing>summary{cursor:pointer;font-weight:600;color:#5B0F1D;min
 .reconciliation{border:1px solid #C99A3C;border-radius:12px;padding:10px 14px;margin:10px 0;background:#FFFDF8;overflow-wrap:anywhere}
 .reconciliation h4{margin:4px 0;color:#5B0F1D}
 .reconciliation-attention{color:#7A1830;font-weight:600}
+
+/* UI polish (Steps 5-9) — classical maroon #5B0F1D / ivory #FFF8EE / gold #C99A3C */
+html,body{overflow-x:hidden}
+img,video{max-width:100%;height:auto}
+.story-photo,.dash-photo,.role-panel img{object-fit:cover}
+:focus-visible{outline:3px solid #C99A3C;outline-offset:2px}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.hint{color:#5c4a3a}
+.next-step-banner small{color:#F7EAD3}
+@media (max-width:640px){
+  .next-step-banner{padding:10px 12px}
+  .journey-steps{font-size:.92rem}
+  body{padding-bottom:env(safe-area-inset-bottom)}
+}
