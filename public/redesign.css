@@ -902,3 +902,12 @@ body.redesign-complete footer{background:linear-gradient(180deg,var(--lux-burgun
   #howSteps,#benefits{grid-template-columns:repeat(3,minmax(0,1fr))!important}
   .calc-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
 }
+
+/* Step 5 — simplified salon journey */
+.next-step-banner{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;background:#5B0F1D;color:#FFF8EE;border:1px solid #C99A3C;border-radius:14px;padding:12px 16px;margin:10px 0}
+.next-step-banner b{color:#E9C979;white-space:nowrap}
+.next-step-banner span{flex:1 1 220px;min-width:0}
+.next-step-banner small{flex-basis:100%;opacity:.85}
+.journey-steps{font-weight:600;color:#5B0F1D;background:#F7EAD3;border:1px solid #EAD9BE;border-radius:10px;padding:8px 12px;overflow-wrap:anywhere}
+details.advanced-timing{border:1px solid #EAD9BE;border-radius:12px;padding:10px 14px;margin:10px 0;background:#FFFDF8}
+details.advanced-timing>summary{cursor:pointer;font-weight:600;color:#5B0F1D;min-height:44px;display:flex;align-items:center}

@@ -3,6 +3,7 @@ import { resolveMapPoint, googlePlaceEmbedUrl, googleDirectionsEmbedUrl, googleD
 const backendLooksUnreachable = (path, status, body) =>
   [403, 404, 405, 501].includes(status) || status >= 500 ||
   (path === "/api/state" && !(body && Array.isArray(body.pools) && Array.isArray(body.vendors)));
+import { deriveSalonNextAction } from "./journey-state.js";
 import { derivePoolStage, deriveFee, deriveSalonMoney, deriveNextAppointment, deriveArtistBlocks, deriveLedger, sortedBookings, poolSourceKey } from "./classical-state.js";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -859,6 +860,15 @@ function renderDashboards(state) {
   const totalKeeps = salonPools.reduce((n, x) => {
     const row = deriveSalonMoney(x, fee).find((y) => y.vendorId === salonId);
     return n + (row?.keeps ?? row?.gross ?? 0); }, 0);
+  const nextStepEl = $("#salonNextStep");
+  if (nextStepEl) {
+    const ownVendor = vendors.find((v) => v.id === salonId);
+    const next = deriveSalonNextAction({ pool: p, salonId,
+      vendorStatus: currentUser?.role === "salon" ? (ownVendor?.status || null) : null,
+      paid: p ? myPoolPaid(p) : false });
+    nextStepEl.innerHTML = `<b>${esc(t().salonNextStepTitle)} (${next.step}/${next.totalSteps})</b><span>${esc(t().salonNextAction[next.key] || next.key)}</span><small>${esc(t().salonJourneySteps)}</small>`;
+    nextStepEl.dataset.nextAction = next.key;
+  }
   $("#salonSummary").innerHTML =
     card(activePools || (p && mine.length ? 1 : 0), "Active pools") + card(myCount, "Bookings pooled") +
     card(inr(salonPools.length ? totalKeeps : myKeeps), "Expected after artist fee (all your pools)") + card(pendingActions.length ? pendingActions.join(", ") : "None", "Pending actions");
