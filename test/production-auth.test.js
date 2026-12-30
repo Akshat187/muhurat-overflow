@@ -7,7 +7,7 @@ import { restoreStore, serializeStore } from "../src/persistence.js";
 
 const adminBody = { role: "admin", name: "Pilot Admin", email: "admin@pilot.in", phone: "9800000009", password: "admin-password-1", area: "Hyderabad" };
 const salonBody = (n) => ({ role: "salon", name: `Salon ${n} Owner`, email: `salon${n}@pilot.in`, phone: `981000000${n}`, password: "salon-password-1", area: "Banjara Hills", shopName: `Hyderabad Salon ${n}`, dayRate: 6000, proofLink: "https://www.instagram.com/example" });
-const artistBody = (n, fee = 4500) => ({ role: "artist", name: `Artist ${n}`, email: `artist${n}@pilot.in`, phone: `982000000${n}`, password: "artist-password-1", area: "Banjara Hills", shopName: `Artist ${n}`, dayRate: fee, proofLink: "https://www.instagram.com/example" });
+const artistBody = (n, fee = 4500) => ({ role: "artist", name: `Artist ${n}`, email: `artist${n}@pilot.in`, phone: `982000000${n}`, password: "artist-password-1", area: "Banjara Hills", shopName: `Artist ${n}`, dayRate: fee, proofLink: "https://www.instagram.com/example", artistProfile: { maxGuestsPerDay: 6, guestsPerHour: 1, guestMinutes: 60, bridalMinutes: 180, teamSize: 1 } });
 const auth = (account) => ({ authorization: `Bearer ${account.token}` });
 function register(api, body) {
   const r = api.handle("POST", "/api/auth/register", body);

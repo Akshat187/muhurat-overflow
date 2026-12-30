@@ -23,7 +23,7 @@ function register(api, role, n, dayRate = 6000) {
     role, name: `${role} ${n}`, email: `${role}${n}@audit.in`,
     phone: `98100000${String(n).padStart(2, "0")}`, password: "password1234",
     area: "Banjara Hills", shopName: `${role} ${n}`, dayRate,
-    proofLink: `https://www.instagram.com/audit${role}${n}`,
+    proofLink: `https://www.instagram.com/audit${role}${n}`, artistProfile: { maxGuestsPerDay: 6, guestsPerHour: 1, guestMinutes: 60, bridalMinutes: 180, teamSize: 1 },
   });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   return r;

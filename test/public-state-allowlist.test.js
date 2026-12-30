@@ -137,7 +137,7 @@ test("fail-closed defaults and participant sees fee shares, not other revenue", 
   }).body;
   const pool = seedRealPool(api, salon.user.id);
   pool.bookings.push({ vendor: "Other Salon", vendorId: "vendor-other", ownerUserId: "other-secret",
-    demo: false, slot: "13:00", startTime: "13:00", endTime: "14:00", count: 2, pricePer: 7777,
+    demo: false, slot: "13:00", startTime: "13:00", endTime: "15:00", count: 2, pricePer: 7777, durationMins: 60,
     area: "Madhapur", customerConsent: true, detail: { customerName: "Other Secret" } });
   pool.assignment.split.push({ vendor: "Other Salon", vendorId: "vendor-other", slot: "13:00", count: 2, revenue: 15554, feeShare: 1500, keeps: 14054 });
   pool.assignment.payments.push({ vendor: "Other Salon", vendorId: "vendor-other", amount: 1500, status: "PENDING_SIMULATION", simulation: true });
@@ -322,7 +322,7 @@ test("financial isolation at API level: salon own rows only, artist none, non-pa
   pool.bookings[0].routeTravelLegs = [{ fromVendorId: "vendor-real-salon", toVendorId: "vendor-other",
     distanceKm: 3.2, travelMins: 12, source: "osrm-road-no-traffic", secretLegField: "leg-secret" }];
   pool.bookings.push({ vendor: "Other Salon", vendorId: "vendor-other", ownerUserId: "other-secret",
-    demo: false, slot: "13:00", startTime: "13:00", endTime: "14:00", count: 2, pricePer: 7777,
+    demo: false, slot: "13:00", startTime: "13:00", endTime: "15:00", count: 2, pricePer: 7777, durationMins: 60,
     area: "Madhapur", customerConsent: true });
   pool.commitments.push("vendor-other");
   pool.assignment.split.push({ vendor: "Other Salon", vendorId: "vendor-other", slot: "13:00", count: 2, revenue: 15554, feeShare: 1500, keeps: 14054 });
@@ -395,7 +395,7 @@ test("mutation responses are re-serialized: bookings, pay-simulation, cancel, ve
   const pool = seedRealPool(api, salon.user.id);
   pool.bookings.push({ vendor: "Other Salon", vendorId: "vendor-other", ownerUserId: "other-secret",
     ownerCustomerId: "other-customer-secret",
-    demo: false, slot: "13:00", startTime: "13:00", endTime: "14:00", count: 2, pricePer: 7777,
+    demo: false, slot: "13:00", startTime: "13:00", endTime: "15:00", count: 2, pricePer: 7777, durationMins: 60,
     area: "Madhapur", customerConsent: true, customerConsentAt: "2098-12-02T00:00:00Z",
     customerConsentVersion: "customer-consent-v1",
     detail: { customerName: "Other Secret" } });
@@ -481,7 +481,7 @@ test("mutation responses are re-serialized: bookings, pay-simulation, cancel, ve
       ] },
     bookings: [{ vendor: "Other Salon", vendorId: "vendor-other", ownerUserId: "other-secret",
       ownerCustomerId: "other-customer-secret",
-      demo: false, slot: "13:00", startTime: "13:00", endTime: "14:00", count: 2, pricePer: 7777,
+      demo: false, slot: "13:00", startTime: "13:00", endTime: "15:00", count: 2, pricePer: 7777, durationMins: 60,
       area: "Madhapur", customerConsent: true, customerConsentAt: "2098-12-02T00:00:00Z",
       customerConsentVersion: "customer-consent-v1",
       detail: { customerName: "Other Secret" } }] };
@@ -544,6 +544,7 @@ test("mutation responses are re-serialized: bookings, pay-simulation, cancel, ve
     role: "artist", name: "Real Artist", email: "mut-artist@test.in", phone: "9811111123",
     area: "Madhapur", password: "password1234",
     shopName: "Real Artist", proofLink: "https://instagram.com/realartist6", dayRate: 4500,
+    artistProfile: { maxGuestsPerDay: 6, guestsPerHour: 1, guestMinutes: 60, bridalMinutes: 180, teamSize: 1 },
   }).body;
   pool.status = "assigned";
   pool.assignment.status = "awaiting_accept";

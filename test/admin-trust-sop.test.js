@@ -89,7 +89,7 @@ test("same person cannot be salon + artist in same pool (owner/phone/proof)", ()
   const store = createStore();
   const mk = (id, type, ownerUserId, phone, proofLink, dayRate = 4500) =>
     store.vendors.set(id, { id, shopName: id, ownerName: "X", area: "Banjara Hills", phone,
-      type, workType: "party-makeup", dayRate, proofLink, status: "approved", demo: false, ownerUserId });
+      type, workType: "party-makeup", dayRate, proofLink, status: "approved", demo: false, ownerUserId, artistProfile: { maxGuestsPerDay: 6, guestsPerHour: 1, guestMinutes: 60, bridalMinutes: 180, teamSize: 1 } });
   mk("salon-1", "salon", "user-1", "9811111115", "https://example.com/glowsalon");
   mk("artist-self", "artist", "user-1", "9811111116", "https://example.com/other");
   mk("artist-phone", "artist", "user-2", "9811111115", "https://example.com/other2");
@@ -100,7 +100,7 @@ test("same person cannot be salon + artist in same pool (owner/phone/proof)", ()
     store.availability[u]["2026-12-25"] = ["10:00", "13:00", "16:00"];
   const pool = { id: "p1", date: "2026-12-25", area: "Banjara Hills", category: "party-makeup",
     status: "assigned", bookings: [{ vendor: "salon-1", vendorId: "salon-1", ownerUserId: "user-1",
-      slot: "10:00", count: 2, pricePer: 5000 }] };
+      slot: "10:00", count: 2, pricePer: 5000, durationMins: 60 }] };
   store.pools.set(pool.id, pool);
   assert.deepEqual(eligibleArtists(store, pool).map((x) => x.id), ["user-4"]);
 });

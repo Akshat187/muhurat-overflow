@@ -133,3 +133,112 @@ test("route defect does not silently filter every artist as ineligible", () => {
   assert.ok(validateRouteCapacity({ bookings: pool.bookings, legs: routeLegs(pool.bookings) })
     .errors.some((e) => e.code === "ROUTE_OVERLAP"));
 });
+
+import { addBooking, respondAssignment, approveRevisedFee, seedDemoVendors } from "../src/rules.js";
+const fullProfile = { maxGuestsPerDay: 6, guestsPerHour: 1, guestMinutes: 60, bridalMinutes: 180, workingHoursPerDay: 10, teamSize: 1 };
+
+test("fail closed: undeclared/partial/invalid capacity blocks invite and confirm", () => {
+  const base = { bookings: route, legs: routeLegs(route), ...cfg, maxSalons: 3 };
+  for (const stage of ["invite", "confirm"]) {
+    assert.ok(validateRouteCapacity({ ...base, stage }).errors
+      .some((e) => e.code === "CAPACITY_UNDECLARED"), stage);
+    assert.ok(validateRouteCapacity({ ...base, stage, artistProfile: { maxGuestsPerDay: 6 } }).errors
+      .some((e) => e.code === "CAPACITY_PARTIALLY_DECLARED"), stage);
+  }
+  for (const bad of [{ ...fullProfile, maxGuestsPerDay: 0 }, { ...fullProfile, teamSize: 1.5 },
+                     { ...fullProfile, guestsPerHour: "fast" }, { ...fullProfile, workingHoursPerDay: 99 }])
+    assert.ok(validateRouteCapacity({ ...base, artistProfile: bad }).errors
+      .some((e) => e.code === "CAPACITY_PROFILE_INVALID"), JSON.stringify(bad));
+  // Core three declared (working hours not collected by older form) passes.
+  const { workingHoursPerDay, ...core } = fullProfile;
+  assert.equal(validateRouteCapacity({ ...base, stage: "confirm", artistProfile: core }).ok, true);
+});
+
+test("fail closed duration: missing/out-of-range/past-midnight never defaults to 60", () => {
+  for (const bad of [{ vendor: "A", slot: "10:00", count: 2 },
+                     { vendor: "A", slot: "10:00", count: 2, durationMins: null },
+                     { vendor: "A", slot: "10:00", count: 2, durationMins: 10 },
+                     { vendor: "A", slot: "10:00", count: 2, durationMins: 181 },
+                     { vendor: "A", slot: "22:00", count: 2, durationMins: 90 }]) {
+    const r = validateRouteCapacity({ bookings: [bad], legs: [] });
+    assert.equal(r.ok, false, JSON.stringify(bad));
+    assert.ok(r.errors.some((e) => e.code === "INVALID_BOOKING"));
+  }
+  const leg = validateRouteCapacity({ bookings: route,
+    legs: [{ fromVendor: "A", toVendor: "B", travelMins: -5, bufferMins: 15, slackMins: 10 }] });
+  assert.ok(leg.errors.some((e) => e.code === "ROUTE_LEG_INVALID"));
+});
+
+test("bridal booking needs declared bridal minutes and enough duration", () => {
+  const bridal = [{ ...stop("A", "10:00", 1, 60), detail: { serviceType: "bridal" } }];
+  const noBridal = { ...fullProfile }; delete noBridal.bridalMinutes;
+  assert.ok(validateRouteCapacity({ bookings: bridal, legs: [], stage: "confirm",
+    artistProfile: noBridal, ...cfg, maxSalons: 3 }).errors
+    .some((e) => e.code === "BRIDAL_CAPACITY_UNDECLARED"));
+  assert.ok(validateRouteCapacity({ bookings: bridal, legs: [], stage: "confirm",
+    artistProfile: fullProfile, ...cfg, maxSalons: 3 }).errors
+    .some((e) => e.code === "ARTIST_BRIDAL_TIME_TOO_SHORT"));
+  const okBridal = [{ ...stop("A", "10:00", 1, 180), bridalCount: 1 }];
+  assert.equal(validateRouteCapacity({ bookings: okBridal, legs: [], stage: "confirm",
+    artistProfile: fullProfile, ...cfg, maxSalons: 3 }).ok, true);
+  assert.equal(validateRouteCapacity({ bookings: [{ ...stop("A", "10:00", 1, 180), bridalCount: 2 }],
+    legs: [] }).ok, false);
+});
+
+test("cross-pool committed bookings count toward artist capacity and overlap", () => {
+  const other = [stop("X", "10:00", 2), stop("Y", "13:00", 2)];
+  const r = validateRouteCapacity({ bookings: route, legs: routeLegs(route),
+    otherBookings: other, artistProfile: fullProfile, ...cfg, maxSalons: 3 });
+  assert.equal(r.metrics.poolGuests, 6);
+  assert.equal(r.metrics.otherGuests, 4);
+  assert.ok(r.errors.some((e) => e.code === "ARTIST_CAPACITY_EXCEEDED"));
+  assert.ok(r.errors.some((e) => e.code === "ROUTE_OVERLAP"));
+  // Pool cap itself is not inflated by other pools.
+  assert.ok(!r.errors.some((e) => e.code === "OVER_THRESHOLD"));
+});
+
+test("fee approval revalidates capacity and split before recording approval", () => {
+  const s = createStore(); seedDemoVendors(s);
+  const base = { date: "2026-12-25", area: "Sector 12", category: "party-makeup",
+    count: 2, pricePer: 5000, _today: "2026-12-20" };
+  for (const [vendorId, slot] of [["demo-salon-a", "10:00"], ["demo-salon-b", "13:00"], ["demo-salon-c", "16:00"]])
+    addBooking(s, { ...base, vendorId, slot });
+  const pool = [...s.pools.values()][0];
+  respondAssignment(s, pool.id, "priya", false); // backup Neha, higher fee
+  respondAssignment(s, pool.id, "neha", true);
+  assert.equal(pool.assignment.status, "accepted_pending_fee_approval");
+  // Split tampered after accept: approval must not confirm on stale split.
+  const origSplit = pool.assignment.split;
+  pool.assignment.split = origSplit.map((x, i) => i === 0 ? { ...x, feeShare: x.feeShare + 100 } : x);
+  assert.throws(() => approveRevisedFee(s, pool.id), (e) => e.code === "FEE_SPLIT_INVALID");
+  assert.equal(pool.assignment.feeApproval.approved, false);
+  assert.equal(pool.status, "assigned");
+  pool.assignment.split = origSplit;
+  approveRevisedFee(s, pool.id);
+  assert.equal(pool.status, "confirmed");
+});
+
+test("concurrency: last seats, double accept and fee approval settle exactly once", async () => {
+  const s = createStore(); seedDemoVendors(s);
+  const base = { date: "2026-12-25", area: "Sector 12", category: "party-makeup",
+    count: 2, pricePer: 5000, _today: "2026-12-20" };
+  addBooking(s, { ...base, vendorId: "demo-salon-a", slot: "10:00" });
+  addBooking(s, { ...base, vendorId: "demo-salon-b", slot: "13:00" });
+  // Two concurrent attempts for the final slot: exactly one lands, 6/6 once.
+  const attempts = await Promise.allSettled([
+    Promise.resolve().then(() => addBooking(s, { ...base, vendorId: "demo-salon-c", slot: "16:00" }, "race-1")),
+    Promise.resolve().then(() => addBooking(s, { ...base, vendorId: "demo-salon-c", slot: "16:00" }, "race-2")),
+  ]);
+  assert.equal(attempts.filter((a) => a.status === "fulfilled").length, 1);
+  const pool = [...s.pools.values()][0];
+  assert.equal(pool.bookings.reduce((n, b) => n + b.count, 0), 6);
+  assert.equal(pool.triggerCount, 1);
+  // Concurrent duplicate accepts are idempotent: one confirmation.
+  const accepts = await Promise.allSettled([
+    Promise.resolve().then(() => respondAssignment(s, pool.id, "priya", true)),
+    Promise.resolve().then(() => respondAssignment(s, pool.id, "priya", true)),
+  ]);
+  assert.ok(accepts.every((a) => a.status === "fulfilled"));
+  assert.equal(pool.status, "confirmed");
+  assert.equal(s.trace.filter((t) => t.event === "assignment_confirmed").length, 1);
+});
