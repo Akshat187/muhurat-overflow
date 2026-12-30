@@ -177,14 +177,17 @@ export function validateRouteCapacity({
       const pace = 60 * teamSize / duration;
       if (perHour !== null && pace > perHour)
         err("ARTIST_RATE_EXCEEDED", `Booking pace ${Math.round(pace * 10) / 10} guests/hour at ${b.vendor} exceeds artist declared ${perHour} guests/hour (team ${teamSize})`);
-      if (b.bridalCount > 0) {
+      if (b.bridalCount > 0 && bridalMinutes !== null && duration < bridalMinutes)
         // One bride's elapsed time is not shortened by team size.
-        if (bridalMinutes !== null && duration < bridalMinutes)
-          err("ARTIST_BRIDAL_TIME_TOO_SHORT", `Duration ${duration} min at ${b.vendor} is below artist declared ${bridalMinutes} min for one bridal look`);
-      } else if (guestMinutes !== null && duration * teamSize < guestMinutes)
+        err("ARTIST_BRIDAL_TIME_TOO_SHORT", `Duration ${duration} min at ${b.vendor} is below artist declared ${bridalMinutes} min for one bridal look`);
+      // Mixed stop: non-bridal guests still need their declared guest time;
+      // a bridal guest in the same stop must not mask guest workload.
+      if (b.count - b.bridalCount > 0 && guestMinutes !== null && duration * teamSize < guestMinutes)
         err("ARTIST_GUEST_TIME_TOO_SHORT", `Duration ${duration} min/guest at ${b.vendor} is below artist declared ${guestMinutes} min/guest (team ${teamSize})`);
     }
   }
   return { ok: errors.length === 0, errors, warnings,
-    metrics: { totalGuests, poolGuests, otherGuests, salonCount, stopCount: stops.length, totalWorkMins, totalTravelMins, spanMins } };
+    metrics: { totalGuests, poolGuests, otherGuests, salonCount, stopCount: stops.length, totalWorkMins, totalTravelMins, spanMins,
+      bridalGuests: allStops.reduce((s, b) => s + b.bridalCount, 0),
+      bridalWorkMins: allStops.reduce((s, b) => s + b.bridalCount * (Number.isFinite(b.durationMins) ? b.durationMins : 0), 0) } };
 }

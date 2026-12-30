@@ -242,3 +242,81 @@ test("concurrency: last seats, double accept and fee approval settle exactly onc
   assert.equal(pool.status, "confirmed");
   assert.equal(s.trace.filter((t) => t.event === "assignment_confirmed").length, 1);
 });
+
+test("bridal workload survives booking storage; invalid bridal count rejected", () => {
+  const s = createStore(); seedDemoVendors(s);
+  addBooking(s, { vendorId: "demo-salon-a", date: "2026-12-25", area: "Sector 12",
+    category: "party-makeup", slot: "10:00", count: 1, pricePer: 5000,
+    durationMins: 180, bridalCount: 1, _today: "2026-12-20" });
+  const stored = [...s.pools.values()][0].bookings[0];
+  assert.equal(stored.detail.bridalCount, 1);
+  const r = validateRouteCapacity({ bookings: [stored], legs: [], stage: "confirm",
+    artistProfile: { ...fullProfile, bridalMinutes: 240 }, ...cfg, maxSalons: 3 });
+  assert.equal(r.metrics.bridalGuests, 1);
+  assert.equal(r.metrics.bridalWorkMins, 180);
+  assert.ok(r.errors.some((e) => e.code === "ARTIST_BRIDAL_TIME_TOO_SHORT"));
+  assert.throws(() => addBooking(s, { vendorId: "demo-salon-b", date: "2026-12-25",
+    area: "Sector 12", category: "party-makeup", slot: "13:00", count: 1,
+    pricePer: 5000, bridalCount: 2, _today: "2026-12-20" }),
+    (e) => e.code === "BAD_BRIDAL_COUNT");
+  // Mixed bridal+guest stop: guest segment still checked.
+  const mixed = [{ ...stop("A", "10:00", 2, 30), bridalCount: 1 }];
+  const mr = validateRouteCapacity({ bookings: mixed, legs: [], stage: "confirm",
+    artistProfile: fullProfile, ...cfg, maxSalons: 3 });
+  assert.ok(mr.errors.some((e) => e.code === "ARTIST_BRIDAL_TIME_TOO_SHORT"));
+  assert.ok(mr.errors.some((e) => e.code === "ARTIST_GUEST_TIME_TOO_SHORT"));
+});
+
+test("cross-pool travel between pools blocks confirmation", () => {
+  const poolStop = [stop("A", "10:00", 1, 60)];
+  const farOther = [{ ...stop("X", "11:30", 1, 60), lat: 17.95, lng: 78.95 }];
+  assert.throws(() => assertRouteCapacity(poolStop, { stage: "confirm",
+    cfg, artistProfile: fullProfile, otherBookings: farOther }),
+    (e) => ["ROUTE_TOO_TIGHT", "ROUTE_PROVISIONAL_TOO_TIGHT"].includes(e.code));
+  // Same stop nearby with enough gap passes the travel gate.
+  const nearOther = [stop("X", "13:00", 1, 60)];
+  assert.equal(assertRouteCapacity(poolStop, { stage: "confirm",
+    cfg, artistProfile: fullProfile, otherBookings: nearOther }).ok, true);
+});
+
+test("two-pool concurrency: same artist accepts two pools, exactly one confirms", async () => {
+  const { createApi, DEMO_DATE } = await import("../src/api.js");
+  const { createHandler } = await import("../src/lambda.js");
+  const { commitShare } = await import("../src/rules.js");
+  const api = createApi();
+  const pool1 = `${DEMO_DATE}|sector 12|party-makeup`;
+  commitShare(api.store, pool1, "demo-salon-a", { customerConsent: true });
+  addBooking(api.store, { vendorId: "demo-salon-c", vendor: "Salon C (demo)",
+    date: DEMO_DATE, area: "Sector 12", category: "party-makeup",
+    slot: "16:00", count: 2, pricePer: 5000 }, "two-pool-c");
+  for (const [vendorId, slot] of [["demo-salon-a", "10:00"], ["demo-salon-b", "13:00"], ["demo-salon-c", "16:00"]])
+    addBooking(api.store, { vendorId, date: DEMO_DATE, area: "Madhapur",
+      category: "party-makeup", slot, count: 2, pricePer: 5000 }, `two-pool2-${slot}`);
+  const pool2 = `${DEMO_DATE}|madhapur|party-makeup`;
+  assert.equal(api.store.pools.get(pool1).assignment.artist.id, "priya");
+  assert.equal(api.store.pools.get(pool2).assignment.artist.id, "priya");
+  let saved = { payload: api.snapshot(), version: 1 };
+  const persistence = {
+    async load() { return saved; },
+    async save(payload, expected) {
+      if (expected !== saved.version) {
+        const e = new Error("conditional"); e.name = "ConditionalCheckFailedException"; throw e;
+      }
+      saved = { payload, version: saved.version + 1 };
+    },
+  };
+  const accept = (handler, poolId) => handler({
+    rawPath: "/api/accept",
+    requestContext: { http: { method: "POST", sourceIp: "127.0.0.1" } },
+    headers: {}, body: JSON.stringify({ poolId, artistId: "priya" }),
+  }).then((r) => ({ status: r.statusCode, body: JSON.parse(r.body) }));
+  const results = await Promise.all([
+    accept(createHandler({ persistence, invokeBedrock: null, env: {} }), pool1),
+    accept(createHandler({ persistence, invokeBedrock: null, env: {} }), pool2),
+  ]);
+  assert.equal(results.filter((r) => r.status === 200).length, 1);
+  assert.equal(results.find((r) => r.status !== 200).body.error, "ARTIST_DOUBLE_BOOKED");
+  const pools = new Map(JSON.parse(saved.payload).pools);
+  const confirmed = [pool1, pool2].filter((id) => pools.get(id).status === "confirmed");
+  assert.equal(confirmed.length, 1);
+});

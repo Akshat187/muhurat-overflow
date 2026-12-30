@@ -345,6 +345,10 @@ export function validateBooking(b, today = new Date().toISOString().slice(0, 10)
   if (!Number.isInteger(b.count) || b.count < 1 || b.count > cfg.slotCapacity)
     throw new RuleError("BAD_COUNT", `Count must be 1–${cfg.slotCapacity} per slot`);
   if (!(b.pricePer > 0) || b.pricePer > 100000) throw new RuleError("BAD_PRICE", "Price per booking must be positive");
+  const bridalRaw = b.bridalCount ?? b.detail?.bridalCount;
+  if (bridalRaw !== undefined && bridalRaw !== null &&
+      (!Number.isInteger(Number(bridalRaw)) || Number(bridalRaw) < 0 || Number(bridalRaw) > b.count))
+    throw new RuleError("BAD_BRIDAL_COUNT", "Bridal count must be a whole number between 0 and the booking count");
   if (b.durationMins !== undefined && (!Number.isFinite(Number(b.durationMins)) || Number(b.durationMins) < 15 || Number(b.durationMins) > 180))
     throw new RuleError("BAD_DURATION", "Makeup duration must be 15–180 minutes per booking");
   // travelMins from a client is IGNORED: travel is calculated automatically
@@ -500,7 +504,10 @@ export function assertRouteFeasible(bookings, { stage = "booking" } = {}) {
 // first validator error with its stable code; returns the full report
 // (metrics + warnings) when feasible.
 export function assertRouteCapacity(bookings, { artistProfile = null, stage = "booking", cfg = null, otherBookings = [] } = {}) {
-  const report = validateRouteCapacity({ bookings, legs: routeLegs(bookings), artistProfile, stage, otherBookings,
+  // Cross-pool travel: legs are computed over this pool + the artist's
+  // other committed stops together, so travel between pools (not only
+  // within this pool) can block an impossible confirmation.
+  const report = validateRouteCapacity({ bookings, legs: routeLegs([...bookings, ...otherBookings]), artistProfile, stage, otherBookings,
     threshold: cfg?.threshold ?? null, slotCapacity: cfg?.slotCapacity ?? null, maxSalons: MAX_SALONS_PER_POOL });
   if (!report.ok) throw new RuleError(report.errors[0].code, report.errors[0].message);
   return report;
@@ -510,6 +517,8 @@ const bookingFingerprint = (b) => JSON.stringify({
   category: b.category, slot: b.slot, count: b.count, pricePer: b.pricePer,
   durationMins: Number(b.durationMins || 60), startTime:b.startTime||b.slot, bufferMins:Number(b.bufferMins??15), lat:b.lat??null,lng:b.lng??null,
   customerConsent: b.customerConsent === true,
+  bridalCount: b.bridalCount ?? b.detail?.bridalCount ?? null,
+  serviceType: b.serviceType ?? b.detail?.serviceType ?? null,
 });
 export function addBooking(store, b, idempotencyKey) {
   const fingerprint = bookingFingerprint(b);
@@ -649,7 +658,7 @@ export function eligibleArtists(store, pool, rejectedBy = []) {
     const last = k.split("/").pop();
     return k.includes("/") && last.length >= 3 && !["example", "yourshop", "your-shop", "shop", "salon", "artist"].includes(last) ? k : null; };
   const poolProofs = new Set(poolSalons.map((x) => specificProof(x.proofLink)).filter(Boolean));
-  const poolRouteLegs = routeLegs(pool.bookings);
+  const poolRouteLegs = routeLegs(pool.bookings); // per-artist legs below add cross-pool stops
   return [...store.vendors.values()]
     .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId && !rejectedBy.includes(v.ownerUserId))
     // Admin trust SOP: same person cannot be salon + artist in same pool
@@ -671,13 +680,21 @@ export function eligibleArtists(store, pool, rejectedBy = []) {
     // Only artist-capacity errors filter an artist — a route defect
     // (overlap/unknown location/pool cap) must surface as itself at
     // booking/confirm, not silently as "no eligible artist".
-    .filter((v) => !validateRouteCapacity({ bookings: pool.bookings, legs: poolRouteLegs,
-      artistProfile: v.artistProfile, stage: "invite",
-      otherBookings: otherCommittedBookings(store, pool, v.ownerUserId),
-      threshold: CATEGORIES[pool.category]?.threshold ?? null,
-      slotCapacity: CATEGORIES[pool.category]?.slotCapacity ?? null,
-      maxSalons: MAX_SALONS_PER_POOL }).errors
-      .some((e) => ARTIST_CAPACITY_ERROR_CODES.has(e.code)))
+    .filter((v) => {
+      const other = otherCommittedBookings(store, pool, v.ownerUserId);
+      return !validateRouteCapacity({ bookings: pool.bookings,
+        legs: other.length ? routeLegs([...pool.bookings, ...other]) : poolRouteLegs,
+        artistProfile: v.artistProfile, stage: "invite", otherBookings: other,
+        threshold: CATEGORIES[pool.category]?.threshold ?? null,
+        slotCapacity: CATEGORIES[pool.category]?.slotCapacity ?? null,
+        maxSalons: MAX_SALONS_PER_POOL }).errors
+        // Cross-pool travel/overlap is artist-specific (their committed
+        // route), so it filters this artist; a defect inside this pool
+        // alone still surfaces as itself, not as "no eligible artist".
+        .some((e) => ARTIST_CAPACITY_ERROR_CODES.has(e.code) ||
+          (other.length > 0 && ["ROUTE_TOO_TIGHT", "ROUTE_PROVISIONAL_TOO_TIGHT",
+            "ROUTE_LOCATION_UNKNOWN", "ROUTE_OVERLAP"].includes(e.code)));
+    })
     .sort((a, b) => a.dayRate - b.dayRate || a.shopName.localeCompare(b.shopName))
     .map((v) => ({ id: v.ownerUserId, userId: v.ownerUserId, vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate }));
 }

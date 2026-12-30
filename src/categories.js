@@ -26,7 +26,12 @@ export function assertCategoryLive(id, RuleError) {
 export const typedBooking = (b={}) => ({
   categoryId: b.categoryId || b.category || "party-makeup",
   schemaVersion: b.schemaVersion || 1,
-  detail: (b.detail && typeof b.detail==="object" && !Array.isArray(b.detail)) ? b.detail : {},
+  // Bridal workload must survive storage: top-level bridalCount/serviceType
+  // are folded into detail so cross-pool capacity checks still see them.
+  detail: { ...((b.detail && typeof b.detail==="object" && !Array.isArray(b.detail)) ? b.detail : {}),
+    ...(b.bridalCount !== undefined ? { bridalCount: b.bridalCount } : {}),
+    ...(b.serviceType !== undefined ? { serviceType: b.serviceType } : {}),
+    ...(b.bridal !== undefined ? { bridal: b.bridal } : {}) },
   eventId: b.eventId ?? null, ownerCustomerId: b.ownerCustomerId ?? null,
 });
 export const vendorCategories = (v={}) =>
