@@ -365,3 +365,26 @@ test("totalWorkMins includes bridal workload, not just allocated duration", () =
   assert.equal(validateRouteCapacity({ bookings: bridal, legs: [] })
     .metrics.totalWorkMins, 60);
 });
+
+test("bridal working hours: exactly at declared window passes", () => {
+  // 1 bride, allocated 180 = declared bridal 180, window exactly 3h:
+  // boundary is allowed (exceeded only when strictly greater).
+  const bridal = [{ ...stop("A", "10:00", 1, 180), bridalCount: 1 }];
+  const r = validateRouteCapacity({ bookings: bridal, legs: [], stage: "confirm",
+    artistProfile: { ...fullProfile, workingHoursPerDay: 3 }, ...cfg, maxSalons: 3 });
+  assert.equal(r.metrics.totalWorkMins, 180);
+  assert.equal(r.errors.some((e) => e.code === "ARTIST_WORKING_HOURS_EXCEEDED"), false);
+  assert.equal(r.ok, true, JSON.stringify(r.errors));
+});
+
+test("bridal working hours: travel+buffer on top of bridal work exceeds window", () => {
+  // Same bride fits 3h alone, but 30 travel + 10 buffer makes
+  // work+travel 220 > 180 window — bridal work must not hide travel.
+  const bridal = [{ ...stop("A", "10:00", 1, 180), bridalCount: 1 }];
+  const legs = [{ fromVendor: "A", toVendor: "B", travelMins: 30, bufferMins: 10, slackMins: 20 }];
+  const r = validateRouteCapacity({ bookings: bridal, legs, stage: "confirm",
+    artistProfile: { ...fullProfile, workingHoursPerDay: 3 }, ...cfg, maxSalons: 3 });
+  assert.equal(r.metrics.totalWorkMins, 180);
+  assert.equal(r.metrics.totalTravelMins, 40);
+  assert.ok(r.errors.some((e) => e.code === "ARTIST_WORKING_HOURS_EXCEEDED"));
+});
