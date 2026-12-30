@@ -89,20 +89,14 @@ function syncTopBanner() {
   const short = document.querySelector(".demo-banner .banner-short");
   const offline = backendStatus === "offline" || offlineDemo;
   const checking = backendStatus === "checking" && !offline;
-  if (full) full.textContent = offline
-    ? (lang === "hi"
-      ? "डेमो मोड (ऑफ़लाइन / बैकएंड उपलब्ध नहीं) · केवल नमूना डेटा · OTP और असली भुगतान बंद"
-      : "Demo mode (offline / backend unreachable) · sample data only · OTP and real payments disabled")
-    : checking
-      ? (lang === "hi"
-        ? "सुपरवाइज़्ड पायलट · बैकएंड स्थिति जाँची जा रही है · डेमो डेटा लेबल्ड"
-        : "Supervised pilot-ready workflow · checking backend status · demo data labelled · OTP and real payments disabled until owner setup")
-      : (t().demoBanner || "");
-  if (short) short.textContent = offline
-    ? (lang === "hi" ? "डेमो मोड (ऑफ़लाइन) · केवल नमूना डेटा" : "Demo mode (offline) · sample data only")
-    : checking
-      ? (lang === "hi" ? "पायलट · बैकएंड जाँच रहे हैं" : "Supervised pilot · checking backend · demo labelled")
-      : (t().demoBannerShort || "");
+  // Step 4: banner states only what is known right now. It must not claim
+  // OTP/payment availability statically; provider status (from the API)
+  // is the source for that, and a demo session on a connected backend is
+  // still sample data, not a real account.
+  const key = offline ? "bannerOffline" : checking ? "bannerChecking"
+    : currentUser ? "bannerRealLive" : demoRole ? "bannerDemoLive" : "demoBanner";
+  if (full) full.textContent = t()[key] || "";
+  if (short) short.textContent = t()[key + "Short"] || t().demoBannerShort || "";
 }
 function setOfflineDemo(on) {
   offlineDemo = Boolean(on);
@@ -1134,14 +1128,15 @@ function render(state) {
     : `<li>${esc(t().noEvents)}</li>`;
   const authPool = $("#authLivePool");
   if (authPool) { const lp = state.pools.find((x) => x.status === "open") || state.pools[0] || null;
-    authPool.textContent = lp ? t().classicalLivePool(lp.counter, lp.threshold, Math.max(0, lp.threshold - lp.counter)) + ` · ${lp.area} · ${fmtDate(lp.date)}` : t().poolEmpty; }
+    authPool.textContent = lp ? t().classicalLivePool(lp.counter, lp.threshold, Math.max(0, lp.threshold - lp.counter)) + (lp.demo ? ` · ${t().poolDemoLabel}` : "") + ` · ${lp.area} · ${fmtDate(lp.date)}` : t().poolEmpty; }
   renderOtpVisibility(state);
   renderVendors(state.vendors || []);
   renderDashboards(state);
   restoreDraft(false);
   if (typeof updateRoutePreview === "function") updateRoutePreview();
+  const poolSource = $("#poolSourceLabel"); if (poolSource) poolSource.textContent = pool?.demo || !currentUser ? t().poolSourceDemo : t().poolSourceReal;
   const poolTitle = $("#poolTitle");
-  if (poolTitle) poolTitle.textContent = pool ? t().ticketTitle(fmtDate(pool.date), pool.area) : t().ticketTitle(fmtDate(state.demoDate), "Sector 12");
+  if (poolTitle) poolTitle.textContent = (pool ? t().ticketTitle(fmtDate(pool.date), pool.area) : t().ticketTitle(fmtDate(state.demoDate), "Sector 12")) + (pool?.demo ? ` · ${t().poolDemoLabel}` : "");
   if (!pool) {
     $("#seatStamp").textContent = t().seatsLeft(6);
     $("#seats").innerHTML = ["A", "B", "C"].flatMap((L) => [1, 2].map((n) => `<div class="seat empty">${L}·${n}</div>`)).join("");
@@ -1672,6 +1667,7 @@ $("#registerForm").onsubmit = async (e) => {
 };
 
 function renderDemoBanner() {
+  if (typeof syncTopBanner === "function") syncTopBanner();
   document.body.dataset.authState = currentUser ? "real" : demoRole ? "demo" : "logged-out";
   document.body.dataset.role = currentUser?.role || demoRole || "";
   const b = $("#demoAccountBanner"); if (!b) return;

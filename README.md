@@ -1,11 +1,11 @@
 # Muhurat Overflow
 
-**Extra bookings on a peak wedding date? Pool them with nearby salons and share one verified makeup artist for the day.**
+**Extra bookings on a peak wedding date? Pool them with nearby salons and share one admin-approved makeup artist for the day.**
 
-🌐 **Live:** https://muhurat.amplify.app/
+🌐 **Pilot site:** https://muhurat.amplify.app/
 📺 **Demo video:** https://youtu.be/8Mu2rmVKx-0
 🧪 Tests: run `npm test` (count changes as coverage grows)
-📍 **Status:** Supervised pilot-ready — Hyderabad pilot, not general production yet
+📍 **Status:** Supervised Hyderabad pilot (limited, approval-based) — not open production. Sample/demo data is labelled; OTP/manual-UPI availability follows current provider status.
 
 ![Muhurat Overflow](public/assets/bride-hero.webp)
 
@@ -41,7 +41,7 @@ Three nearby salons pool their extra bookings into one full-day route for one ar
 |-----|---------|
 | **Salon** | Don't say no to extra customers on peak dates. Earn from bookings you would have lost, and pay only your share of one artist's day fee — not a full-day artist alone. |
 | **Makeup artist** | One planned full-day route with a fixed, transparent day fee. No chasing 3 small jobs, no last-minute travel confusion. |
-| **Customer** | Your booking stays with your salon. A verified artist comes to the salon at your booked time. |
+| **Customer** | Your booking stays with your salon. An admin-approved artist comes to the salon at your booked time. |
 | **Admin** | One place to verify salons/artists, watch pools fill, verify payments and track payouts with proof. |
 
 Simple example: 3 salons each have 2 extra bookings. Alone, no artist comes for 2 clients. Together they make 6 bookings, one artist accepts the full day, and each salon pays only ₹1,500 of the ₹4,500 example fee.
@@ -49,7 +49,7 @@ Simple example: 3 salons each have 2 extra bookings. Alone, no artist comes for 
 ## How to use it — step by step
 
 ### Salon owner
-1. Open the live site and tap **Join free / Register** → choose **Salon**.
+1. Open the pilot site and tap **Join free / Register** → choose **Salon**.
 2. Fill shop name, area, mobile and a proof link (Google Maps or Instagram). Your account starts as **Pending**.
 3. Admin calls you, checks the proof, and approves you. You get a **Verified (manual pilot)** badge.
 4. Add your extra bookings: date, start time, how many clients, price. Tick customer consent.
@@ -94,7 +94,7 @@ next start  ≥  previous end  +  travel time  +  safety buffer
 
 ### For salons
 - Register, get verified (manual pilot check), add extra bookings with customer consent
-- Live pool counter (e.g. 4/6), shareable pool link for nearby salons
+- Pool counter (e.g. 4/6; demo pools labelled), shareable pool link for nearby salons
 - Agenda dashboard: bookings, next appointment, projected share, pending actions
 - Find salons by area / date / budget, shortlist and compare
 - Payment tracking with clear status at every step
@@ -190,7 +190,7 @@ No dependencies to install (Node.js 22, zero-dependency app).
 - Live storage: DynamoDB `MuhuratOverflow` (Sydney, on-demand), entity mode,
   GSI1-GSI5 + TTL live, gen-v2 manifest checksum (canonical sorted-key;
   fixed 21 Dec 2026, GitHub main `caf3cf88`).
-- Categories: Party Makeup live (POOL); Mehndi `live:false, placeholder:true`
+- Categories: Party Makeup pooling in supervised pilot (POOL); Mehndi `live:false, placeholder:true`
   Coming next / Join waitlist; Photographer/DJ/Tent/Caterer/Pandit Ji/Band
   WAITLIST only. No fake prices/ratings/Book Now for unlaunched categories.
 - Task 6 real AWS DynamoDB concurrency gate: **PASS** (temporary Lambda +
@@ -206,13 +206,13 @@ No dependencies to install (Node.js 22, zero-dependency app).
 
 ## Pilot status and limits
 
-**Supervised pilot-ready.** The full workflow works end-to-end with manual supervision:
+**Supervised pilot, not open production.** The workflow is exercised end-to-end only with manual supervision:
 register → verify → pool → artist route → manual UPI → payout.
 
 Still pending before general production:
 
-- Owner keys: email OTP sender (Brevo), SMS provider, Razorpay merchant/KYC
-  (manual UPI is configured; admin verifies UTR against bank statement)
+- Provider status decides OTP/manual-UPI availability (do not assume from
+  docs); Razorpay merchant/KYC pending, gateway payment off
 - WhatsApp Business (BSP) auto-send approval
 - Real Mehndi artist data (Task 8 policies approved; Task 6 PASS)
 - Live-traffic travel times (current estimates are road-route only)

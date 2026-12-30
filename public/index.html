@@ -19,7 +19,7 @@
 <div id="appSkeleton" class="app-skeleton" aria-hidden="true"><div class="sk-hero"><i></i><i></i><i></i></div><div class="sk-grid"><i></i><i></i><i></i><i></i></div></div>
 <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 <header>
-  <p class="demo-banner" role="status"><span class="banner-full" data-i18n="demoBanner">Supervised pilot-ready workflow · checking backend status · demo data labelled · OTP and real payments disabled until owner setup</span><span class="banner-short" data-i18n="demoBannerShort">Supervised pilot · checking backend · demo labelled</span></p>
+  <p class="demo-banner" role="status"><span class="banner-full" data-i18n="demoBanner">Supervised Hyderabad pilot (limited, approval-based) · checking backend status · sample/demo data is labelled</span><span class="banner-short" data-i18n="demoBannerShort">Supervised pilot · checking backend · demo labelled</span></p>
   <p class="offline-banner" id="offlineBanner" role="alert" hidden><span data-i18n="offlineBanner"></span> <button type="button" id="retryBtn" data-i18n="retry"></button></p>
   <p class="demo-account-banner" id="demoAccountBanner" role="status" hidden><span id="demoAccountText"></span> <button type="button" id="exitDemoBtn" data-i18n="exitDemo"></button> <button type="button" id="demoRegisterBtn" class="primary" data-i18n="registerRealAccount"></button></p>
   <div class="topbar">
@@ -45,7 +45,7 @@
   </div>
   <nav class="subnav" aria-label="Sections"><span class="nav-group-label">Pooling</span>
     <button type="button" data-judge-demo data-i18n="judgeDemo">Judge demo</button>
-    <button type="button" data-view-link="pool" aria-pressed="true" aria-current="page" data-i18n="navPool">Live pool</button>
+    <button type="button" data-view-link="pool" aria-pressed="true" aria-current="page" data-i18n="navPool">Pool</button>
     <button type="button" data-go-add="1" data-i18n="navAdd">Add booking</button>
     <button type="button" data-view-link="find" aria-pressed="false" data-i18n="navFind">Find salons</button>
     <button type="button" data-view-link="salon" aria-pressed="false" data-i18n="navSalon">Salon dashboard</button>
@@ -61,7 +61,7 @@
 <main id="mainContent" tabindex="-1">
 <section data-view="pool" id="view-pool">
   <section class="hero"><div class="particles" aria-hidden="true"></div><img class="hero-img" src="assets/bride-arch.webp" width="900" height="900" fetchpriority="high" decoding="async" alt="Indian bride in maroon and gold wedding attire framed under a heritage arch">
-    <p class="hero-badges"><span data-i18n="badgePilot">Hyderabad Pilot</span><span data-i18n="badgePool">3-Salon Pool</span><span data-i18n="kicker">Party makeup live</span></p>
+    <p class="hero-badges"><span data-i18n="badgePilot">Hyderabad Pilot</span><span data-i18n="badgePool">3-Salon Pool</span><span data-i18n="kicker">Party Makeup — pilot</span></p>
     <p class="hero-kicker" data-i18n="heroTitle">Pool. Plan. Prosper.</p>
     <h2 class="hero-headline">Don't lose bookings on peak wedding dates.</h2>
     <p class="hero-model"><b>3 Salons</b><span aria-hidden="true">•</span><b>6 Bookings</b><span aria-hidden="true">•</span><b>1 Artist</b></p>
@@ -77,13 +77,13 @@
     <ol class="hero-steps" aria-label="How pooling works"><li><span class="hero-step-icon" aria-hidden="true">⌂</span><b>1. Nearby Salons</b><small>Join the Pool</small></li><li class="hero-step-arrow" aria-hidden="true">→</li><li><span class="hero-step-icon" aria-hidden="true">▦</span><b>2. Reach 6 Bookings</b><small>Together</small></li><li class="hero-step-arrow" aria-hidden="true">→</li><li><span class="hero-step-icon" aria-hidden="true">✦</span><b>3. One Artist</b><small>Serves All</small></li></ol>
   </section>
   <section class="hero-below" aria-label="Pilot status and demo">
-    <section class="status-strip" aria-label="Live now and pending owner setup">
-      <p><b data-i18n="supervisedPilot">Supervised pilot-ready workflow — not general production yet</b></p>
-      <p class="status-offline-note" role="status">Offline / preview demo mode: live backend is unreachable from this browser. Showing labelled sample data only.</p>
-      <div><span class="status-badge ok" data-i18n="statusLiveTitle">Live now</span><span data-i18n="statusLiveText">Pool, backup artist, fee approval, real Salon/Artist accounts and labelled demo</span></div>
-      <div><span class="status-badge pending" data-i18n="statusPendingTitle">Pending owner setup</span><span id="providerStatusText">OTP delivery, Razorpay gateway/real settlement and WhatsApp auto-send are disabled until owner keys/setup</span></div>
+    <section class="status-strip" aria-label="Pilot availability and provider status">
+      <p><b data-i18n="supervisedPilot">Supervised Hyderabad pilot — limited and approval-based, not open production</b></p>
+      <p class="status-offline-note" role="status">Offline / preview demo mode: pilot backend is unreachable from this browser. Showing labelled sample data only.</p>
+      <div><span class="status-badge ok" data-i18n="statusLiveTitle">Available in pilot</span><span data-i18n="statusLiveText">Pooling workflow, backup artist, fee approval, salon/artist accounts after admin approval, and a labelled demo</span></div>
+      <div><span class="status-badge pending" data-i18n="statusPendingTitle">Pending owner setup</span><span id="providerStatusText">Gateway payment and WhatsApp auto-send are off. OTP and manual UPI availability is shown from current provider status, not assumed.</span></div>
     </section>
-    <p class="next-strip"><b>Your next step:</b><span>See the pooling demo below, then register free for the Hyderabad supervised pilot. Party Makeup live · Mehndi waitlist only.</span></p>
+    <p class="next-strip"><b>Your next step:</b><span>See the pooling demo below, then register free for the Hyderabad supervised pilot. Party Makeup pilot · Mehndi waitlist only.</span></p>
     <section class="demo-entry" id="judgeDemoPath" aria-label="Judge demo path">
       <p><b data-i18n="judgePathTitle">Judge demo path — start here</b><br><span data-i18n="tryDemo">Try demo — one click, no sign-up</span> · <span data-i18n="demoIsolated">Isolated demo account · sample data only</span></p>
       <ol class="judge-steps"><li data-i18n="judgeStep1">Tap Demo Salon</li><li data-i18n="judgeStep2"></li><li data-i18n="judgeStep3">Accept as artist, or reject to see backup + fee approval</li><li data-i18n="judgeStep4">Payment is SIMULATED only — no money moves</li></ol>
@@ -92,7 +92,7 @@
     </section>
     <div class="feature-cards">
       <div class="feature-card"><span aria-hidden="true">🤝</span><h3 data-i18n="featPooling">Salon Pooling</h3><p data-i18n="featPoolingSub">3 nearby salons, one shared artist route</p></div>
-      <div class="feature-card"><span aria-hidden="true">✓</span><h3 data-i18n="featVerified">Verified Artists</h3><p data-i18n="featVerifiedSub">Admin-checked vendors, demo labelled</p></div>
+      <div class="feature-card"><span aria-hidden="true">✓</span><h3 data-i18n="featVerified">Admin-approved artists</h3><p data-i18n="featVerifiedSub">Admin checks proof of work; demo vendors labelled</p></div>
       <div class="feature-card"><span aria-hidden="true">🧭</span><h3 data-i18n="featMatching">Smart Matching</h3><p data-i18n="featMatchingSub">Rules match slots, backup on reject</p></div>
       <div class="feature-card"><span aria-hidden="true">₹</span><h3 data-i18n="featPricing">Transparent Pricing</h3><p data-i18n="featPricingSub">Fee split by bookings, shown before lock</p></div>
     </div>
@@ -119,7 +119,7 @@
   </section>
   <section class="party-band reveal"><img loading="lazy" width="940" height="604" src="assets/salon-artist.webp" alt="Makeup artist applying finishing touches to a bride in a maroon and gold studio"><div><p class="party-kicker">Party makeup, pooled</p><h2>Extra guests. No booking wasted.</h2><p>When three nearby salons each have two extra party-makeup bookings, one artist covers the full route and every salon keeps its customers.</p></div></section>
   <section class="role-split reveal" aria-label="For salons and artists">
-  <article class="role-panel salon-panel" id="forSalons"><img loading="lazy" width="1000" height="750" src="assets/salon-a.webp" alt="Burgundy and gold Hyderabad beauty salon interior with illuminated arch mirrors"><p class="party-kicker">For salons</p><h2>Keep the customer. Share the artist.</h2><ul><li>Submit extra party-makeup bookings without turning guests away</li><li>Track live pool status (2 + 2 + 2 = 6/6) and contribution split</li><li>Confirmation only after artist acceptance + admin route lock</li></ul><button type="button" class="primary" data-register-real="1">Join as a Salon</button></article>
+  <article class="role-panel salon-panel" id="forSalons"><img loading="lazy" width="1000" height="750" src="assets/salon-a.webp" alt="Burgundy and gold Hyderabad beauty salon interior with illuminated arch mirrors"><p class="party-kicker">For salons</p><h2>Keep the customer. Share the artist.</h2><ul><li>Submit extra party-makeup bookings without turning guests away</li><li>Track pool status (2 + 2 + 2 = 6/6) and contribution split</li><li>Confirmation only after artist acceptance + admin route lock</li></ul><button type="button" class="primary" data-register-real="1">Join as a Salon</button></article>
   <article class="role-panel artist-panel" id="forArtists"><img loading="lazy" width="1000" height="769" src="assets/artist-makeup.webp" alt="Makeup artist preparing a bride with brush before a wedding event"><p class="party-kicker">For artists</p><h2>One full day. Three salons. One route.</h2><ul><li>Set your own time, capacity, service areas, and day rate</li><li>Coordinated 10 AM → 1 PM → 4 PM route with travel buffer</li><li>Proof of work required — certificate not required</li></ul><button type="button" class="primary" data-register-real="1">Join as an Artist</button></article>
 </section>
 <section class="artist-profile-preview reveal" aria-label="Artist profile preview">
@@ -714,7 +714,7 @@
 </section>
 <footer><p><a href="#policies">Terms, Privacy and Cancellation</a></p><p data-i18n="footerNote"></p><p class="footer-demo"><button type="button" data-judge-demo-footer data-i18n="judgeDemoFooter"></button></p></footer>
 </main>
-<button type="button" id="stickySummary" aria-label="Live pool status" aria-live="polite" aria-atomic="true"></button>
+<button type="button" id="stickySummary" aria-label="Pool status" aria-live="polite" aria-atomic="true"></button>
 <nav class="bottomnav" aria-label="Mobile">
   <button type="button" data-bottom="home" aria-pressed="true" data-i18n="bottomHome"></button>
   <button type="button" data-bottom="pools" aria-pressed="false" data-i18n="bottomPools"></button>
