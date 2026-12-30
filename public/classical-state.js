@@ -159,3 +159,12 @@ export function deriveLedger(state, pool, fee) {
     simulatedCount: rows.filter((r) => r.status === "PAID_SIMULATION").length,
   };
 }
+
+// Pool-source label depends ONLY on the pool's own origin flag, never on
+// who is viewing: an anonymous visitor seeing a genuine backend pool must
+// not be told it is demo, and a signed-in user seeing a demo pool must.
+// No pool is its own state, neither demo nor real.
+export function poolSourceKey(pool) {
+  if (!pool) return "poolSourceNone";
+  return pool.demo ? "poolSourceDemo" : "poolSourceReal";
+}

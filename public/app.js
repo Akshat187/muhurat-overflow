@@ -3,7 +3,7 @@ import { resolveMapPoint, googlePlaceEmbedUrl, googleDirectionsEmbedUrl, googleD
 const backendLooksUnreachable = (path, status, body) =>
   [403, 404, 405, 501].includes(status) || status >= 500 ||
   (path === "/api/state" && !(body && Array.isArray(body.pools) && Array.isArray(body.vendors)));
-import { derivePoolStage, deriveFee, deriveSalonMoney, deriveNextAppointment, deriveArtistBlocks, deriveLedger, sortedBookings } from "./classical-state.js";
+import { derivePoolStage, deriveFee, deriveSalonMoney, deriveNextAppointment, deriveArtistBlocks, deriveLedger, sortedBookings, poolSourceKey } from "./classical-state.js";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let pool = null, role = "demo-salon-c", lastState = null;
@@ -1134,7 +1134,7 @@ function render(state) {
   renderDashboards(state);
   restoreDraft(false);
   if (typeof updateRoutePreview === "function") updateRoutePreview();
-  const poolSource = $("#poolSourceLabel"); if (poolSource) poolSource.textContent = pool?.demo || !currentUser ? t().poolSourceDemo : t().poolSourceReal;
+  const poolSource = $("#poolSourceLabel"); if (poolSource) poolSource.textContent = t()[poolSourceKey(pool)];
   const poolTitle = $("#poolTitle");
   if (poolTitle) poolTitle.textContent = (pool ? t().ticketTitle(fmtDate(pool.date), pool.area) : t().ticketTitle(fmtDate(state.demoDate), "Sector 12")) + (pool?.demo ? ` · ${t().poolDemoLabel}` : "");
   if (!pool) {
