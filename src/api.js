@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import {
   CATEGORIES, RuleError, addBooking, artistCancelAssignment, cancelBooking, cancelPool, createStore, findVendors,
-  approveRevisedFee, commitShare, payShareSimulation, recoverPool, setAvailability, joinVendor, parseChat, publicPool, publicVendor, respondAssignment,
+  approveRevisedFee, proposeBackupFee, commitShare, payShareSimulation, recoverPool, setAvailability, joinVendor, parseChat, publicPool, publicVendor, respondAssignment,
   reviewVendor, runScheduledJobs, seedDemoVendors, demoDate, updateArtistDayRate, isPublicVendor, isDemoPool,
 } from "./rules.js";
 import { audit, authenticate, createSession, ensureAuthStore, loginUser, logoutUser, publicUser, recoverProductionAdmin, registerUser, requireRole, requireUser } from "./auth.js";
@@ -27,7 +27,7 @@ const POST_ROUTES = new Set([
   "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/refunds/mark-refunded", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid",
   "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry", "/api/travel/match", "/api/admin/recover-production",
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/assignments/artist-cancel", "/api/seed", "/api/reset",
-  "/api/vendors", "/api/vendors/find", "/api/profile/day-rate", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability",
+  "/api/vendors", "/api/vendors/find", "/api/profile/day-rate", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/admin/backup-fee/propose",
   "/api/jobs/run", "/api/waitlist", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export",
 ]);
 
@@ -494,8 +494,15 @@ export function createApi(options = {}) {
         const pool = store.pools.get(body.poolId);
         if (!body.vendorId && !(pool && isDemoPool(pool) && !actor)) requireRole(actor, ["admin"]);
         else if (body.vendorId) assertPoolSalon(actor, body.poolId, body.vendorId);
-        const result = approveRevisedFee(store, body.poolId, body.vendorId || null);
+        const result = approveRevisedFee(store, body.poolId, body.vendorId || null,
+          { adminId: actor?.role === "admin" && !body.vendorId ? actor.id : null });
         audit(store, actor, "revised_fee_approved", body.poolId, { vendorId: body.vendorId || null });
+        return ok(200, poolFor(result, actor));
+      }
+      if (path === "/api/admin/backup-fee/propose") {
+        requireRole(actor, ["admin"]);
+        const result = proposeBackupFee(store, body.poolId, body.amount, { adminId: actor.id });
+        audit(store, actor, "backup_fee_proposed", body.poolId, { amount: Number(body.amount) });
         return ok(200, poolFor(result, actor));
       }
       if (path === "/api/accept" || path === "/api/reject") {
