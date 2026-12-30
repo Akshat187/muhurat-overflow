@@ -68,7 +68,13 @@ export function createDemoApi() {
     if (!pool) return null;
     const total = counter();
     const cutoff = new Date(pool.date + "T00:00:00Z"); cutoff.setUTCHours(cutoff.getUTCHours() - 48);
-    return { ...pool, demo: true, notices: pool.notices || [], releasedAt: pool.releasedAt || null,
+    const routeState = pool.status === "cancelled" ? "cancelled"
+      : pool.status === "unfilled" ? "unfilled"
+      : !pool.assignment?.artist ? "collecting"
+      : pool.status === "confirmed" ? "confirmed"
+      : pool.assignment.status === "accepted_pending_fee_approval" ? "accepted_pending_fee_approval"
+      : (pool.assignment.rejectedBy || []).length || pool.assignment.feeApprovalRequired ? "backup_invited" : "invited";
+    return { ...pool, routeState, demo: true, notices: pool.notices || [], releasedAt: pool.releasedAt || null,
       unfilledReason: pool.unfilledReason || null,
       bookings: pool.bookings.map((b) => ({ ...b, consentSlipText: b.customerConsent
         ? ["Muhurat Overflow — customer consent slip",
