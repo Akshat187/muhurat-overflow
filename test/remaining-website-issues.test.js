@@ -76,14 +76,14 @@ test("travel estimate explains formula, risk, latest leave and assumptions", () 
   const api = createApi();
   const pool = [...api.store.pools.values()][0];
   const r = travelMatch(api.store, { poolId: pool.id });
-  assert.equal(r.estimateLabel, "Travel estimate only — not live traffic");
+  assert.equal(r.estimateLabel, "Provisional travel estimate — road route not confirmed, not live traffic"); // Step 3: sync path has no OSRM route
   assert.match(r.note, /not live traffic/);
   assert.equal(r.legs.length, 1);
   const leg = r.legs[0];
   assert.equal(leg.source, "coordinates-estimate-no-live-traffic");
   assert.match(leg.formula, /180 min gap − 120 min makeup work − \d+ min travel estimate − 15 min buffer = -?\d+ min spare/);
-  assert.match(leg.assumptions, /Estimate only/);
-  assert.match(leg.assumptions, /Not live traffic/);
+  assert.match(leg.assumptions, /Provisional conservative estimate/);
+  assert.match(leg.assumptions, /not live traffic/);
   assert.ok(["comfortable", "tight", "does_not_fit", "unknown"].includes(leg.risk));
   assert.match(leg.workEndsAt, /^\d{2}:\d{2}$/);
   assert.match(leg.latestLeaveAt, /^\d{2}:\d{2}$/);

@@ -2,7 +2,7 @@
 // travel matching, backup export and monitoring. Provider keys are read from
 // env only; absent keys mean honestly disabled, never fake sent/paid claims.
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, markPaymentsRefundPending, markPoolUnfilled, poolCutoffAt, routeLegs } from "./rules.js";
+import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, markPaymentsRefundPending, markPoolUnfilled, poolCutoffAt, provisionalTravelEstimate, routeLegs } from "./rules.js";
 import { audit, createSession } from "./auth.js";
 import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, sendOtpEmail, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
 import { SNAPSHOT_MIGRATION_PLAN, snapshotSizeInfo } from "./persistence.js";
@@ -69,7 +69,8 @@ export function providerStatus(env = process.env) {
     whatsapp: { mode: "manual_wa_me_opt_in_only", autoSend: false, maxAttempts: 3,
       state: "manual_opt_in_only", label: "WhatsApp manual opt-in only — no auto-send; admin retry queue tracks failed manual sends" },
     routing: { provider: env.OSRM_ENABLED === "0" ? "area-coordinates-fallback" : "osrm-road-no-traffic", fallback: "area-coordinates-fallback",
-      label: "Travel is an estimate only, not live traffic" },
+      provisionalFallback: true,
+      label: "Travel is an estimate only, not live traffic; without an OSRM road route it is a provisional conservative estimate" },
     bedrock: { configured: env.USE_BEDROCK === "1",
       state: env.USE_BEDROCK === "1" ? "configured" : "off_labelled_local_parser",
       label: env.USE_BEDROCK === "1" ? "Bedrock parsing configured (language only)"
@@ -902,7 +903,8 @@ export { AREA_COORDS };
 export function coordsOf(area, lat, lng) { const c=coordsFor(area,lat,lng); return c.lat===null?null:[c.lat,c.lng]; }
 export const coordSourceOf=(area,lat,lng)=>coordsFor(area,lat,lng).source;
 // Automatic travel for booking add / artist accept: OSRM road route between
-// salon coordinates; if OSRM is unavailable, area-coordinate fallback.
+// salon coordinates; if OSRM is unavailable, a PROVISIONAL conservative
+// fallback (Step 3) — never the old straight-line 25 km/h underestimate.
 // The person never enters/guesses travel minutes.
 export async function automaticRouteTravelLegs(store, bookings, env=process.env, fetchImpl=globalThis.fetch) {
   ensureProductionStore(store);
@@ -912,14 +914,15 @@ export async function automaticRouteTravelLegs(store, bookings, env=process.env,
     const av=store.vendors.get(stops[i].vendorId), bv=store.vendors.get(stops[i+1].vendorId);
     const ca=coordsFor(stops[i].coordArea||av?.area||stops[i].area, stops[i].lat??av?.lat, stops[i].lng??av?.lng);
     const cb=coordsFor(stops[i+1].coordArea||bv?.area||stops[i+1].area, stops[i+1].lat??bv?.lat, stops[i+1].lng??bv?.lng);
-    if(ca.lat===null||cb.lat===null){ legs.push({fromVendorId:stops[i].vendorId||null,toVendorId:stops[i+1].vendorId||null,distanceKm:null,travelMins:null,source:"unknown-location",needsManualVerification:true}); continue; }
+    if(ca.lat===null||cb.lat===null){ legs.push({fromVendorId:stops[i].vendorId||null,toVendorId:stops[i+1].vendorId||null,distanceKm:null,travelMins:null,source:"unknown-location",needsManualVerification:true,provisional:true,travelConfidence:"unknown-location"}); continue; }
     const route=await osrmRoute({from:[ca.lat,ca.lng],to:[cb.lat,cb.lng],env,fetchImpl});
-    if(route){ store.metrics.osrmHits++; legs.push({fromVendorId:stops[i].vendorId||null,toVendorId:stops[i+1].vendorId||null,...route}); }
+    if(route){ store.metrics.osrmHits++; legs.push({fromVendorId:stops[i].vendorId||null,toVendorId:stops[i+1].vendorId||null,...route,provisional:false,travelConfidence:"road-route-no-traffic"}); }
     else { store.metrics.osrmFallbacks++;
       const km=distanceKm([ca.lat,ca.lng],[cb.lat,cb.lng]);
+      const areaFallback=ca.source!=="salon-coordinates"||cb.source!=="salon-coordinates";
       legs.push({fromVendorId:stops[i].vendorId||null,toVendorId:stops[i+1].vendorId||null,
-        distanceKm:km,travelMins:Math.max(1,Math.ceil(km/25*60)),
-        source:(ca.source!=="salon-coordinates"||cb.source!=="salon-coordinates")?"area-coordinates-fallback":"coordinates-estimate-no-live-traffic"}); }
+        ...provisionalTravelEstimate(km,{areaFallback}),
+        source:areaFallback?"area-coordinates-fallback":"coordinates-estimate-no-live-traffic"}); }
   }
   return legs;
 }
@@ -935,7 +938,7 @@ const slotMins = (slot) => Number(String(slot).slice(0, 2)) * 60 + Number(String
 const fmtMins = (mins) => mins === null || !Number.isFinite(mins) ? null :
   `${String(Math.floor(((mins % 1440) + 1440) % 1440 / 60)).padStart(2, "0")}:${String(((mins % 60) + 60) % 60).padStart(2, "0")}`;
 // Plain-language travel maths so salon/artist/admin see WHY a leg fits.
-export function travelLegClarity({ fromSlot, toSlot, workMins, travelMins, bufferMins, slotGap, slackMins, km, speedKmh = 25 }) {
+export function travelLegClarity({ fromSlot, toSlot, workMins, travelMins, bufferMins, slotGap, slackMins, km, speedKmh = 20, provisional = false }) {
   const risk = slackMins === null ? "unknown" : slackMins < 0 ? "does_not_fit" : slackMins < 30 ? "tight" : "comfortable";
   return {
     risk,
@@ -946,7 +949,9 @@ export function travelLegClarity({ fromSlot, toSlot, workMins, travelMins, buffe
       : `${slotGap} min gap − ${workMins} min makeup work − ${travelMins} min travel estimate − ${bufferMins} min buffer = ${slackMins} min spare`,
     assumptions: km === null
       ? "Salon area/coords unknown, so distance is not guessed. Confirm both salon locations."
-      : `Estimate only: ${km} km at about ${speedKmh} km/h planning speed, makeup work ${workMins} min total, ${bufferMins} min buffer. Not live traffic; confirm salon locations.`,
+      : provisional
+        ? `Provisional conservative estimate: about ${km} km estimated road distance at ${speedKmh} km/h planning speed, makeup work ${workMins} min total, ${bufferMins} min buffer. Road route not confirmed and not live traffic; confirm salon locations.`
+        : `Estimate only: ${km} km at about ${speedKmh} km/h planning speed, makeup work ${workMins} min total, ${bufferMins} min buffer. Not live traffic; confirm salon locations.`,
   };
 }
 export function travelMatch(store, input = {}) {
@@ -957,9 +962,13 @@ export function travelMatch(store, input = {}) {
   if (Array.isArray(input.stops) && input.stops.length > 10)
     throw err("TOO_MANY_STOPS", "Maximum 10 route stops allowed per travel match request");
   if (stops.length < 2) throw err("BAD_ROUTE", "Need at least two salon stops for travel matching");
-  const speedKmh = Number(input.speedKmh ?? 25);
-  if (!Number.isFinite(speedKmh) || speedKmh < 5 || speedKmh > 100)
+  const requestedSpeedKmh = Number(input.speedKmh ?? 20);
+  if (!Number.isFinite(requestedSpeedKmh) || requestedSpeedKmh < 5 || requestedSpeedKmh > 100)
     throw err("BAD_SPEED", "speedKmh must be between 5 and 100");
+  // Step 3: this sync path has no OSRM road route, so it is provisional and
+  // the planning speed is capped — a caller cannot shrink travel by passing
+  // a fast speedKmh.
+  const speedKmh = Math.min(requestedSpeedKmh, 20);
   const legs = [];
   for (let i = 0; i < stops.length - 1; i++) {
     const fromVendor = store.vendors.get(stops[i].vendorId), toVendor = store.vendors.get(stops[i + 1].vendorId);
@@ -970,13 +979,17 @@ export function travelMatch(store, input = {}) {
     const bufferMins = Math.max(Number(stops[i].bufferMins ?? input.bufferMins ?? 15), Number(stops[i+1].bufferMins ?? input.bufferMins ?? 15), 15);
     const slotGap = toInterval.startMins - fromInterval.startMins;
     const workMins = fromInterval.workMins;
-    const travelMins = km === null ? null : Math.ceil(km / speedKmh * 60);
+    const areaFallback = coordSourceOf(stops[i].area||fromVendor?.area||pool?.area, stops[i].lat??fromVendor?.lat, stops[i].lng??fromVendor?.lng)!=="salon-coordinates"||coordSourceOf(stops[i+1].area||toVendor?.area||pool?.area, stops[i+1].lat??toVendor?.lat, stops[i+1].lng??toVendor?.lng)!=="salon-coordinates";
+    const estimate = km === null ? null : provisionalTravelEstimate(km, { areaFallback, speedKmh });
+    const travelMins = estimate ? estimate.travelMins : null;
     const slackMins = travelMins === null ? null : toInterval.startMins - fromInterval.endMins - travelMins - bufferMins;
     legs.push({ from: stops[i].vendor, to: stops[i + 1].vendor, fromSlot: stops[i].slot, toSlot: stops[i + 1].slot, startTime: fromInterval.startTime, endTime: fromInterval.endTime, nextStartTime: toInterval.startTime, earliestStartTime: travelMins===null?null:fmtMins(fromInterval.endMins+travelMins+bufferMins),
-      distanceKm: km, workMins, travelMins, bufferMins, slotGapMins: slotGap, slackMins,
+      distanceKm: estimate ? estimate.distanceKm : null, straightLineKm: km, workMins, travelMins, bufferMins, slotGapMins: slotGap, slackMins,
       feasible: slackMins !== null && slackMins >= 0, unknownDistance: km === null,
-      source: km===null ? "unknown-location" : (coordSourceOf(stops[i].area||fromVendor?.area||pool?.area, stops[i].lat??fromVendor?.lat, stops[i].lng??fromVendor?.lng)!=="salon-coordinates"||coordSourceOf(stops[i+1].area||toVendor?.area||pool?.area, stops[i+1].lat??toVendor?.lat, stops[i+1].lng??toVendor?.lng)!=="salon-coordinates") ? "area-coordinates-fallback" : "coordinates-estimate-no-live-traffic",
-      ...travelLegClarity({ fromSlot: fromInterval.startTime, toSlot: toInterval.startTime, workMins, travelMins, bufferMins, slotGap, slackMins, km, speedKmh }) });
+      provisional: true, travelConfidence: km===null ? "unknown-location" : "provisional-fallback",
+      conservativeEstimate: !!estimate,
+      source: km===null ? "unknown-location" : areaFallback ? "area-coordinates-fallback" : "coordinates-estimate-no-live-traffic",
+      ...travelLegClarity({ fromSlot: fromInterval.startTime, toSlot: toInterval.startTime, workMins, travelMins, bufferMins, slotGap, slackMins, km: estimate ? estimate.distanceKm : null, speedKmh, provisional: true }) });
   }
   const firstVendor = store.vendors.get(stops[0].vendorId);
   const first = coordsOf(stops[0].area || firstVendor?.area || pool?.area, stops[0].lat ?? firstVendor?.lat, stops[0].lng ?? firstVendor?.lng);
@@ -988,13 +1001,15 @@ export function travelMatch(store, input = {}) {
     .sort((a, b) => a.score - b.score);
   const knownSlack = legs.map((l) => l.slackMins).filter((x) => x !== null);
   return { feasible: legs.every((l) => l.feasible), legs, artists, manualEstimate: true,
+    provisional: true, feasibilityBasis: "provisional-fallback",
     routingSource: legs.some((l)=>l.source==="area-coordinates-fallback") ? "area-coordinates-fallback" : "coordinates-estimate-no-live-traffic",
-    estimateLabel: "Travel estimate only — not live traffic",
+    estimateLabel: "Provisional travel estimate — road route not confirmed, not live traffic",
     summary: { totalTravelMins: legs.reduce((n, l) => n + (l.travelMins || 0), 0),
       minSlackMins: knownSlack.length ? Math.min(...knownSlack) : null,
       tightLegs: legs.filter((l) => l.risk === "tight" || l.risk === "does_not_fit").length,
+      provisionalLegs: legs.filter((l) => l.provisional).length,
       unknownLegs: legs.filter((l) => l.unknownDistance).length },
-    note: "Area-coordinate estimate only, not live traffic/maps. Confirm salon locations before confirming the route." };
+    note: "Provisional conservative estimate only — no OSRM road route, not live traffic/maps. Confirm salon locations before confirming the route." };
 }
 
 export async function travelMatchAsync(store, input = {}, env = process.env, fetchImpl = globalThis.fetch) {
@@ -1013,6 +1028,7 @@ export async function travelMatchAsync(store, input = {}, env = process.env, fet
       osrmUsed = true; store.metrics.osrmHits++;
       const leg = base.legs[i];
       leg.distanceKm = route.distanceKm; leg.travelMins = route.travelMins; leg.source = route.source;
+      leg.provisional = false; leg.travelConfidence = "road-route-no-traffic"; leg.conservativeEstimate = false;
       leg.slackMins = leg.slotGapMins - leg.workMins - leg.travelMins - leg.bufferMins; leg.earliestStartTime = fmtMins(slotMins(leg.endTime) + leg.travelMins + leg.bufferMins);
       leg.feasible = leg.slackMins >= 0; leg.unknownDistance = false;
       Object.assign(leg, travelLegClarity({ fromSlot: leg.startTime || leg.fromSlot, toSlot: leg.nextStartTime || leg.toSlot, workMins: leg.workMins,
@@ -1022,16 +1038,27 @@ export async function travelMatchAsync(store, input = {}, env = process.env, fet
     } else { store.metrics.osrmFallbacks++; /* keep area/coordinates fallback source */ }
   }
   base.feasible = base.legs.every((l) => l.feasible);
-  base.manualEstimate = !osrmUsed;
-  base.routingSource = osrmUsed ? "osrm-road-no-traffic" : (base.legs.some((l)=>l.source==="area-coordinates-fallback")?"area-coordinates-fallback":"coordinates-estimate-no-live-traffic");
+  // Step 3: one OSRM leg does not make the whole route road-confirmed.
+  const provisionalLegs = base.legs.filter((l) => l.provisional).length;
+  base.provisional = provisionalLegs > 0;
+  base.manualEstimate = base.provisional;
+  base.feasibilityBasis = !base.provisional ? "osrm-road-no-traffic"
+    : osrmUsed ? "mixed-osrm-and-provisional-fallback" : "provisional-fallback";
+  base.routingSource = !base.provisional ? "osrm-road-no-traffic"
+    : osrmUsed ? "mixed-osrm-and-provisional-fallback"
+    : (base.legs.some((l)=>l.source==="area-coordinates-fallback")?"area-coordinates-fallback":"coordinates-estimate-no-live-traffic");
   const knownSlack = base.legs.map((l) => l.slackMins).filter((x) => x !== null);
   base.summary = { totalTravelMins: base.legs.reduce((n, l) => n + (l.travelMins || 0), 0),
     minSlackMins: knownSlack.length ? Math.min(...knownSlack) : null,
     tightLegs: base.legs.filter((l) => l.risk === "tight" || l.risk === "does_not_fit").length,
+    provisionalLegs,
     unknownLegs: base.legs.filter((l) => l.unknownDistance).length };
-  base.estimateLabel = "Travel estimate only — not live traffic";
-  base.note = osrmUsed ? "OSRM road route, no live traffic. Confirm salon locations."
-    : "Area-coordinate estimate only, not live traffic/maps. Confirm salon locations before confirming the route.";
+  base.estimateLabel = base.provisional
+    ? "Provisional travel estimate — road route not confirmed for every leg, not live traffic"
+    : "Travel estimate only — not live traffic";
+  base.note = !base.provisional ? "OSRM road route, no live traffic. Confirm salon locations."
+    : osrmUsed ? "Mixed route: some legs use OSRM road routes, the rest are provisional conservative estimates. Confirm salon locations before confirming the route."
+    : "Provisional conservative estimate only — no OSRM road route, not live traffic/maps. Confirm salon locations before confirming the route.";
   return base;
 }
 // ---- Backup + monitoring ----
