@@ -333,3 +333,35 @@ test("bridal workload formula: mixed stop total time, not per-guest duration", (
   assert.ok(r.errors.some((e) => e.code === "ARTIST_GUEST_TIME_TOO_SHORT"));
   assert.equal(r.metrics.bridalWorkMins, 180);
 });
+
+test("totalWorkMins includes bridal workload, not just allocated duration", () => {
+  // 1 bride allocated 60 min but needs declared 180: total work is 180,
+  // and a 2h working window is exceeded (60 alone would have passed).
+  const bridal = [{ ...stop("A", "10:00", 1, 60), bridalCount: 1 }];
+  const r = validateRouteCapacity({ bookings: bridal, legs: [], stage: "confirm",
+    artistProfile: { ...fullProfile, workingHoursPerDay: 2 }, ...cfg, maxSalons: 3 });
+  assert.equal(r.metrics.bridalWorkMins, 180);
+  assert.equal(r.metrics.totalWorkMins, 180);
+  assert.ok(r.errors.some((e) => e.code === "ARTIST_WORKING_HOURS_EXCEEDED"));
+  // Mixed stop: 1x180 bridal + 5x60 guest = 480 required > 360 allocated.
+  const mixed = [{ ...stop("A", "10:00", 6, 60), bridalCount: 1 }];
+  const mr = validateRouteCapacity({ bookings: mixed, legs: [], stage: "confirm",
+    artistProfile: fullProfile, threshold: 6, slotCapacity: 6, maxSalons: 3 });
+  assert.equal(mr.metrics.totalWorkMins, 480);
+  // Allocated larger than required stays allocated — bridal is included
+  // once, never added on top of count*duration (540, not 540+180).
+  const roomy = [{ ...stop("A", "10:00", 6, 90), bridalCount: 1 }];
+  assert.equal(validateRouteCapacity({ bookings: roomy, legs: [], stage: "confirm",
+    artistProfile: fullProfile, threshold: 6, slotCapacity: 6, maxSalons: 3 })
+    .metrics.totalWorkMins, 540);
+  // Team does not shorten one bride's elapsed time.
+  assert.equal(validateRouteCapacity({ bookings: bridal, legs: [],
+    artistProfile: { ...fullProfile, teamSize: 3 } }).metrics.totalWorkMins, 180);
+  // Cross-pool bridal work counts too; no profile = allocated, no double count.
+  const cross = validateRouteCapacity({ bookings: [stop("A", "10:00", 1, 60)], legs: [],
+    otherBookings: [{ ...stop("X", "13:00", 1, 60), bridalCount: 1 }],
+    artistProfile: fullProfile });
+  assert.equal(cross.metrics.totalWorkMins, 60 + 180);
+  assert.equal(validateRouteCapacity({ bookings: bridal, legs: [] })
+    .metrics.totalWorkMins, 60);
+});

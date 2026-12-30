@@ -75,7 +75,9 @@ export function validateRouteCapacity({
   const otherGuests = otherStops.reduce((s, b) => s + b.count, 0);
   const totalGuests = poolGuests + otherGuests;
   const salonCount = new Set(stops.map((b) => b.vendorId || b.vendor).filter(Boolean)).size;
-  const totalWorkMins = allStops.reduce((s, b) => s + b.workMins, 0);
+  // Allocated elapsed work; upgraded below to required workload (incl.
+  // bridal) once the artist's declared minutes are known.
+  let totalWorkMins = allStops.reduce((s, b) => s + b.workMins, 0);
   const totalTravelMins = legs.reduce((s, l) => s + (Number(l?.travelMins) || 0) + (Number(l?.bufferMins) || 0), 0);
   const spanMins = allStops.length && allStops[0].startMins !== null
     ? Math.max(...allStops.map((b) => b.endMins ?? b.startMins)) - allStops[0].startMins : 0;
@@ -164,6 +166,24 @@ export function validateRouteCapacity({
       if (mustDeclare) err("BRIDAL_CAPACITY_UNDECLARED", msg);
       else warnings.push({ code: "BRIDAL_CAPACITY_UNDECLARED", message: msg });
     }
+    // totalWorkMins must include bridal workload: a bride counted in
+    // `count` at durationMins (e.g. 60) still needs the declared
+    // bridalMinutes (e.g. 180), so allocated count*duration alone
+    // undercounts the working-hours check. Per stop, required
+    // person-minutes = bridalCount*bridalMinutes +
+    // nonBridal*guestMinutes (duration fallback when undeclared, so
+    // no double-counting); elapsed = that / teamSize, but one bride's
+    // elapsed time is not shortened by team size. Never below the
+    // allocated elapsed time actually scheduled.
+    const reqGuest = guestMinutes !== null && guestMinutes >= 5 && guestMinutes <= 600 ? guestMinutes : null;
+    const reqBridal = bridalMinutes !== null && bridalMinutes >= 15 && bridalMinutes <= 1440 ? bridalMinutes : null;
+    totalWorkMins = allStops.reduce((s, b) => {
+      if (!b.count || !Number.isFinite(b.durationMins)) return s + b.workMins;
+      const requiredPerson = b.bridalCount * (reqBridal ?? b.durationMins) +
+        (b.count - b.bridalCount) * (reqGuest ?? b.durationMins);
+      const bridalElapsed = b.bridalCount > 0 ? (reqBridal ?? b.durationMins) : 0;
+      return s + Math.max(b.workMins, Math.ceil(requiredPerson / teamSize), bridalElapsed);
+    }, 0);
     if (maxGuests !== null && totalGuests > maxGuests)
       err("ARTIST_CAPACITY_EXCEEDED", `Artist capacity exceeded: ${totalGuests} guests this date (pool ${poolGuests} + other committed pools ${otherGuests}), artist declared max ${maxGuests} guests/day`);
     if (workingHours !== null && Math.max(spanMins, totalWorkMins + totalTravelMins) > workingHours * 60)
