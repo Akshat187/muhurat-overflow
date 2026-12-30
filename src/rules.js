@@ -7,6 +7,8 @@ export { deriveRouteState } from "./lifecycle.js";
 export const MAX_BOOKINGS_PER_POOL = 6;
 export const MAX_SALONS_PER_POOL = 3;
 import { CATEGORY_REGISTRY, typedBooking, vendorCategories } from "./categories.js";
+import { validateRouteCapacity } from "./route-validator.js";
+export { validateRouteCapacity } from "./route-validator.js";
 export const CATEGORIES = CATEGORY_REGISTRY;
 export const ARTISTS = [
   { id: "priya", name: "Priya (demo artist)", area: "Sector 12", guaranteeFee: 4500 },
@@ -494,6 +496,15 @@ export function assertRouteFeasible(bookings, { stage = "booking" } = {}) {
     `Route too tight — impossible route ${c.startTime}–${c.endTime} at ${c.fromVendor} → next starts ${c.nextStartTime} at ${c.toVendor}: need ${c.travelMins} min travel + ${c.bufferMins} min buffer, earliest possible start ${c.earliestStartTime} (short by ${-c.slackMins} min). Move the appointment later or reduce makeup duration. Travel was calculated automatically (${c.travelSource}${c.provisional ? ", provisional conservative estimate — road route not confirmed" : ""}), not guessed.`);
   return true;
 }
+// ChatGPT Priority 1: unified route feasibility + capacity gate. Throws the
+// first validator error with its stable code; returns the full report
+// (metrics + warnings) when feasible.
+export function assertRouteCapacity(bookings, { artistProfile = null, stage = "booking", cfg = null } = {}) {
+  const report = validateRouteCapacity({ bookings, legs: routeLegs(bookings), artistProfile, stage,
+    threshold: cfg?.threshold ?? null, slotCapacity: cfg?.slotCapacity ?? null, maxSalons: MAX_SALONS_PER_POOL });
+  if (!report.ok) throw new RuleError(report.errors[0].code, report.errors[0].message);
+  return report;
+}
 const bookingFingerprint = (b) => JSON.stringify({
   vendorId: b.vendorId || null, vendor: b.vendor || null, date: b.date, area: b.area,
   category: b.category, slot: b.slot, count: b.count, pricePer: b.pricePer,
@@ -548,6 +559,7 @@ export function addBooking(store, b, idempotencyKey) {
   if (total + b.count > cfg.threshold)
     throw new RuleError("OVER_THRESHOLD", `Only ${cfg.threshold - total} places left in this pool`);
   assertRouteFeasible([...pool.bookings, b]);
+  assertRouteCapacity([...pool.bookings, b], { cfg });
   pool.bookings.push({ vendor: b.vendor.trim(), vendorId: b.vendorId || null, ownerUserId: b.ownerUserId || store.vendors.get(b.vendorId)?.ownerUserId || null, demo: !!store.vendors.get(b.vendorId)?.demo, slot: b.slot, startTime:b.startTime, endTime:b.endTime, count: b.count, pricePer: b.pricePer, durationMins: b.durationMins, travelMins: null, travelSource:b.travelSource, bufferMins:b.bufferMins, lat:b.lat, lng:b.lng, coordSource:b.coordSource, coordArea:b.coordArea||b.area, area:b.area, routeTravelLegs:b.routeTravelLegs,
     ...typedBooking(b), customerConsent: b.customerConsent, customerConsentAt: b.customerConsentAt,
     customerConsentVersion: b.customerConsentVersion });
@@ -628,6 +640,13 @@ export function eligibleArtists(store, pool, rejectedBy = []) {
       return Array.isArray(slots) && routeSlots.every((slot) => slots.includes(slot));
     })
     .filter((v) => !artistCommittedElsewhere(store, pool, v.ownerUserId))
+    // Declared artist capacity is enforced at invitation, not discovered
+    // on the day: an over-capacity artist is skipped for the next backup.
+    .filter((v) => validateRouteCapacity({ bookings: pool.bookings, legs: routeLegs(pool.bookings),
+      artistProfile: v.artistProfile, stage: "booking",
+      threshold: CATEGORIES[pool.category]?.threshold ?? null,
+      slotCapacity: CATEGORIES[pool.category]?.slotCapacity ?? null,
+      maxSalons: MAX_SALONS_PER_POOL }).ok)
     .sort((a, b) => a.dayRate - b.dayRate || a.shopName.localeCompare(b.shopName))
     .map((v) => ({ id: v.ownerUserId, userId: v.ownerUserId, vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate }));
 }
@@ -886,6 +905,8 @@ export function respondAssignment(store, poolId, artistId, accept) {
       throw new RuleError("SELF_DEALING_BLOCKED", "Same person cannot be salon and artist in the same pool (manual pilot trust rule)");
     assertArtistCanAccept(store, pool, artistId);
     assertRouteFeasible(pool.bookings, { stage: "confirm" });
+    assertRouteCapacity(pool.bookings, { stage: "confirm", cfg: CATEGORIES[pool.category],
+      artistProfile: [...store.vendors.values()].find((v) => v.ownerUserId === artistId)?.artistProfile || null });
     pushTrace(store, "artist_accepted", { pool: poolId, artist: artistId });
     if (a.feeApprovalRequired && !a.feeApproval.approved) {
       a.status = "accepted_pending_fee_approval"; a.phase = "ACCEPTED"; pool.status = "assigned";
