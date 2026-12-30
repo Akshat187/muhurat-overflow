@@ -77,3 +77,59 @@ test("eligibleArtists skips over-capacity artist for next backup", () => {
   const eligible = eligibleArtists(s, pool, []);
   assert.deepEqual(eligible.map((a) => a.id), ["user-2"]);
 });
+
+test("team size counts in guests/hour pace (joinVendor semantics)", () => {
+  const base = { bookings: route, legs: routeLegs(route), ...cfg, maxSalons: 3 };
+  // 60 min/guest with a 3-person team = 3 guests/hour: declared 3 passes,
+  // declared 2 fails. Solo pace (1/hour) must not be assumed for a team.
+  assert.equal(validateRouteCapacity({ ...base,
+    artistProfile: { guestsPerHour: 3, teamSize: 3 } }).ok, true);
+  assert.ok(validateRouteCapacity({ ...base,
+    artistProfile: { guestsPerHour: 2, teamSize: 3 } })
+    .errors.some((e) => e.code === "ARTIST_RATE_EXCEEDED"));
+});
+
+test("malformed bookings and legs fail closed, never feasible", () => {
+  for (const bad of [
+    [{ vendor: "A", slot: "25:99", count: 2, durationMins: 60 }],
+    [{ vendor: "A", slot: "10:00", count: 0, durationMins: 60 }],
+    [{ vendor: "A", slot: "10:00", count: 1.5, durationMins: 60 }],
+    [{ vendor: "A", slot: "10:00", count: 2, durationMins: 0 }],
+    [{ slot: "10:00", count: 2, durationMins: 60 }],
+    [null],
+  ]) {
+    const r = validateRouteCapacity({ bookings: bad, legs: [] });
+    assert.equal(r.ok, false, JSON.stringify(bad));
+    assert.ok(r.errors.some((e) => e.code === "INVALID_BOOKING"));
+  }
+  const leg = validateRouteCapacity({ bookings: route,
+    legs: [{ fromVendor: "A", toVendor: "B", travelMins: "soon", slackMins: NaN }] });
+  assert.ok(leg.errors.some((e) => e.code === "ROUTE_LEG_INVALID"));
+  assert.equal(validateRouteCapacity({ bookings: "nope" }).ok, false);
+});
+
+test("partially declared capacity warns; working-hours error not duplicated", () => {
+  const r = validateRouteCapacity({ bookings: route, legs: routeLegs(route),
+    artistProfile: { maxGuestsPerDay: 6, workingHoursPerDay: 4 }, ...cfg, maxSalons: 3 });
+  assert.ok(r.warnings.some((w) => w.code === "CAPACITY_PARTIALLY_DECLARED"));
+  assert.equal(r.errors.filter((e) => e.code === "ARTIST_WORKING_HOURS_EXCEEDED").length, 1);
+});
+
+test("route defect does not silently filter every artist as ineligible", () => {
+  const s = createStore();
+  s.vendors.set("artist-1", { id: "artist-1", shopName: "artist-1", ownerName: "artist-1",
+    area: "Madhapur", phone: "9812345671", type: "artist", workType: "party-makeup",
+    dayRate: 3000, proofLink: "https://www.instagram.com/artist1", status: "approved",
+    ownerUserId: "user-1",
+    artistProfile: { maxGuestsPerDay: 6, guestsPerHour: 1, guestMinutes: 60, workingHoursPerDay: 10, teamSize: 1 } });
+  s.availability = { "user-1": { "2027-01-10": ["10:00", "13:00", "16:00"] } };
+  // Overlapping stops = route defect, not this artist's capacity defect.
+  const overlapping = [stop("A", "10:00"), stop("B", "10:00", 1), stop("C", "16:00")];
+  const pool = { id: "p2", date: "2027-01-10", area: "Madhapur", category: "party-makeup",
+    bookings: overlapping.map((b) => ({ ...b, vendorId: "salon-" + b.vendor, demo: false })),
+    status: "assigned" };
+  assert.deepEqual(eligibleArtists(s, pool, []).map((a) => a.id), ["user-1"]);
+  // …and the defect itself still surfaces from the validator.
+  assert.ok(validateRouteCapacity({ bookings: pool.bookings, legs: routeLegs(pool.bookings) })
+    .errors.some((e) => e.code === "ROUTE_OVERLAP"));
+});

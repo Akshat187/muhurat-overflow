@@ -7,7 +7,7 @@ export { deriveRouteState } from "./lifecycle.js";
 export const MAX_BOOKINGS_PER_POOL = 6;
 export const MAX_SALONS_PER_POOL = 3;
 import { CATEGORY_REGISTRY, typedBooking, vendorCategories } from "./categories.js";
-import { validateRouteCapacity } from "./route-validator.js";
+import { validateRouteCapacity, ARTIST_CAPACITY_ERROR_CODES } from "./route-validator.js";
 export { validateRouteCapacity } from "./route-validator.js";
 export const CATEGORIES = CATEGORY_REGISTRY;
 export const ARTISTS = [
@@ -624,6 +624,7 @@ export function eligibleArtists(store, pool, rejectedBy = []) {
     const last = k.split("/").pop();
     return k.includes("/") && last.length >= 3 && !["example", "yourshop", "your-shop", "shop", "salon", "artist"].includes(last) ? k : null; };
   const poolProofs = new Set(poolSalons.map((x) => specificProof(x.proofLink)).filter(Boolean));
+  const poolRouteLegs = routeLegs(pool.bookings);
   return [...store.vendors.values()]
     .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId && !rejectedBy.includes(v.ownerUserId))
     // Admin trust SOP: same person cannot be salon + artist in same pool
@@ -642,11 +643,15 @@ export function eligibleArtists(store, pool, rejectedBy = []) {
     .filter((v) => !artistCommittedElsewhere(store, pool, v.ownerUserId))
     // Declared artist capacity is enforced at invitation, not discovered
     // on the day: an over-capacity artist is skipped for the next backup.
-    .filter((v) => validateRouteCapacity({ bookings: pool.bookings, legs: routeLegs(pool.bookings),
+    // Only artist-capacity errors filter an artist — a route defect
+    // (overlap/unknown location/pool cap) must surface as itself at
+    // booking/confirm, not silently as "no eligible artist".
+    .filter((v) => !validateRouteCapacity({ bookings: pool.bookings, legs: poolRouteLegs,
       artistProfile: v.artistProfile, stage: "booking",
       threshold: CATEGORIES[pool.category]?.threshold ?? null,
       slotCapacity: CATEGORIES[pool.category]?.slotCapacity ?? null,
-      maxSalons: MAX_SALONS_PER_POOL }).ok)
+      maxSalons: MAX_SALONS_PER_POOL }).errors
+      .some((e) => ARTIST_CAPACITY_ERROR_CODES.has(e.code)))
     .sort((a, b) => a.dayRate - b.dayRate || a.shopName.localeCompare(b.shopName))
     .map((v) => ({ id: v.ownerUserId, userId: v.ownerUserId, vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate }));
 }
@@ -906,7 +911,7 @@ export function respondAssignment(store, poolId, artistId, accept) {
     assertArtistCanAccept(store, pool, artistId);
     assertRouteFeasible(pool.bookings, { stage: "confirm" });
     assertRouteCapacity(pool.bookings, { stage: "confirm", cfg: CATEGORIES[pool.category],
-      artistProfile: [...store.vendors.values()].find((v) => v.ownerUserId === artistId)?.artistProfile || null });
+      artistProfile: [...store.vendors.values()].find((v) => v.type === "artist" && v.ownerUserId === artistId)?.artistProfile || null });
     pushTrace(store, "artist_accepted", { pool: poolId, artist: artistId });
     if (a.feeApprovalRequired && !a.feeApproval.approved) {
       a.status = "accepted_pending_fee_approval"; a.phase = "ACCEPTED"; pool.status = "assigned";
