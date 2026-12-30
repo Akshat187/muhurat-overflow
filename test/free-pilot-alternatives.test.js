@@ -237,8 +237,8 @@ test("UI: email OTP fields, manual UPI form/admin verify, snapshot card, checkli
   assert.match(html, /data-judge-demo/);
   assert.match(html, /id="judgeDemoPath"/);
   assert.match(html, /data-i18n="poolNotFill"/);
-  assert.match(i18n, /Supervised pilot-ready workflow — not general production yet/);
-  assert.match(i18n, /Pending owner setup/);
+  assert.match(i18n, /Supervised Hyderabad pilot — limited and approval-based, not open production/);
+  assert.match(i18n, /Check provider status/);
   assert.match(i18n, /48-hour cut-off, it is released: no artist is confirmed and no pool fee is due/);
   assert.match(i18n, /Artist invited — not confirmed until they accept/);
   assert.doesNotMatch(i18n, /Artist booked/);

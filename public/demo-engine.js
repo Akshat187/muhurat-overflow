@@ -68,7 +68,7 @@ export function createDemoApi() {
     if (!pool) return null;
     const total = counter();
     const cutoff = new Date(pool.date + "T00:00:00Z"); cutoff.setUTCHours(cutoff.getUTCHours() - 48);
-    return { ...pool, notices: pool.notices || [], releasedAt: pool.releasedAt || null,
+    return { ...pool, demo: true, notices: pool.notices || [], releasedAt: pool.releasedAt || null,
       unfilledReason: pool.unfilledReason || null,
       bookings: pool.bookings.map((b) => ({ ...b, consentSlipText: b.customerConsent
         ? ["Muhurat Overflow — customer consent slip",
@@ -96,7 +96,7 @@ export function createDemoApi() {
     demoDate: DEMO_DATE,
     availability, artists: ARTISTS,
     me: null, audit: [], pilot: { city: "Hyderabad", salons: "5-10", demoSeedLabelled: true },
-    backend: { mode: "demo-browser", bedrock: false, auth: false, payments: false, paymentSimulation: true, services: ["Amplify (live)", "API Gateway + Lambda + DynamoDB + Bedrock + EventBridge (AWS backend)"] },
+    backend: { mode: "demo-browser", bedrock: false, auth: false, payments: false, paymentSimulation: true, services: ["Demo engine in this browser — sample data only, nothing saved to real accounts"] },
   });
   function seed() {
     vendors = new Map(); trace = []; seq = 0; idem = new Map();

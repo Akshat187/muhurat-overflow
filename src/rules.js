@@ -1197,7 +1197,7 @@ export function publicPool(pool, cfg = CATEGORIES[pool.category], viewer = null)
   const participant = ownVendorIds.size > 0 || artistSelf;
   const coordsFull = viewer === INTERNAL_VIEWER || viewer?.role === "admin";
   const ctx = { full, participant, artistSelf, ownVendorIds, coordsFull };
-  return { id: pool.id, date: pool.date, area: pool.area, category: pool.category, status: pool.status,
+  return { id: pool.id, date: pool.date, area: pool.area, category: pool.category, status: pool.status, demo: demoPool,
     expired, displayStatus: expired && ["open","released","unfilled"].includes(pool.status) ? "expired" : pool.status,
     counter: total, threshold: cfg.threshold,
     bookings: pool.bookings.map((b) => publicBooking(pool, b,
