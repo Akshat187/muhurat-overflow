@@ -255,6 +255,10 @@ function badgeFor(v) {
   return `<span class="vbadge demo">${t().badgeDemo}</span>`;
 }
 const humanEvent = (x) => t().eventLabels?.[x.event] || x.event;
+function routeStateText(p) {
+  const state = p?.routeState || p?.assignment?.routeState;
+  return state ? `${t().routeStateLabel}: ${t().routeStates[state] || state}` : "";
+}
 function artistStatusText(p) {
   if (!p) return t().collectingNext;
   const a = p.assignment;
@@ -1170,7 +1174,7 @@ function render(state) {
   $("#seatsLeftBig").textContent = t().seatsLeft(Math.max(0, pool.threshold - pool.counter));
   $("#poolMeta").textContent = t().poolMeta(fmtDate(pool.date), pool.area);
   $("#moreNeeded").textContent = t().moreNeeded(Math.max(0, pool.threshold - pool.counter));
-  $("#artistStatus").textContent = artistStatusText(pool);
+  $("#artistStatus").textContent = [routeStateText(pool), artistStatusText(pool)].filter(Boolean).join(" · ");
   const stage = pool.status === "confirmed" ? 3 : pool.assignment ? 2 : pool.counter >= pool.threshold ? 2 : 1;
   $("#timeline").innerHTML = [t().stepPoolCreated, t().stepSixBookings, t().stepArtistInvited, t().stepConfirmation, t().stepCompleted]
     .map((label, i) => `<li class="${i < stage ? "done" : i === stage ? "now" : ""}" ${i === stage ? 'aria-current="step"' : ""}>${i < stage ? "✓ " : ""}${label}</li>`).join("");

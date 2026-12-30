@@ -2,6 +2,8 @@
 // Rules decide money and assignment. AI (Bedrock) only parses language.
 import { createHash } from "node:crypto";
 import { pushTrace } from "./trace.js";
+import { deriveRouteState, stampRouteState } from "./lifecycle.js";
+export { deriveRouteState } from "./lifecycle.js";
 export const MAX_BOOKINGS_PER_POOL = 6;
 export const MAX_SALONS_PER_POOL = 3;
 import { CATEGORY_REGISTRY, typedBooking, vendorCategories } from "./categories.js";
@@ -137,6 +139,7 @@ export function markPaymentsRefundPending(store, pool, reason, now = new Date())
   }
 }
 export function markPoolUnfilled(store, pool, reason, now = new Date()) {
+  const routeFrom = deriveRouteState(pool);
   const previous = pool.assignment || {};
   pool.status = "unfilled";
   pool.releasedAt = now.toISOString();
@@ -152,6 +155,7 @@ export function markPoolUnfilled(store, pool, reason, now = new Date()) {
     feeApproval: previous.feeApproval || { required: false, approved: true, previousFee: null,
       newFee: previous.guaranteeFee ?? CATEGORIES[pool.category].guaranteeFee, previousSplit: [], approvedBy: [] },
     unfilledReason: reason, unfilledAt: now.toISOString() };
+  stampRouteState(pool, "unfilled", { from: routeFrom, reason, now });
   markPaymentsRefundPending(store, pool, reason, now);
   addPoolNotice(store, pool, "pool_unfilled",
     "No artist could take this pool. The pool is unfilled/released, not confirmed. Any submitted payment is refund-pending; arrange customer cover or join another pool.", now);
@@ -632,9 +636,12 @@ export function assignArtist(store, pool, previous = null) {
       payments: previous?.payments || [] };
     return markPoolUnfilled(store, pool, "no_eligible_artist");
   }
+  const routeFrom = deriveRouteState(pool);
   pool.status = "assigned";
   pool.assignment = buildAssignment(pool, cfg, artist, previous);
   pool.assignment.rejectedBy = rejectedBy;
+  stampRouteState(pool, rejectedBy.length || pool.assignment.feeApprovalRequired
+    ? "backup_invited" : "invited", { from: routeFrom, reason: "artist_invited" });
   return pool.assignment;
 }
 export function cancellationFeePolicy(pool, now = new Date()) {
@@ -661,6 +668,7 @@ export function cancelPool(store, poolId, options = {}) {
   }
   const reason = String(options.reason || "pool_cancelled").trim().slice(0, 200) || "pool_cancelled";
   const feePolicy = cancellationFeePolicy(pool, now);
+  const routeFrom = deriveRouteState(pool);
   pool.previousStatus = pool.status;
   pool.status = "cancelled";
   pool.cancelledAt = now.toISOString();
@@ -673,7 +681,8 @@ export function cancelPool(store, poolId, options = {}) {
     feeNote: "Pilot manual-mediation policy — no automatic charge.",
     cancelledAt: pool.cancelledAt,
   };
-  if (pool.assignment) { pool.assignment.status = "cancelled"; pool.assignment.phase = "CANCELLED"; }
+  if (pool.assignment) { pool.assignment.status = "cancelled"; pool.assignment.phase = "CANCELLED";
+    stampRouteState(pool, "cancelled", { from: routeFrom, reason, now }); }
   markPaymentsRefundPending(store, pool, reason, now);
   addPoolNotice(store, pool, "pool_cancelled",
     `This pool was cancelled (${reason}). Policy: ${feePolicy}. Any verified payment is refund-pending (manual UPI refund with UTR to original payer); linked payouts are blocked.`, now);
@@ -856,9 +865,11 @@ export function respondAssignment(store, poolId, artistId, accept) {
     pushTrace(store, "artist_accepted", { pool: poolId, artist: artistId });
     if (a.feeApprovalRequired && !a.feeApproval.approved) {
       a.status = "accepted_pending_fee_approval"; a.phase = "ACCEPTED"; pool.status = "assigned";
+      stampRouteState(pool, "accepted_pending_fee_approval", { reason: "artist_accepted_fee_pending" });
       pushTrace(store, "accepted_pending_fee_approval", { pool: poolId, artist: artistId });
     } else {
       a.status = "accepted"; a.phase = "CONFIRMED"; pool.status = "confirmed";
+      stampRouteState(pool, "confirmed", { reason: "artist_accepted" });
       ensureBackupPayouts(store, pool, a);
       pushTrace(store, "assignment_confirmed", { pool: poolId, artist: artistId });
     }
@@ -919,6 +930,7 @@ export function approveRevisedFee(store, poolId, vendorId = null) {
     pushTrace(store, "revised_fee_approved", { pool: poolId, artist: a.artist.id });
     if (a.status === "accepted_pending_fee_approval") {
       a.status = "accepted"; a.phase = "CONFIRMED"; pool.status = "confirmed";
+      stampRouteState(pool, "confirmed", { reason: "backup_fee_approved" });
       ensureBackupPayouts(store, pool, a);
       pushTrace(store, "assignment_confirmed", { pool: poolId, artist: a.artist.id });
     }
@@ -1158,6 +1170,8 @@ const publicAssignment = (a, ctx) => {
   } : null;
   return {
     ...pick(a, ["status", "phase", "splitFrozen", "feeApprovalRequired", "inviteExpiresAt", "artistRateSource", "unfilledReason", "unfilledAt"]),
+    routeState: a.routeState || null,
+    routeHistory: full ? (a.routeHistory || []) : [],
     guaranteeFee: money ? (a.guaranteeFee ?? null) : null,
     baselineFee: money ? (a.baselineFee ?? null) : null,
     artist,
@@ -1217,7 +1231,7 @@ export function publicPool(pool, cfg = CATEGORIES[pool.category], viewer = null)
       ...pick(pool.cancellation, ["reason", "actorRole", "previousStatus", "feePolicy", "feeNote", "cancelledAt"]),
       ...(full ? pick(pool.cancellation, ["actorId"]) : {}),
     } : null,
-    assignment: publicAssignment(pool.assignment, ctx), triggerCount: pool.triggerCount,
+    assignment: publicAssignment(pool.assignment, ctx), routeState: deriveRouteState(pool), triggerCount: pool.triggerCount,
     seatsLeft: Math.max(0, cfg.threshold - total), openSlots, cutoffAt: cutoff.toISOString(),
     routeLegs: full || artistSelf ? routeLegs(pool.bookings) : [],
     timeline: ["open", "assigned", "confirmed"] };
