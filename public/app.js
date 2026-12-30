@@ -1691,7 +1691,7 @@ $("#registerForm").onsubmit = async (e) => {
   const rawRate = String(f.get("dayRate") ?? "").trim();
   body.dayRate = rawRate === "" ? null : Number(rawRate);
   const numOrNull = (v) => { const s = String(v ?? "").trim(); return s === "" ? null : Number(s); };
-  body.artistProfile = { category: f.get("artistCategory"), experienceYears: numOrNull(f.get("experienceYears")), guestMinutes: numOrNull(f.get("guestMinutes")), bridalMinutes: numOrNull(f.get("bridalMinutes")), guestsPerHour: numOrNull(f.get("guestsPerHour")), maxGuestsPerDay: numOrNull(f.get("maxGuestsPerDay")), teamSize: numOrNull(f.get("teamSize")), perGuestPrice: numOrNull(f.get("perGuestPrice")), bridalPrice: numOrNull(f.get("bridalPrice")), areas: f.get("areasCovered"), languages: f.get("languages"), specialisations: f.get("specialisations") };
+  body.artistProfile = { category: f.get("artistCategory"), experienceYears: numOrNull(f.get("experienceYears")), guestMinutes: numOrNull(f.get("guestMinutes")), bridalMinutes: numOrNull(f.get("bridalMinutes")), guestsPerHour: numOrNull(f.get("guestsPerHour")), maxGuestsPerDay: numOrNull(f.get("maxGuestsPerDay")), teamSize: numOrNull(f.get("teamSize")), workingHoursPerDay: numOrNull(f.get("workingHoursPerDay")), perGuestPrice: numOrNull(f.get("perGuestPrice")), bridalPrice: numOrNull(f.get("bridalPrice")), areas: f.get("areasCovered"), languages: f.get("languages"), specialisations: f.get("specialisations") };
   const btn = e.target.querySelector('button[type="submit"]');
   try { await withBusy(btn, t().creatingAccount, async () => {
     const res = await api("/api/auth/register", body);

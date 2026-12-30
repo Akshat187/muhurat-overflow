@@ -66,7 +66,7 @@ function makeFakeDynamo() {
 const person = (role, n, over = {}) => ({
   role, name: `${role} ${n}`, email: `${role}${n}@pilot.in`, phone: `985550000${n}`,
   area: "Banjara Hills", shopName: `${role} shop ${n}`, dayRate: 5000,
-  proofLink: `https://www.instagram.com/pilot_${role}_${n}`, password: "long-password-123",
+  proofLink: `https://www.instagram.com/pilot_${role}_${n}`, password: "long-password-123", artistProfile: { maxGuestsPerDay: 6, guestsPerHour: 1, guestMinutes: 60, bridalMinutes: 180, teamSize: 1 },
   ...over,
 });
 
@@ -97,7 +97,7 @@ test("M1: eligibleArtists checks phoneHash after entity restore and ignores empt
 
   const pool = {
     id: "pool-m1", date: DEMO_DATE, area: "Banjara Hills", category: "party-makeup",
-    bookings: [{ vendorId: salonVendor.id, ownerUserId: s.body.user.id, slot: "10:00", count: 2, demo: false }],
+    bookings: [{ vendorId: salonVendor.id, ownerUserId: s.body.user.id, slot: "10:00", count: 2, demo: false, durationMins: 60 }],
   };
   const elig = eligibleArtists(rebuilt, pool);
   assert.deepEqual(elig.map((x) => x.id), [aDiff.body.user.id]);

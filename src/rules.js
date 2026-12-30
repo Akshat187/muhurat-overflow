@@ -7,6 +7,8 @@ export { deriveRouteState } from "./lifecycle.js";
 export const MAX_BOOKINGS_PER_POOL = 6;
 export const MAX_SALONS_PER_POOL = 3;
 import { CATEGORY_REGISTRY, typedBooking, vendorCategories } from "./categories.js";
+import { validateRouteCapacity, ARTIST_CAPACITY_ERROR_CODES } from "./route-validator.js";
+export { validateRouteCapacity } from "./route-validator.js";
 export const CATEGORIES = CATEGORY_REGISTRY;
 export const ARTISTS = [
   { id: "priya", name: "Priya (demo artist)", area: "Sector 12", guaranteeFee: 4500 },
@@ -343,6 +345,10 @@ export function validateBooking(b, today = new Date().toISOString().slice(0, 10)
   if (!Number.isInteger(b.count) || b.count < 1 || b.count > cfg.slotCapacity)
     throw new RuleError("BAD_COUNT", `Count must be 1–${cfg.slotCapacity} per slot`);
   if (!(b.pricePer > 0) || b.pricePer > 100000) throw new RuleError("BAD_PRICE", "Price per booking must be positive");
+  const bridalRaw = b.bridalCount ?? b.detail?.bridalCount;
+  if (bridalRaw !== undefined && bridalRaw !== null &&
+      (!Number.isInteger(Number(bridalRaw)) || Number(bridalRaw) < 0 || Number(bridalRaw) > b.count))
+    throw new RuleError("BAD_BRIDAL_COUNT", "Bridal count must be a whole number between 0 and the booking count");
   if (b.durationMins !== undefined && (!Number.isFinite(Number(b.durationMins)) || Number(b.durationMins) < 15 || Number(b.durationMins) > 180))
     throw new RuleError("BAD_DURATION", "Makeup duration must be 15–180 minutes per booking");
   // travelMins from a client is IGNORED: travel is calculated automatically
@@ -494,11 +500,25 @@ export function assertRouteFeasible(bookings, { stage = "booking" } = {}) {
     `Route too tight — impossible route ${c.startTime}–${c.endTime} at ${c.fromVendor} → next starts ${c.nextStartTime} at ${c.toVendor}: need ${c.travelMins} min travel + ${c.bufferMins} min buffer, earliest possible start ${c.earliestStartTime} (short by ${-c.slackMins} min). Move the appointment later or reduce makeup duration. Travel was calculated automatically (${c.travelSource}${c.provisional ? ", provisional conservative estimate — road route not confirmed" : ""}), not guessed.`);
   return true;
 }
+// ChatGPT Priority 1: unified route feasibility + capacity gate. Throws the
+// first validator error with its stable code; returns the full report
+// (metrics + warnings) when feasible.
+export function assertRouteCapacity(bookings, { artistProfile = null, stage = "booking", cfg = null, otherBookings = [] } = {}) {
+  // Cross-pool travel: legs are computed over this pool + the artist's
+  // other committed stops together, so travel between pools (not only
+  // within this pool) can block an impossible confirmation.
+  const report = validateRouteCapacity({ bookings, legs: routeLegs([...bookings, ...otherBookings]), artistProfile, stage, otherBookings,
+    threshold: cfg?.threshold ?? null, slotCapacity: cfg?.slotCapacity ?? null, maxSalons: MAX_SALONS_PER_POOL });
+  if (!report.ok) throw new RuleError(report.errors[0].code, report.errors[0].message);
+  return report;
+}
 const bookingFingerprint = (b) => JSON.stringify({
   vendorId: b.vendorId || null, vendor: b.vendor || null, date: b.date, area: b.area,
   category: b.category, slot: b.slot, count: b.count, pricePer: b.pricePer,
   durationMins: Number(b.durationMins || 60), startTime:b.startTime||b.slot, bufferMins:Number(b.bufferMins??15), lat:b.lat??null,lng:b.lng??null,
   customerConsent: b.customerConsent === true,
+  bridalCount: b.bridalCount ?? b.detail?.bridalCount ?? null,
+  serviceType: b.serviceType ?? b.detail?.serviceType ?? null,
 });
 export function addBooking(store, b, idempotencyKey) {
   const fingerprint = bookingFingerprint(b);
@@ -548,6 +568,7 @@ export function addBooking(store, b, idempotencyKey) {
   if (total + b.count > cfg.threshold)
     throw new RuleError("OVER_THRESHOLD", `Only ${cfg.threshold - total} places left in this pool`);
   assertRouteFeasible([...pool.bookings, b]);
+  assertRouteCapacity([...pool.bookings, b], { cfg });
   pool.bookings.push({ vendor: b.vendor.trim(), vendorId: b.vendorId || null, ownerUserId: b.ownerUserId || store.vendors.get(b.vendorId)?.ownerUserId || null, demo: !!store.vendors.get(b.vendorId)?.demo, slot: b.slot, startTime:b.startTime, endTime:b.endTime, count: b.count, pricePer: b.pricePer, durationMins: b.durationMins, travelMins: null, travelSource:b.travelSource, bufferMins:b.bufferMins, lat:b.lat, lng:b.lng, coordSource:b.coordSource, coordArea:b.coordArea||b.area, area:b.area, routeTravelLegs:b.routeTravelLegs,
     ...typedBooking(b), customerConsent: b.customerConsent, customerConsentAt: b.customerConsentAt,
     customerConsentVersion: b.customerConsentVersion });
@@ -593,6 +614,31 @@ export function artistCommittedElsewhere(store, pool, artistId) {
     (other.status === "confirmed" ||
      ["accepted", "accepted_pending_fee_approval"].includes(other.assignment?.status))) || null;
 }
+// Cross-pool capacity: bookings from other pools this artist already
+// committed to on the same date. Invited-only pools are not a claim (T22),
+// but a committed route's guests/hours must count against capacity.
+export function otherCommittedBookings(store, pool, artistId) {
+  return [...store.pools.values()]
+    .filter((other) => other.id !== pool.id && other.date === pool.date &&
+      other.assignment?.artist?.id === artistId &&
+      (other.status === "confirmed" ||
+       ["accepted", "accepted_pending_fee_approval"].includes(other.assignment?.status)))
+    .flatMap((other) => other.bookings || []);
+}
+export function artistVendorFor(store, artistId) {
+  return [...store.vendors.values()].find((v) => v.type === "artist" && v.ownerUserId === artistId) || null;
+}
+// Real artists must have a fully declared capacity profile to be invited /
+// confirmed (validator fails closed). Only the labelled demo artists
+// (priya/neha, no vendor record) are exempt — a real vendor with a missing
+// profile is never silently treated as unlimited.
+export function capacityProfileFor(store, artistId) {
+  const vendor = artistVendorFor(store, artistId);
+  if (vendor) return vendor.artistProfile || null;
+  return ARTISTS.some((a) => a.id === artistId)
+    ? { maxGuestsPerDay: MAX_BOOKINGS_PER_POOL, guestsPerHour: 2, guestMinutes: 30, bridalMinutes: 180, workingHoursPerDay: 12, teamSize: 1 }
+    : null;
+}
 export function eligibleArtists(store, pool, rejectedBy = []) {
   const demoPool = pool.bookings.length > 0 && pool.bookings.every((x) => x.demo || String(x.vendorId || "").startsWith("demo-"));
   if (demoPool) return ARTISTS.filter((a) => !rejectedBy.includes(a.id) &&
@@ -612,6 +658,7 @@ export function eligibleArtists(store, pool, rejectedBy = []) {
     const last = k.split("/").pop();
     return k.includes("/") && last.length >= 3 && !["example", "yourshop", "your-shop", "shop", "salon", "artist"].includes(last) ? k : null; };
   const poolProofs = new Set(poolSalons.map((x) => specificProof(x.proofLink)).filter(Boolean));
+  const poolRouteLegs = routeLegs(pool.bookings); // per-artist legs below add cross-pool stops
   return [...store.vendors.values()]
     .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId && !rejectedBy.includes(v.ownerUserId))
     // Admin trust SOP: same person cannot be salon + artist in same pool
@@ -628,6 +675,26 @@ export function eligibleArtists(store, pool, rejectedBy = []) {
       return Array.isArray(slots) && routeSlots.every((slot) => slots.includes(slot));
     })
     .filter((v) => !artistCommittedElsewhere(store, pool, v.ownerUserId))
+    // Declared artist capacity is enforced at invitation, not discovered
+    // on the day: an over-capacity artist is skipped for the next backup.
+    // Only artist-capacity errors filter an artist — a route defect
+    // (overlap/unknown location/pool cap) must surface as itself at
+    // booking/confirm, not silently as "no eligible artist".
+    .filter((v) => {
+      const other = otherCommittedBookings(store, pool, v.ownerUserId);
+      return !validateRouteCapacity({ bookings: pool.bookings,
+        legs: other.length ? routeLegs([...pool.bookings, ...other]) : poolRouteLegs,
+        artistProfile: v.artistProfile, stage: "invite", otherBookings: other,
+        threshold: CATEGORIES[pool.category]?.threshold ?? null,
+        slotCapacity: CATEGORIES[pool.category]?.slotCapacity ?? null,
+        maxSalons: MAX_SALONS_PER_POOL }).errors
+        // Cross-pool travel/overlap is artist-specific (their committed
+        // route), so it filters this artist; a defect inside this pool
+        // alone still surfaces as itself, not as "no eligible artist".
+        .some((e) => ARTIST_CAPACITY_ERROR_CODES.has(e.code) ||
+          (other.length > 0 && ["ROUTE_TOO_TIGHT", "ROUTE_PROVISIONAL_TOO_TIGHT",
+            "ROUTE_LOCATION_UNKNOWN", "ROUTE_OVERLAP"].includes(e.code)));
+    })
     .sort((a, b) => a.dayRate - b.dayRate || a.shopName.localeCompare(b.shopName))
     .map((v) => ({ id: v.ownerUserId, userId: v.ownerUserId, vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate }));
 }
@@ -886,6 +953,9 @@ export function respondAssignment(store, poolId, artistId, accept) {
       throw new RuleError("SELF_DEALING_BLOCKED", "Same person cannot be salon and artist in the same pool (manual pilot trust rule)");
     assertArtistCanAccept(store, pool, artistId);
     assertRouteFeasible(pool.bookings, { stage: "confirm" });
+    assertRouteCapacity(pool.bookings, { stage: "confirm", cfg: CATEGORIES[pool.category],
+      artistProfile: capacityProfileFor(store, artistId),
+      otherBookings: otherCommittedBookings(store, pool, artistId) });
     pushTrace(store, "artist_accepted", { pool: poolId, artist: artistId });
     if (a.feeApprovalRequired && !a.feeApproval.approved) {
       a.status = "accepted_pending_fee_approval"; a.phase = "ACCEPTED"; pool.status = "assigned";
@@ -930,6 +1000,27 @@ export function ensureBackupPayouts(store, pool, assignment) {
     }
   }
 }
+// Revalidate at fee-approval / fee-proposal time: bookings, the artist's
+// declared capacity, cross-pool commitments and the fee split may all have
+// changed since invitation/accept. Confirmation must never ride on stale
+// checks. Throws before any approval is recorded.
+export function revalidateAssignmentForFee(store, pool, { confirming = false } = {}) {
+  const a = pool.assignment;
+  const fee = Number(a.guaranteeFee);
+  const splitSum = (a.split || []).reduce((sum, x) => sum + Number(x.feeShare || 0), 0);
+  const proposed = a.feeApproval?.proposedAmount ?? a.feeApproval?.newFee ?? null;
+  if (!Number.isInteger(fee) || fee <= 0 || !Array.isArray(a.split) ||
+      a.split.length !== pool.bookings.length || splitSum !== fee ||
+      (proposed !== null && Number(proposed) !== fee) ||
+      a.split.some((x) => !Number.isInteger(x.feeShare) || x.feeShare < 0))
+    throw new RuleError("FEE_SPLIT_INVALID",
+      `Fee split does not add up to the artist fee (split ${splitSum} vs fee ${a.guaranteeFee}) — fee approval blocked until admin fixes the amount`);
+  if (confirming) assertRouteFeasible(pool.bookings, { stage: "confirm" });
+  assertRouteCapacity(pool.bookings, {
+    stage: confirming ? "confirm" : "invite", cfg: CATEGORIES[pool.category],
+    artistProfile: capacityProfileFor(store, a.artist.id),
+    otherBookings: otherCommittedBookings(store, pool, a.artist.id) });
+}
 export function approveRevisedFee(store, poolId, vendorId = null, options = {}) {
   const pool = store.pools.get(poolId);
   if (!pool?.assignment) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
@@ -947,6 +1038,10 @@ export function approveRevisedFee(store, poolId, vendorId = null, options = {}) 
   // confirm an artist already committed to another pool that date.
   if (a.status === "accepted_pending_fee_approval" && artistCommittedElsewhere(store, pool, a.artist.id))
     throw new RuleError("ARTIST_DOUBLE_BOOKED", "Artist already accepted another pool on this date — double-booking blocked, fee approval not recorded");
+  // Capacity/fee may have changed since accept — revalidate before recording
+  // any approval; the completing approval confirms, so it gets confirm stage.
+  if (!a.feeApproval.amountPending)
+    revalidateAssignmentForFee(store, pool, { confirming: a.status === "accepted_pending_fee_approval" });
   if (options.adminId) {
     a.feeApproval.adminApprovedBy = options.adminId;
     pushTrace(store, "backup_fee_admin_approved", { pool: poolId, artist: a.artist.id });
@@ -985,6 +1080,9 @@ export function proposeBackupFee(store, poolId, amount, options = {}) {
   const a = pool.assignment;
   if (pool.status !== "assigned" || !["awaiting_accept", "accepted_pending_fee_approval"].includes(a.status))
     throw new RuleError("POOL_NOT_ACTIVE", `Pool is ${pool.status}; backup fee cannot be proposed now`);
+  assertRouteCapacity(pool.bookings, { stage: "invite", cfg: CATEGORIES[pool.category],
+    artistProfile: capacityProfileFor(store, a.artist.id),
+    otherBookings: otherCommittedBookings(store, pool, a.artist.id) });
   const previousSplit = (a.split || []).map((x) => ({ vendor: x.vendor, vendorId: x.vendorId || null, feeShare: x.feeShare, keeps: x.keeps }));
   const shares = splitFee(pool.bookings, value);
   a.split = Object.freeze(pool.bookings.map((x, i) => {
