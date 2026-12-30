@@ -252,3 +252,191 @@ test("dynamodb-local: concurrent duplicate waitlist TransactWriteItems writes on
   assert.deepEqual(scan.Items.map((i) => i.entityType.S).sort(),
     ["WAITLIST", "WAITLIST_LOCK"]);
 });
+
+// --- Remaining ChatGPT-required races (separate handlers, final DB state) -
+async function loadState(tableName) {
+  const loaded = await dynamoPersistence(tableName, null, "production", injected).load();
+  return JSON.parse(loaded.payload);
+}
+const poolOf = (state, poolId) => new Map(state.pools).get(poolId);
+const call = (handler, path, body, auth) => handler({
+  rawPath: path,
+  requestContext: { http: { method: "POST", sourceIp: "127.0.0.1" } },
+  headers: auth, body: JSON.stringify(body),
+}).then((r) => ({ status: r.statusCode, body: JSON.parse(r.body) }));
+
+test("dynamodb-local: approval vs rejection race settles exactly one decision", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const { api, pool, payment, auth } = seededState();
+  await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+  const [h1, h2] = twoHandlers(tableName);
+  const results = await Promise.all([
+    review(h1, payment.id, auth, "verify"),
+    review(h2, payment.id, auth, "reject"),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(results.find((r) => r.status === 409).body.error, "NOT_PENDING");
+  const state = await loadState(tableName);
+  const saved = state.payments.find((p) => p.id === payment.id);
+  const payouts = state.payouts.filter((x) => x.paymentId === payment.id);
+  const refunds = state.refunds.filter((x) => x.paymentId === payment.id);
+  const savedPool = poolOf(state, pool.id);
+  assert.equal(savedPool.status, "confirmed");
+  assert.equal(savedPool.assignment.split.reduce((s, x) => s + x.feeShare, 0),
+    savedPool.assignment.guaranteeFee, "ledger split still sums to guarantee fee");
+  assert.ok(Array.isArray(savedPool.ledger));
+  if (saved.status === "paid_manual_upi") {
+    assert.equal(payouts.length, 1); assert.equal(payouts[0].amount, payment.amount);
+    assert.equal(state.metrics.manualUpiVerified, 1);
+    assert.equal(state.metrics.manualUpiRejected, 0);
+    assert.equal(state.audit.filter((a) => a.action === "manual_upi_verified").length, 1);
+    assert.equal(state.audit.filter((a) => a.action === "manual_upi_rejected").length, 0);
+  } else {
+    assert.equal(saved.status, "manual_upi_rejected");
+    assert.equal(payouts.length, 0);
+    assert.equal(state.metrics.manualUpiVerified, 0);
+    assert.equal(state.metrics.manualUpiRejected, 1);
+    assert.equal(state.audit.filter((a) => a.action === "manual_upi_verified").length, 0);
+    assert.equal(state.audit.filter((a) => a.action === "manual_upi_rejected").length, 1);
+  }
+  assert.equal(refunds.length, 0, "neither decision creates a refund");
+});
+
+test("dynamodb-local: scheduler expiry vs approval race expires once, no payout", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const { api, pool, payment, auth } = seededState({ expired: true });
+  await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+  const [h1, h2] = twoHandlers(tableName);
+  const [scheduled, approval] = await Promise.all([
+    h1({ source: "muhurat.scheduler", time: new Date().toISOString() })
+      .then((r) => ({ status: r.statusCode, body: JSON.parse(r.body) })),
+    review(h2, payment.id, auth, "verify"),
+  ]);
+  assert.equal(scheduled.status, 200);
+  assert.equal(approval.status, 409);
+  assert.ok(["NOT_PENDING", "VERIFICATION_DEADLINE_PASSED"].includes(approval.body.error),
+    approval.body.error);
+  const state = await loadState(tableName);
+  const saved = state.payments.find((p) => p.id === payment.id);
+  assert.equal(saved.status, "refund_pending");
+  assert.equal(saved.seatStatus, "released_refund_pending");
+  const savedPool = poolOf(state, pool.id);
+  assert.equal(savedPool.status, "unfilled");
+  assert.deepEqual(savedPool.unfilledDetails.expiredUnverifiedPaymentIds, [payment.id]);
+  assert.equal(savedPool.assignment.split.reduce((s, x) => s + x.feeShare, 0),
+    savedPool.assignment.guaranteeFee);
+  assert.ok(Array.isArray(savedPool.ledger));
+  const refunds = state.refunds.filter((x) => x.paymentId === payment.id);
+  assert.equal(refunds.length, 1);
+  assert.equal(refunds[0].amount, payment.amount);
+  assert.equal(refunds[0].amountPaise, payment.amountPaise);
+  assert.equal(state.payouts.filter((x) => x.paymentId === payment.id).length, 0);
+  assert.equal(state.metrics.manualUpiVerified, 0);
+  assert.ok(state.audit.filter((a) => a.action === "manual_upi_verification_expired").length <= 1);
+});
+
+test("dynamodb-local: pool/share modification (artist cancel) vs stale approval", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const { api, pool, payment, auth } = seededState();
+  await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+  const [h1, h2] = twoHandlers(tableName);
+  const [approval, cancel] = await Promise.all([
+    review(h1, payment.id, auth, "verify"),
+    call(h2, "/api/assignments/artist-cancel",
+      { poolId: pool.id, artistId: "neha", reason: "race_test" }, auth),
+  ]);
+  assert.equal(cancel.status, 200, JSON.stringify(cancel.body));
+  const state = await loadState(tableName);
+  const saved = state.payments.find((p) => p.id === payment.id);
+  const savedPool = poolOf(state, pool.id);
+  const payouts = state.payouts.filter((x) => x.paymentId === payment.id);
+  assert.notEqual(savedPool.status, "confirmed", "artist cancel always lands");
+  assert.ok(Array.isArray(savedPool.ledger));
+  if (approval.status === 200) {
+    // Approval won the conditional save first; the retried cancel must then
+    // block that payout instead of leaving it payable to the withdrawn artist.
+    assert.equal(payouts.length, 1);
+    assert.equal(payouts[0].amount, payment.amount);
+    assert.equal(payouts[0].status, "cancelled_artist_withdrew");
+    assert.equal(state.metrics.manualUpiVerified, 1);
+    if (savedPool.status === "unfilled") {
+      // No backup left: verified payment becomes refund-pending, exactly once.
+      assert.equal(saved.status, "refund_pending");
+      assert.equal(state.refunds.filter((x) => x.paymentId === payment.id).length, 1);
+    } else {
+      assert.equal(saved.status, "paid_manual_upi");
+      assert.equal(state.refunds.filter((x) => x.paymentId === payment.id).length, 0);
+    }
+  } else {
+    // Cancel won first; the retried approval re-reads the modified pool and
+    // must refuse instead of approving against the stale confirmed share.
+    assert.equal(approval.status, 409);
+    assert.ok(["NOT_PENDING", "POOL_NOT_CONFIRMED", "SHARE_MISMATCH"].includes(approval.body.error),
+      approval.body.error);
+    assert.equal(saved.status, "refund_pending",
+      "unfilled pool closes the pending proof refund-pending");
+    assert.equal(state.refunds.filter((x) => x.paymentId === payment.id).length, 1);
+    assert.equal(payouts.length, 0);
+    assert.equal(state.metrics.manualUpiVerified, 0);
+  }
+});
+
+test("dynamodb-local: save failure injection leaves no side effect; retry settles once", { skip }, async (t) => {
+  // Failure between the in-memory financial transition and its durable
+  // side effect (the conditional snapshot PutItem): nothing may persist,
+  // and the admin retry must produce exactly one payout / one refund.
+  for (const expired of [false, true]) {
+    const tableName = await makeTable(t);
+    const { api, pool, payment, auth } = seededState({ expired });
+    await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+    let failuresLeft = 1;
+    const flakyDb = { send: (command) => {
+      if (command.op === "PutItem" && failuresLeft > 0) {
+        failuresLeft--;
+        const e = new Error("injected DynamoDB failure");
+        e.name = "InternalServerError";
+        return Promise.reject(e);
+      }
+      return db.send(command);
+    } };
+    const handler = createHandler({
+      persistence: dynamoPersistence(tableName, null, "production", { sdk, db: flakyDb }),
+      invokeBedrock: null, env,
+    });
+    const failed = await review(handler, payment.id, auth, "verify");
+    assert.equal(failed.status, 500, `expired=${expired}`);
+    let state = await loadState(tableName);
+    assert.equal(state.payments.find((p) => p.id === payment.id).status,
+      "manual_upi_pending_verification", "failed save persisted no transition");
+    assert.equal(poolOf(state, pool.id).status, "confirmed");
+    assert.equal(state.payouts.filter((x) => x.paymentId === payment.id).length, 0);
+    assert.equal(state.refunds.filter((x) => x.paymentId === payment.id).length, 0);
+    assert.equal(state.metrics.manualUpiVerified, 0);
+    assert.equal(state.audit.filter((a) =>
+      ["manual_upi_verified", "manual_upi_verification_expired"].includes(a.action)).length, 0);
+
+    const retry = await review(handler, payment.id, auth, "verify");
+    state = await loadState(tableName);
+    const saved = state.payments.find((p) => p.id === payment.id);
+    const savedPool = poolOf(state, pool.id);
+    assert.ok(Array.isArray(savedPool.ledger));
+    if (!expired) {
+      assert.equal(retry.status, 200);
+      assert.equal(saved.status, "paid_manual_upi");
+      assert.equal(savedPool.status, "confirmed");
+      assert.equal(state.payouts.filter((x) => x.paymentId === payment.id).length, 1);
+      assert.equal(state.refunds.filter((x) => x.paymentId === payment.id).length, 0);
+      assert.equal(state.metrics.manualUpiVerified, 1);
+      assert.equal(state.audit.filter((a) => a.action === "manual_upi_verified").length, 1);
+    } else {
+      assert.equal(retry.status, 409);
+      assert.equal(retry.body.error, "VERIFICATION_DEADLINE_PASSED");
+      assert.equal(saved.status, "refund_pending");
+      assert.equal(savedPool.status, "unfilled");
+      assert.equal(state.payouts.filter((x) => x.paymentId === payment.id).length, 0);
+      assert.equal(state.refunds.filter((x) => x.paymentId === payment.id).length, 1);
+      assert.equal(state.metrics.manualUpiVerified, 0);
+      assert.equal(state.audit.filter((a) => a.action === "manual_upi_verification_expired").length, 1);
+    }
+  }
+});
