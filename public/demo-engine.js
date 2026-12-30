@@ -147,7 +147,10 @@ export function createDemoApi() {
       payments: split.map((x) => ({ vendor: x.vendor, vendorId: x.vendorId, amount: x.feeShare, status: "PENDING_SIMULATION", simulation: true })),
       feeApprovalRequired,
       feeApproval: { required: feeApprovalRequired, approved: !feeApprovalRequired, previousFee,
-        newFee: artist.guaranteeFee,
+        newFee: artist.guaranteeFee, proposedAmount: artist.guaranteeFee,
+        amountSource: "demo_example_only", amountPending: false,
+        adminApprovalRequired: false, adminApprovedBy: null, proposedBy: null,
+        pilotNote: "Pilot is free; no platform fee is fixed. Demo amount is an example only.", 
         previousSplit: previous ? previous.split.map((x) => ({ vendor: x.vendor, vendorId: x.vendorId || null, feeShare: x.feeShare, keeps: x.keeps })) : [],
         approvedBy: [] } };
   }

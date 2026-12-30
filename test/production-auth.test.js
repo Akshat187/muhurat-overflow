@@ -117,6 +117,9 @@ test("real Hyderabad pool assigns approved available artist, backup, fee approva
   for (const salon of salons) {
     assert.equal(api.handle("POST", "/api/approve-fee", { poolId: pool.id, vendorId: salon.user.vendorId }, auth(salon)).status, 200);
   }
+  // Step 8 (stricter): a real pool also needs admin approval of the backup
+  // fee — salon approvals alone no longer confirm it.
+  assert.equal(api.handle("POST", "/api/approve-fee", { poolId: pool.id }, auth(admin)).status, 200);
   const accepted = api.handle("POST", "/api/accept", { poolId: pool.id, artistId: artist2.user.id }, auth(artist2));
   assert.equal(accepted.body.status, "confirmed");
   assert.equal(accepted.body.assignment.phase, "CONFIRMED");
