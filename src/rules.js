@@ -726,7 +726,13 @@ export function recoverPool(store, poolId, today = new Date().toISOString().slic
 export function buildAssignment(pool, cfg, artist, previous = null) {
   const route = [...pool.bookings].sort((a, b) => a.slot.localeCompare(b.slot))
     .map(x => ({ slot: x.slot, startTime:x.startTime||x.slot, endTime:x.endTime||appointmentInterval(x).endTime, vendor: x.vendor, vendorId: x.vendorId || null, count: x.count, durationMins: x.durationMins || 60, travelMins: null, travelSource:"automatic-osrm-or-area-fallback", bufferMins:x.bufferMins??15, lat:x.lat??null, lng:x.lng??null, coordSource:x.coordSource||null, coordArea:x.coordArea||x.area }));
-  const guaranteeFee = artist.guaranteeFee || cfg.guaranteeFee;
+  // Step 8: pilot is free and no platform fee is fixed. The amount comes
+  // only from the artist's own profile day rate (runtime), a labelled demo
+  // example, or an amount an admin supplies at runtime. A real artist with
+  // no rate gets 0/pending — never a hardcoded category fee.
+  const isDemoArtist = artist.demo || ["priya", "neha"].includes(artist.id);
+  const guaranteeFee = Number(artist.guaranteeFee) > 0 ? Number(artist.guaranteeFee)
+    : isDemoArtist ? cfg.guaranteeFee : 0;
   const shares = splitFee(pool.bookings, guaranteeFee);
   // Split is frozen at lock: a later cancel is blocked (POOL_CLOSED) and the
   // committed share stays owed unless the waitlist refills the seat.
@@ -739,7 +745,9 @@ export function buildAssignment(pool, cfg, artist, previous = null) {
   // assignment can be CONFIRMED. Artist accept alone is not enough.
   const baselineFee = previous ? (previous.baselineFee ?? previous.guaranteeFee) : guaranteeFee;
   const previousFee = previous ? baselineFee : null;
-  const feeApprovalRequired = previousFee !== null && guaranteeFee > previousFee;
+  const amountPending = !(guaranteeFee > 0);
+  const feeApprovalRequired = amountPending ||
+    (previousFee !== null && guaranteeFee > previousFee);
   const invitedAt = new Date();
   const inviteExpiresAt = new Date(Math.min(
     invitedAt.getTime() + ARTIST_INVITE_TIMEOUT_HOURS * 3600e3,
@@ -747,12 +755,22 @@ export function buildAssignment(pool, cfg, artist, previous = null) {
   return { artist, status: "awaiting_accept", phase: "INVITED", route, split, splitFrozen: true, guaranteeFee, baselineFee, rejectedBy: [],
     invitedAt: invitedAt.toISOString(), inviteExpiresAt: inviteExpiresAt.toISOString(),
     inviteTimeoutHours: ARTIST_INVITE_TIMEOUT_HOURS,
-    artistRateSource: artist.demo || ["priya", "neha"].includes(artist.id) ? "demo_example_only" : "artist_profile_day_rate",
+    artistRateSource: isDemoArtist ? "demo_example_only"
+      : amountPending ? "amount_pending_admin_supply" : "artist_profile_day_rate",
     // TEST payment simulation only: no real money, no gateway, no settlement.
     payments: split.map((x) => ({ vendor: x.vendor, vendorId: x.vendorId, amount: x.feeShare, status: "PENDING_SIMULATION", simulation: true })),
     feeApprovalRequired,
     feeApproval: { required: feeApprovalRequired, approved: !feeApprovalRequired,
       previousFee, newFee: guaranteeFee,
+      proposedAmount: guaranteeFee > 0 ? guaranteeFee : null,
+      amountSource: isDemoArtist ? "demo_example_only"
+        : amountPending ? "amount_pending_admin_supply" : "artist_profile_day_rate",
+      amountPending,
+      // Real pools need BOTH every salon and an admin; labelled demo
+      // pools keep the salon-only demo flow.
+      adminApprovalRequired: !isDemoArtist,
+      adminApprovedBy: null, proposedBy: null,
+      pilotNote: "Pilot is free; no platform fee is fixed. Amount is artist-set or admin-supplied at runtime and needs salon + admin approval.",
       previousSplit: previous ? previous.split.map((x) => ({ vendor: x.vendor, vendorId: x.vendorId || null, feeShare: x.feeShare, keeps: x.keeps })) : [],
       approvedBy: [] } };
 }
@@ -912,7 +930,7 @@ export function ensureBackupPayouts(store, pool, assignment) {
     }
   }
 }
-export function approveRevisedFee(store, poolId, vendorId = null) {
+export function approveRevisedFee(store, poolId, vendorId = null, options = {}) {
   const pool = store.pools.get(poolId);
   if (!pool?.assignment) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
   const a = pool.assignment;
@@ -929,9 +947,18 @@ export function approveRevisedFee(store, poolId, vendorId = null) {
   // confirm an artist already committed to another pool that date.
   if (a.status === "accepted_pending_fee_approval" && artistCommittedElsewhere(store, pool, a.artist.id))
     throw new RuleError("ARTIST_DOUBLE_BOOKED", "Artist already accepted another pool on this date — double-booking blocked, fee approval not recorded");
-  for (const id of vendorId ? [vendorId] : salonIds)
+  if (options.adminId) {
+    a.feeApproval.adminApprovedBy = options.adminId;
+    pushTrace(store, "backup_fee_admin_approved", { pool: poolId, artist: a.artist.id });
+  }
+  // No vendorId + no admin = labelled demo action approving for all salons.
+  // An admin approving alone does NOT approve on behalf of salons.
+  const salonApprovals = vendorId ? [vendorId] : options.adminId ? [] : salonIds;
+  for (const id of salonApprovals)
     if (!a.feeApproval.approvedBy.includes(id)) a.feeApproval.approvedBy.push(id);
-  if (salonIds.every((id) => a.feeApproval.approvedBy.includes(id))) {
+  const salonsDone = salonIds.every((id) => a.feeApproval.approvedBy.includes(id));
+  const adminDone = !a.feeApproval.adminApprovalRequired || Boolean(a.feeApproval.adminApprovedBy);
+  if (salonsDone && adminDone && !a.feeApproval.amountPending) {
     a.feeApproval.approved = true;
     pushTrace(store, "revised_fee_approved", { pool: poolId, artist: a.artist.id });
     if (a.status === "accepted_pending_fee_approval") {
@@ -941,6 +968,45 @@ export function approveRevisedFee(store, poolId, vendorId = null) {
       pushTrace(store, "assignment_confirmed", { pool: poolId, artist: a.artist.id });
     }
   }
+  return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
+}
+
+// Step 8: admin supplies the backup-artist amount at runtime (pilot free,
+// no fixed platform fee, nothing hardcoded). Salons must still approve the
+// new split; the proposing admin counts as the admin approval. Recomputes
+// the split + simulation ledger rows; real payments are untouched.
+export function proposeBackupFee(store, poolId, amount, options = {}) {
+  const pool = store.pools.get(poolId);
+  if (!pool?.assignment?.artist) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
+  if (!options.adminId) { const e = new RuleError("FORBIDDEN", "Only an admin can supply the backup fee amount"); e.status = 403; throw e; }
+  const value = Number(amount);
+  if (!Number.isInteger(value) || value <= 0 || value > 1000000)
+    throw new RuleError("BAD_AMOUNT", "Supply the backup artist amount in whole rupees (positive amount agreed at runtime)");
+  const a = pool.assignment;
+  if (pool.status !== "assigned" || !["awaiting_accept", "accepted_pending_fee_approval"].includes(a.status))
+    throw new RuleError("POOL_NOT_ACTIVE", `Pool is ${pool.status}; backup fee cannot be proposed now`);
+  const previousSplit = (a.split || []).map((x) => ({ vendor: x.vendor, vendorId: x.vendorId || null, feeShare: x.feeShare, keeps: x.keeps }));
+  const shares = splitFee(pool.bookings, value);
+  a.split = Object.freeze(pool.bookings.map((x, i) => {
+    const revenue = x.count * x.pricePer;
+    return Object.freeze({ vendor: x.vendor, vendorId: x.vendorId || null, slot: x.slot, count: x.count,
+      revenue, feeShare: shares[i], keeps: revenue - shares[i], lowMargin: revenue - shares[i] <= 0 });
+  }));
+  a.guaranteeFee = value;
+  a.payments = a.split.map((x) => ({ vendor: x.vendor, vendorId: x.vendorId, amount: x.feeShare,
+    status: "PENDING_SIMULATION", simulation: true, lifecycleState: "simulation_pending" }));
+  a.feeApprovalRequired = true;
+  a.feeApproval = { required: true, approved: false,
+    previousFee: a.feeApproval?.previousFee ?? a.baselineFee ?? null,
+    newFee: value, proposedAmount: value, amountSource: "admin_supplied_runtime",
+    amountPending: false, adminApprovalRequired: true,
+    adminApprovedBy: options.adminId, proposedBy: options.adminId,
+    proposedAt: new Date().toISOString(),
+    pilotNote: "Pilot is free; no platform fee is fixed. Amount supplied by admin at runtime; every salon must approve.",
+    previousSplit, approvedBy: [] };
+  if (a.status === "accepted" ) { a.status = "accepted_pending_fee_approval"; a.phase = "ACCEPTED"; }
+  pushTrace(store, "backup_fee_proposed", { pool: poolId, artist: a.artist.id, amount: value });
+  pushTrace(store, "fee_approval_required", { pool: poolId, artist: a.artist.id });
   return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
 }
 
@@ -1196,7 +1262,11 @@ const publicAssignment = (a, ctx) => {
       .filter((p) => full || ownVendorIds.has(p.vendorId))
       .map((p) => ({ ...pick(p, ["vendor", "vendorId", "amount", "status", "simulation", "previousStatus", "refundPendingAt", "refundReason"]), lifecycleState: derivePaymentState(p) })),
     feeApproval: a.feeApproval ? {
-      ...pick(a.feeApproval, ["required", "approved"]),
+      ...pick(a.feeApproval, ["required", "approved", "amountSource", "amountPending",
+        "adminApprovalRequired", "pilotNote"]),
+      proposedAmount: money ? (a.feeApproval.proposedAmount ?? null) : null,
+      adminApproved: Boolean(a.feeApproval.adminApprovedBy),
+      proposedBy: full ? (a.feeApproval.proposedBy || null) : null,
       previousFee: money ? (a.feeApproval.previousFee ?? null) : null,
       newFee: money ? (a.feeApproval.newFee ?? null) : null,
       previousSplit: (a.feeApproval.previousSplit || []).map(splitRow).filter(Boolean),

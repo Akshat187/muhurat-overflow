@@ -87,5 +87,6 @@ test("UI: without/with toggle default With pool, assumptions, after-artist-fee w
   assert.equal(STRINGS.en.keeps, "After artist fee");
   assert.equal(STRINGS.en.moneyKeeps, "After artist fee");
   assert.doesNotMatch(STRINGS.en.feeApprovalText("a", "b", "c", "d", "e", "f"), /salon keeps/);
-  assert.match(STRINGS.en.feeApprovalText("a", "b", "c", "d", "e", "f"), /\+₹100 each/);
+  assert.match(STRINGS.en.feeApprovalText("a", "b", "c", "d", "e", "f"), /Your share changes c → d/);
+  assert.doesNotMatch(STRINGS.en.feeApprovalText("a", "b", "c", "d", "e", "f"), /\+₹100/);
 });

@@ -324,10 +324,18 @@ function feeApprovalBanner(p) {
   const a = p?.assignment;
   if (!a?.feeApprovalRequired) return "";
   if (a.feeApproval?.approved) return `<p class="hint">✓ ${esc(t().feeApprovedNote)} (${inr(a.feeApproval.previousFee)} → ${inr(a.guaranteeFee)})</p>`;
-  const oldShare = a.feeApproval.previousSplit?.[0] || { feeShare: 1500, keeps: 8500 };
-  const newShare = a.split?.[0] || { feeShare: 1600, keeps: 8400 };
+  const oldShare = a.feeApproval.previousSplit?.[0] || null;
+  const newShare = a.split?.[0] || null;
+  const amountLine = a.feeApproval.amountPending
+    ? `<p>${esc(t().backupFeeAmountPending)}</p>`
+    : oldShare && newShare
+      ? `<p>${esc(t().feeApprovalText(inr(a.feeApproval.previousFee), inr(a.guaranteeFee), inr(oldShare.feeShare), inr(newShare.feeShare), inr(oldShare.keeps), inr(newShare.keeps)))}</p>`
+      : `<p>${esc(t().feeApprovalTitle)}: ${inr(a.guaranteeFee)}</p>`;
+  const adminLine = a.feeApproval.adminApprovalRequired
+    ? `<p class="hint">${esc(a.feeApproval.adminApproved ? t().backupFeeAdminDone : t().backupFeeAdminPending)}</p>` : "";
   return `<div class="fee-approval" role="alert"><b>⚠ ${esc(t().feeApprovalTitle)}</b>
-    <p>${esc(t().feeApprovalText(inr(a.feeApproval.previousFee), inr(a.guaranteeFee), inr(oldShare.feeShare), inr(newShare.feeShare), inr(oldShare.keeps), inr(newShare.keeps)))}</p>
+    ${amountLine}${adminLine}
+    <p class="hint">${esc(t().backupFeePilotNote)}</p>
     <button type="button" class="primary" data-approve-fee="1" data-pool-id="${esc(p.id)}">${esc(t().approveFeeBtn)}</button></div>`;
 }
 function bindFeeApproval() {
