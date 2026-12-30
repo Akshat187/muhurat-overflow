@@ -253,7 +253,7 @@ test("bridal workload survives booking storage; invalid bridal count rejected", 
   const r = validateRouteCapacity({ bookings: [stored], legs: [], stage: "confirm",
     artistProfile: { ...fullProfile, bridalMinutes: 240 }, ...cfg, maxSalons: 3 });
   assert.equal(r.metrics.bridalGuests, 1);
-  assert.equal(r.metrics.bridalWorkMins, 180);
+  assert.equal(r.metrics.bridalWorkMins, 240); // required: 1 x declared 240, not allocated 180
   assert.ok(r.errors.some((e) => e.code === "ARTIST_BRIDAL_TIME_TOO_SHORT"));
   assert.throws(() => addBooking(s, { vendorId: "demo-salon-b", date: "2026-12-25",
     area: "Sector 12", category: "party-makeup", slot: "13:00", count: 1,
@@ -319,4 +319,17 @@ test("two-pool concurrency: same artist accepts two pools, exactly one confirms"
   const pools = new Map(JSON.parse(saved.payload).pools);
   const confirmed = [pool1, pool2].filter((id) => pools.get(id).status === "confirmed");
   assert.equal(confirmed.length, 1);
+});
+
+test("bridal workload formula: mixed stop total time, not per-guest duration", () => {
+  // 6 guests x 90 min = 540 allocated; need 1x180 bridal + 5x60 guest = 480.
+  const ok = [{ ...stop("A", "10:00", 6, 90), bridalCount: 1 }];
+  assert.equal(validateRouteCapacity({ bookings: ok, legs: [], stage: "confirm",
+    artistProfile: fullProfile, threshold: 6, slotCapacity: 6, maxSalons: 3 }).ok, true);
+  // 6 x 60 = 360 allocated < 480 required: guest segment short.
+  const short = [{ ...stop("A", "10:00", 6, 60), bridalCount: 1 }];
+  const r = validateRouteCapacity({ bookings: short, legs: [], stage: "confirm",
+    artistProfile: fullProfile, threshold: 6, slotCapacity: 6, maxSalons: 3 });
+  assert.ok(r.errors.some((e) => e.code === "ARTIST_GUEST_TIME_TOO_SHORT"));
+  assert.equal(r.metrics.bridalWorkMins, 180);
 });

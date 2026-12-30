@@ -116,6 +116,7 @@ export function validateRouteCapacity({
       warnings.push({ code: "ROUTE_PROVISIONAL", message: `${l.fromVendor} → ${l.toVendor} travel is provisional (no OSRM road route / live traffic)` });
   }
 
+  let declaredBridalMinutes = null;
   const p = artistProfile && typeof artistProfile === "object" ? artistProfile : null;
   const mustDeclare = stage === "confirm" || stage === "invite";
   const hasBridal = allStops.some((b) => b.bridalCount > 0);
@@ -144,7 +145,7 @@ export function validateRouteCapacity({
     }
     const maxGuests = num(p.maxGuestsPerDay), perHour = num(p.guestsPerHour),
       guestMinutes = num(p.guestMinutes), workingHours = num(p.workingHoursPerDay),
-      bridalMinutes = num(p.bridalMinutes), teamSize = num(p.teamSize) || 1;
+      bridalMinutes = declaredBridalMinutes = num(p.bridalMinutes), teamSize = num(p.teamSize) || 1;
     // Core declaration = the fields the artist form actually collects.
     // workingHoursPerDay is enforced when present but is not collected by
     // the form, so requiring it would block every real artist.
@@ -177,17 +178,27 @@ export function validateRouteCapacity({
       const pace = 60 * teamSize / duration;
       if (perHour !== null && pace > perHour)
         err("ARTIST_RATE_EXCEEDED", `Booking pace ${Math.round(pace * 10) / 10} guests/hour at ${b.vendor} exceeds artist declared ${perHour} guests/hour (team ${teamSize})`);
-      if (b.bridalCount > 0 && bridalMinutes !== null && duration < bridalMinutes)
+      // durationMins is per guest, so a stop allocates count*duration
+      // elapsed minutes (count*duration*teamSize person-minutes).
+      // Required workload is bridalCount*bridalMinutes +
+      // nonBridal*guestMinutes — comparing duration alone to
+      // bridalMinutes wrongly rejects a mixed stop whose total time
+      // covers the bride, and wrongly passes one whose total does not.
+      const allocated = b.count * duration * teamSize;
+      const bridalReq = b.bridalCount * (bridalMinutes ?? duration);
+      const guestReq = (b.count - b.bridalCount) * (guestMinutes ?? duration);
+      if (b.bridalCount > 0 && bridalMinutes !== null &&
+          (b.count * duration < bridalMinutes || allocated < bridalReq))
         // One bride's elapsed time is not shortened by team size.
-        err("ARTIST_BRIDAL_TIME_TOO_SHORT", `Duration ${duration} min at ${b.vendor} is below artist declared ${bridalMinutes} min for one bridal look`);
-      // Mixed stop: non-bridal guests still need their declared guest time;
-      // a bridal guest in the same stop must not mask guest workload.
-      if (b.count - b.bridalCount > 0 && guestMinutes !== null && duration * teamSize < guestMinutes)
-        err("ARTIST_GUEST_TIME_TOO_SHORT", `Duration ${duration} min/guest at ${b.vendor} is below artist declared ${guestMinutes} min/guest (team ${teamSize})`);
+        err("ARTIST_BRIDAL_TIME_TOO_SHORT", `Stop at ${b.vendor} allocates ${allocated} person-min but ${b.bridalCount} bridal look(s) need ${bridalReq} min (artist declared ${bridalMinutes} min/bridal)`);
+      // Mixed stop: non-bridal guests still need their declared guest
+      // time after the bridal workload; bridal must not mask it.
+      if (b.count - b.bridalCount > 0 && guestMinutes !== null && allocated - bridalReq < guestReq)
+        err("ARTIST_GUEST_TIME_TOO_SHORT", `Stop at ${b.vendor} leaves ${Math.max(0, allocated - bridalReq)} person-min for ${b.count - b.bridalCount} guest(s) needing ${guestReq} min (artist declared ${guestMinutes} min/guest, team ${teamSize})`);
     }
   }
   return { ok: errors.length === 0, errors, warnings,
     metrics: { totalGuests, poolGuests, otherGuests, salonCount, stopCount: stops.length, totalWorkMins, totalTravelMins, spanMins,
       bridalGuests: allStops.reduce((s, b) => s + b.bridalCount, 0),
-      bridalWorkMins: allStops.reduce((s, b) => s + b.bridalCount * (Number.isFinite(b.durationMins) ? b.durationMins : 0), 0) } };
+      bridalWorkMins: allStops.reduce((s, b) => s + b.bridalCount * (declaredBridalMinutes ?? (Number.isFinite(b.durationMins) ? b.durationMins : 0)), 0) } };
 }
