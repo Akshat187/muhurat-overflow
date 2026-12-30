@@ -206,6 +206,7 @@
 
   <section class="card saas" id="addCard">
     <h2 data-i18n="addBookings"></h2>
+    <p class="journey-steps" data-i18n="salonJourneySteps"></p>
     <label for="chat"><span data-i18n="chatLabel"></span></label>
     <textarea id="chat" rows="2" maxlength="500">25 Dec 2 extra makeup Sector 12 4pm 5000 each</textarea>
     <p class="hint" data-i18n="chatHint"></p>
@@ -229,6 +230,8 @@
       </div>
       <label><span data-i18n="priceEach"></span>
         <input name="pricePer" type="number" min="1" max="100000" value="5000" required></label>
+      <details class="advanced-timing">
+        <summary data-i18n="advancedTiming">Advanced timing &amp; location (optional — defaults work)</summary>
       <section class="route-panel" aria-labelledby="routePanelTitle">
         <div class="route-panel-head">
           <div><h3 id="routePanelTitle">Route timing check</h3><p>One artist must finish, travel and still reach the next salon on time.</p></div>
@@ -270,6 +273,7 @@
         </details>
         <p class="hint route-rule-note">Route check is enforced on actual times: appointment end + automatic OSRM travel (area-coordinate fallback when salon coordinates are missing, no live traffic) + safety buffer must be before the next salon start, or booking is blocked with earliest possible start and travel source.</p>
       </section>
+      </details>
       <section class="consent-box" aria-labelledby="consentTitle">
         <h3 id="consentTitle" data-i18n="consentTitle"></h3>
         <p class="hint" data-i18n="consentText"></p>
@@ -626,6 +630,7 @@
 <section data-view="salon" id="view-salon" class="classical" data-classical="v2" hidden>
   <button type="button" class="ghost back" data-go="pool" data-i18n="backPool"></button>
   <section class="card saas workspace" id="salonDash" data-workspace="salon" aria-label="Salon workspace"><h2 data-i18n="salonDashTitle"></h2><p class="hint" data-i18n="salonDashSub"></p>
+    <div id="salonNextStep" class="next-step-banner" role="status" aria-live="polite"></div>
     <p class="hint" id="salonWho"></p><div id="salonAccount" class="account-panel"></div>
     <div id="salonNotices"></div><div id="salonPoolSelector"></div><div id="salonAgenda" class="classical-agenda" aria-label="Salon agenda"></div><div class="dash-grid summary-cards" id="salonSummary" aria-label="Salon summary"></div><h3 data-i18n="classicalTravelRoute"></h3><div id="salonRouteTimeline"></div><div id="salonLedger" class="classical-ledger"></div><h3>Payment tracking</h3><div id="salonPaymentTracking"></div><div class="live-panel" id="salonLive"></div><div class="chart-card"><h3 data-i18n="bookingGrowth"></h3><div id="salonChart" class="bar-chart" aria-label="Pool bookings chart"></div></div>
     <p class="hint" data-i18n="demoCalcNote"></p>
