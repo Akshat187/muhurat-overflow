@@ -19,7 +19,7 @@ import { REVEAL_PURPOSES, decryptContactKms, encryptContactKms } from "./contact
 import { RATE_LIMITS, checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { derivePaymentState, paymentReconciliation } from "./lifecycle.js";
 import { demoEnabled, featureEnabled, legacyPilot, publicConfig } from "./config.js";
-import { ENQUIRY_STATUSES, acceptCommissionTerms, acceptQuote, adminEnquiry, adjustCommission, assignFounding, completeBooking, createEnquiry, createQuote, ensureCityPricingStore, publicCities, publicCompletedBooking, publicEnquiry, publicEntitlement, publicLedgerEntry, publicQuote, recordCommission, serviceability, setArtistPricing } from "./city-pricing-commission.js";
+import { ENQUIRY_STATUSES, acceptCommissionTerms, acceptQuote, adminEnquiry, adjustCommission, assignFounding, completeBooking, createCompletionConfirmation, createEnquiry, createQuote, ensureCityPricingStore, publicCities, publicCompletedBooking, publicCompletionConfirmation, publicEnquiry, publicEntitlement, publicLedgerEntry, publicQuote, recordCommission, serviceability, setArtistPricing } from "./city-pricing-commission.js";
 import { classifyRecord, createTrustVerifier, isPublicRealRecord } from "./schema.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markManualRefundPaid, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
@@ -34,7 +34,7 @@ const POST_ROUTES = new Set([
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/assignments/artist-cancel", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/profile/day-rate", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/admin/backup-fee/propose",
   "/api/jobs/run", "/api/waitlist", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export",
-  "/api/serviceability", "/api/enquiries", "/api/city-waitlist", "/api/admin/enquiries/status", "/api/profile/pricing", "/api/profile/commission-terms", "/api/quotes", "/api/quotes/accept", "/api/admin/founding/assign", "/api/admin/commission/record", "/api/admin/commission/adjust", "/api/admin/bookings/complete",
+  "/api/serviceability", "/api/enquiries", "/api/city-waitlist", "/api/admin/enquiries/status", "/api/profile/pricing", "/api/profile/commission-terms", "/api/quotes", "/api/quotes/accept", "/api/admin/founding/assign", "/api/admin/commission/record", "/api/admin/commission/adjust", "/api/admin/bookings/complete", "/api/bookings/completion-confirmation",
 ]);
 
 export function createApi(options = {}) {
@@ -43,7 +43,7 @@ export function createApi(options = {}) {
   function seed() {
     const prior = store ? ensureAuthStore(store) : null;
     const users = prior?.users, sessions = prior?.sessions, challenges = prior?.mfaChallenges, auditLog = prior?.audit, userSeq = prior?.userSeq, evidence = prior?.verificationEvidence;
-    const prod = prior ? { enquiries: prior.enquiries, quotes: prior.quotes, commissionLedger: prior.commissionLedger, foundingEntitlements: prior.foundingEntitlements, completedBookings: prior.completedBookings, rateLimits: prior.rateLimits, otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
+    const prod = prior ? { enquiries: prior.enquiries, quotes: prior.quotes, commissionLedger: prior.commissionLedger, foundingEntitlements: prior.foundingEntitlements, completedBookings: prior.completedBookings, completionConfirmations: prior.completionConfirmations, rateLimits: prior.rateLimits, otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
     store = seedDemoVendors(createStore());
     if (users) { store.users = users; store.sessions = sessions; store.mfaChallenges = challenges || new Map(); store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod); }
     const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", pricePer: 5000 };
@@ -162,6 +162,9 @@ export function createApi(options = {}) {
     completedBookings: actor ? (store.completedBookings || []).filter((b) => actor.role === "admin" ||
       store.vendors.get(b.artistVendorId)?.ownerUserId === actor.id ||
       store.quotes.find((q) => q.id === b.quoteId)?.createdBy === actor.id).map(publicCompletedBooking) : [],
+    completionConfirmations: actor ? (store.completionConfirmations || []).filter((c) => actor.role === "admin" ||
+      c.confirmedBy === actor.id ||
+      store.vendors.get(c.artistVendorId)?.ownerUserId === actor.id).map(publicCompletionConfirmation) : [],
     demoDate: DEMO_DATE,
   });
 
@@ -520,7 +523,7 @@ export function createApi(options = {}) {
         if (!normalizedHeaders["x-demo-session"] || actor) requireRole(actor, ["admin"]);
         if (path === "/api/seed") seed();
         else {
-          const users = store.users, sessions = store.sessions, challenges = store.mfaChallenges, auditLog = store.audit, userSeq = store.userSeq, evidence = store.verificationEvidence, prod = { enquiries: store.enquiries, quotes: store.quotes, commissionLedger: store.commissionLedger, foundingEntitlements: store.foundingEntitlements, completedBookings: store.completedBookings, otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
+          const users = store.users, sessions = store.sessions, challenges = store.mfaChallenges, auditLog = store.audit, userSeq = store.userSeq, evidence = store.verificationEvidence, prod = { enquiries: store.enquiries, quotes: store.quotes, commissionLedger: store.commissionLedger, foundingEntitlements: store.foundingEntitlements, completedBookings: store.completedBookings, completionConfirmations: store.completionConfirmations, otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
           store = seedDemoVendors(createStore());
           store.users = users; store.sessions = sessions; store.mfaChallenges = challenges || new Map(); store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod);
         }
@@ -590,6 +593,13 @@ export function createApi(options = {}) {
         const quote = acceptQuote(store, body.quoteId, actor, envOf(), RuleError);
         audit(store, actor, "quote_accepted", quote.artistVendorId, { quoteId: quote.id });
         return ok(200, { quote: publicQuote(quote) });
+      }
+      if (path === "/api/bookings/completion-confirmation") {
+        requireUser(actor);
+        const { confirmation, duplicate } = createCompletionConfirmation(store, body, actor, envOf(), RuleError);
+        if (!duplicate) audit(store, actor, "booking_completion_confirmed", confirmation.artistVendorId,
+          { confirmationId: confirmation.id, quoteId: confirmation.quoteId });
+        return ok(duplicate ? 200 : 201, { confirmation: publicCompletionConfirmation(confirmation), duplicate });
       }
       if (path === "/api/admin/bookings/complete") {
         requireRole(actor, ["admin"]); rateLimit("adminAction", actor.id);

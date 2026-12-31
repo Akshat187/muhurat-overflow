@@ -26,7 +26,7 @@ export function serializeStore(store) {
     waitlist: store.waitlist || [],
     verificationEvidence: store.verificationEvidence || {},
     enquiries: store.enquiries || [], quotes: store.quotes || [],
-    commissionLedger: store.commissionLedger || [], foundingEntitlements: store.foundingEntitlements || [], completedBookings: store.completedBookings || [],
+    commissionLedger: store.commissionLedger || [], foundingEntitlements: store.foundingEntitlements || [], completedBookings: store.completedBookings || [], completionConfirmations: store.completionConfirmations || [],
   });
 }
 export function restoreStore(payload) {
@@ -57,6 +57,7 @@ export function restoreStore(payload) {
     commissionLedger: Array.isArray(data.commissionLedger) ? data.commissionLedger : [],
     foundingEntitlements: Array.isArray(data.foundingEntitlements) ? data.foundingEntitlements : [],
     completedBookings: Array.isArray(data.completedBookings) ? data.completedBookings : [],
+    completionConfirmations: Array.isArray(data.completionConfirmations) ? data.completionConfirmations : [],
   };
 }
 

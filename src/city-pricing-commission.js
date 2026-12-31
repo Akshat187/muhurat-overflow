@@ -56,6 +56,7 @@ export function ensureCityPricingStore(store) {
   store.commissionLedger = Array.isArray(store.commissionLedger) ? store.commissionLedger : [];
   store.foundingEntitlements = Array.isArray(store.foundingEntitlements) ? store.foundingEntitlements : [];
   store.completedBookings = Array.isArray(store.completedBookings) ? store.completedBookings : [];
+  store.completionConfirmations = Array.isArray(store.completionConfirmations) ? store.completionConfirmations : [];
   return store;
 }
 
@@ -251,23 +252,100 @@ export function acceptQuote(store, quoteId, actor, env, RuleError, now = new Dat
 }
 
 // ---- Real booking completion lifecycle ----
-// An accepted quote is the booking reservation. Only an admin-attested
-// completion (explicit serviceCompleted + evidence reference, server
-// timestamp, service date reached in Asia/Kolkata) creates the
-// authoritative completedBookings record commission may use. Callers can
-// never supply completedAt/artist/guests/city: all derive from the quote
-// snapshot. Idempotent per quote; a second completion returns the same
-// booking and never creates a second commissionable record.
+// An accepted quote is the booking reservation. Completion evidence is a
+// SERVER record, never an admin-supplied string: the salon that created
+// the quote confirms service receipt through an authenticated endpoint,
+// which stamps quote/artist/guests/city/date from the quote snapshot and
+// a server timestamp. Admin completion must reference that exact record;
+// a fabricated id, another booking's confirmation, or any tampered field
+// is refused. The same record is re-verified before commission accrual.
+const kolkataDate = (now) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata",
+  year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+
+export function createCompletionConfirmation(store, body = {}, actor, env, RuleError, now = new Date()) {
+  ensureCityPricingStore(store);
+  const quote = store.quotes.find((q) => q.id === clean(body.quoteId, 80));
+  if (!quote) throw err(RuleError, "NO_QUOTE", "Quote not found", 404);
+  // Only the salon/customer party that created the quote can confirm
+  // receipt. The artist cannot self-confirm and an admin cannot mint
+  // evidence for a booking they did not receive.
+  if (!actor || actor.role === "admin" || quote.createdBy !== actor.id)
+    throw err(RuleError, "COMPLETION_CONFIRMER_FORBIDDEN",
+      "Only the salon that created this quote can confirm service completion", 403);
+  if (quote.status === "expired" || (Date.parse(quote.expiresAt) <= now.getTime() && quote.status !== "accepted"))
+    throw err(RuleError, "QUOTE_EXPIRED", "An expired quote cannot be confirmed completed", 422);
+  if (quote.status !== "accepted")
+    throw err(RuleError, "QUOTE_NOT_ACCEPTED", "Only an accepted quote booking can be confirmed completed", 422);
+  if (!cityStatus(env, quote.cityId).bookable)
+    throw err(RuleError, "BOOKING_NOT_OPEN", "Booking is not open yet for this city", 403);
+  if (body.serviceCompleted !== true)
+    throw err(RuleError, "SERVICE_COMPLETION_REQUIRED", "Explicit serviceCompleted confirmation required", 422);
+  if (quote.date > kolkataDate(now))
+    throw err(RuleError, "BOOKING_NOT_DUE", `Service date ${quote.date} has not been reached yet`, 422);
+  const existing = store.completionConfirmations.find((x) => x.quoteId === quote.id && x.status === "confirmed");
+  if (existing) return { confirmation: existing, duplicate: true };
+  const confirmation = { id: randomUUID(), status: "confirmed", serviceCompleted: true,
+    quoteId: quote.id, artistVendorId: quote.artistVendorId, cityId: quote.cityId,
+    guests: quote.guests, date: quote.date, categoryId: quote.categoryId,
+    confirmedBy: actor.id, confirmerRole: actor.role,
+    confirmedAt: now.toISOString(), source: "quote_creator_confirmation",
+    consumedByBookingId: null };
+  store.completionConfirmations.push(confirmation);
+  return { confirmation, duplicate: false };
+}
+export const publicCompletionConfirmation = (c) => ({ ...c });
+
+// Resolve + fully validate the server evidence record for a quote (and,
+// when given, the completed booking claiming it). Every snapshot field
+// must match; caller-supplied strings are never evidence by themselves.
+export function resolveCompletionEvidence(store, quote, evidenceId, RuleError, { bookingId = null, now = new Date() } = {}) {
+  ensureCityPricingStore(store);
+  const id = clean(evidenceId, 120);
+  if (!id)
+    throw err(RuleError, "COMPLETION_EVIDENCE_REQUIRED",
+      "Completion requires evidenceId of a server completion-confirmation record", 422);
+  const record = store.completionConfirmations.find((x) => x.id === id);
+  if (!record)
+    throw err(RuleError, "COMPLETION_EVIDENCE_NOT_FOUND",
+      "No server completion-confirmation record exists for this evidenceId; fabricated evidence is refused", 422);
+  const confirmedMs = Date.parse(record.confirmedAt || "");
+  const mismatch =
+    record.status !== "confirmed" || record.serviceCompleted !== true ||
+    record.source !== "quote_creator_confirmation" ||
+    record.quoteId !== quote.id || record.artistVendorId !== quote.artistVendorId ||
+    record.cityId !== quote.cityId || record.guests !== quote.guests ||
+    record.date !== quote.date || record.categoryId !== quote.categoryId ||
+    !record.confirmedBy || record.confirmedBy !== quote.createdBy ||
+    record.confirmerRole === "admin" || !Number.isFinite(confirmedMs) ||
+    confirmedMs > now.getTime() ||
+    (quote.acceptedAt && confirmedMs < Date.parse(quote.acceptedAt)) ||
+    (record.consumedByBookingId && bookingId && record.consumedByBookingId !== bookingId);
+  if (mismatch)
+    throw err(RuleError, "COMPLETION_EVIDENCE_MISMATCH",
+      "Completion evidence does not match this quote/booking server record", 422);
+  return record;
+}
+
 export function completeBooking(store, body = {}, actor, env, RuleError, now = new Date()) {
   ensureCityPricingStore(store);
   if (body.completedAt != null)
     throw err(RuleError, "COMPLETED_AT_SERVER_ONLY", "completedAt is set by the server at completion, not by the request", 422);
   const quote = store.quotes.find((q) => q.id === clean(body.quoteId, 80));
   if (!quote) throw err(RuleError, "NO_QUOTE", "Quote not found", 404);
+  // Legacy free-text evidenceRef is not evidence. It is accepted only as
+  // an alias when it exactly equals the server record id in evidenceId.
+  const evidenceId = clean(body.evidenceId, 120) || null;
+  if (body.evidenceRef != null && clean(body.evidenceRef, 200) !== evidenceId)
+    throw err(RuleError, "COMPLETION_EVIDENCE_MISMATCH",
+      "evidenceRef must be the server completion-confirmation id (evidenceId), not a free-text reference", 422);
   const existing = store.completedBookings.find((b) => b.quoteId === quote.id);
   if (existing) {
     if (existing.id !== `booking-${quote.id}` || existing.status !== "completed")
       throw err(RuleError, "BOOKING_COMPLETION_CONFLICT", "A different completion record already exists for this quote", 409);
+    // Idempotent retry must present the same verifiable evidence.
+    resolveCompletionEvidence(store, quote, evidenceId, RuleError, { bookingId: existing.id, now });
+    if (existing.completionEvidenceId !== evidenceId)
+      throw err(RuleError, "COMPLETION_EVIDENCE_MISMATCH", "This booking was completed with different evidence", 422);
     return { booking: existing, duplicate: true };
   }
   if (quote.status === "expired" || Date.parse(quote.expiresAt) <= now.getTime() && quote.status !== "accepted")
@@ -278,12 +356,8 @@ export function completeBooking(store, body = {}, actor, env, RuleError, now = n
     throw err(RuleError, "BOOKING_NOT_OPEN", "Booking is not open yet for this city", 403);
   if (body.serviceCompleted !== true)
     throw err(RuleError, "SERVICE_COMPLETION_REQUIRED", "Explicit serviceCompleted attestation required", 422);
-  const evidenceRef = clean(body.evidenceRef, 200);
-  if (!evidenceRef)
-    throw err(RuleError, "COMPLETION_EVIDENCE_REQUIRED", "Completion evidence reference (salon/customer confirmation) required", 422);
-  const todayKolkata = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata",
-    year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-  if (quote.date > todayKolkata)
+  const evidence = resolveCompletionEvidence(store, quote, evidenceId, RuleError, { now });
+  if (quote.date > kolkataDate(now))
     throw err(RuleError, "BOOKING_NOT_DUE", `Service date ${quote.date} has not been reached yet`, 422);
   const vendor = store.vendors.get(quote.artistVendorId);
   if (!vendor || vendor.demo)
@@ -292,8 +366,11 @@ export function completeBooking(store, body = {}, actor, env, RuleError, now = n
     artistVendorId: quote.artistVendorId, cityId: quote.cityId, guests: quote.guests,
     date: quote.date, categoryId: quote.categoryId, demo: false,
     completedAt: now.toISOString(), completedBy: actor?.id || null,
-    completionEvidenceRef: evidenceRef, source: "accepted_quote_lifecycle" };
+    completionEvidenceId: evidence.id, completionEvidenceRef: evidence.id,
+    completionConfirmedBy: evidence.confirmedBy, completionConfirmedAt: evidence.confirmedAt,
+    source: "accepted_quote_lifecycle" };
   store.completedBookings.push(booking);
+  evidence.consumedByBookingId = booking.id;
   quote.status = "completed"; quote.completedAt = booking.completedAt; quote.bookingId = booking.id;
   return { booking, duplicate: false };
 }
@@ -413,6 +490,7 @@ function findAuthoritativeBooking(store, bookingRef) {
       artistVendorId: clean(b.artistVendorId || b.artistId, 80) || null,
       completedAt: b.completedAt || null, cityId: b.cityId ? cityIdOf(b.cityId) : null,
       guests: Number.isInteger(b.guests) ? b.guests : Number.isInteger(b.guestCount) ? b.guestCount : null,
+      completionEvidenceId: clean(b.completionEvidenceId, 120) || null,
       demo: !!b.demo };
   }
   for (const pool of store.pools?.values?.() || []) {
@@ -468,6 +546,13 @@ export function recordCommission(store, body = {}, env, RuleError, now = new Dat
   const quote = store.quotes.find((q) => q.id === booking.quoteId);
   if (!quote || !["accepted", "completed"].includes(quote.status))
     throw err(RuleError, "QUOTE_NOT_ACCEPTED", "Commission needs the booking's accepted quote snapshot", 422);
+  // Commission re-verifies the server completion evidence: a completed
+  // booking row without a matching quote-creator confirmation record
+  // (fabricated, tampered, or another booking's evidence) never accrues.
+  const evidence = resolveCompletionEvidence(store, quote, booking.completionEvidenceId,
+    RuleError, { bookingId: booking.id, now });
+  if (Date.parse(evidence.confirmedAt) > Date.parse(booking.completedAt || ""))
+    throw err(RuleError, "COMPLETION_EVIDENCE_MISMATCH", "Completion was recorded before service was confirmed", 422);
   if (store.commissionLedger.some((x) => x.kind === "commission" && x.quoteId === quote.id))
     throw err(RuleError, "QUOTE_ALREADY_USED", "This quote already funded commission for another booking; quotes cannot be reused", 409);
   if (!booking.artistVendorId || booking.artistVendorId !== quote.artistVendorId)

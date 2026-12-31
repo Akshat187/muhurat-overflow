@@ -4,7 +4,7 @@ import { createApi } from "../src/api.js";
 import { serializeStore, restoreStore } from "../src/persistence.js";
 import { storeToEntityItems, entityItemsToStore } from "../src/entity-store.js";
 import { chooseSnapshotScope, isMutating } from "../src/lambda.js";
-import { acceptQuote, bpsOf, cityStatus, foundingQueue } from "../src/city-pricing-commission.js";
+import { acceptQuote, assignFounding, bpsOf, cityStatus, completeBooking, createCompletionConfirmation, foundingQueue, recordCommission } from "../src/city-pricing-commission.js";
 import { RuleError } from "../src/rules.js";
 
 const auth = (t) => ({ authorization: `Bearer ${t}` });
@@ -53,10 +53,18 @@ function acceptedQuote(api, salon, vid, over = {}) {
   assert.equal(a.status, 200, JSON.stringify(a.body));
   return q.body.quote.id;
 }
-function completeViaLifecycle(api, admin, quoteId, over = {}) {
-  const r = api.handle("POST", "/api/admin/bookings/complete",
-    { quoteId, serviceCompleted: true, evidenceRef: "salon-confirmation-1", ...over }, auth(admin.token));
+function confirmCompletion(api, salon, quoteId) {
+  const r = api.handle("POST", "/api/bookings/completion-confirmation",
+    { quoteId, serviceCompleted: true }, auth(salon.token));
   assert.equal(r.status, 201, JSON.stringify(r.body));
+  return r.body.confirmation;
+}
+function completeViaLifecycle(api, admin, salon, quoteId, over = {}) {
+  const confirmation = confirmCompletion(api, salon, quoteId);
+  const r = api.handle("POST", "/api/admin/bookings/complete",
+    { quoteId, serviceCompleted: true, evidenceId: confirmation.id, ...over }, auth(admin.token));
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.booking.completionEvidenceId, confirmation.id);
   return r.body.booking;
 }
 
@@ -170,7 +178,7 @@ test("PR9 commission OFF by default; founding 0% x3 then 10%, idempotent, adjust
   // the authoritative completedBookings record (no hand-pushed fixture).
   const lifecycleBooking = () => {
     const quoteId = acceptedQuote(api, salon, vid);
-    const booking = completeViaLifecycle(api, admin, quoteId);
+    const booking = completeViaLifecycle(api, admin, salon, quoteId);
     assert.equal(booking.id, `booking-${quoteId}`);
     assert.equal(booking.status, "completed");
     assert.equal(booking.artistVendorId, vid); assert.equal(booking.guests, 4);
@@ -179,7 +187,7 @@ test("PR9 commission OFF by default; founding 0% x3 then 10%, idempotent, adjust
     assert.equal(api.store.quotes.find((q) => q.id === quoteId).status, "completed");
     // Duplicate completion is idempotent, no second record.
     const dup = api.handle("POST", "/api/admin/bookings/complete",
-      { quoteId, serviceCompleted: true, evidenceRef: "again" }, auth(admin.token));
+      { quoteId, serviceCompleted: true, evidenceId: booking.completionEvidenceId }, auth(admin.token));
     assert.equal(dup.status, 200); assert.equal(dup.body.duplicate, true);
     return { bookingRef: booking.id, quoteId };
   };
@@ -274,7 +282,7 @@ test("PR8 expired quote: accept refused, never completable, no commission", () =
   const accept = api.handle("POST", "/api/quotes/accept", { quoteId }, auth(salon.token));
   assert.equal(accept.status, 422);
   const complete = api.handle("POST", "/api/admin/bookings/complete",
-    { quoteId, serviceCompleted: true, evidenceRef: "x" }, auth(admin.token));
+    { quoteId, serviceCompleted: true, evidenceId: "fabricated-evidence" }, auth(admin.token));
   assert.equal(complete.status, 422); assert.equal(complete.body.error, "QUOTE_EXPIRED");
   assert.equal(api.store.completedBookings.length, 0);
   const record = api.handle("POST", "/api/admin/commission/record",
@@ -283,16 +291,21 @@ test("PR8 expired quote: accept refused, never completable, no commission", () =
   // Future-dated accepted booking cannot be completed early; caller
   // completedAt / missing attestation / missing evidence all refused.
   const futureQuote = acceptedQuote(api, salon, vid, { date: "2999-01-01" });
+  // Salon cannot confirm a future service; admin cannot complete it either.
+  const earlyConfirm = api.handle("POST", "/api/bookings/completion-confirmation",
+    { quoteId: futureQuote, serviceCompleted: true }, auth(salon.token));
+  assert.equal(earlyConfirm.body.error, "BOOKING_NOT_DUE");
   for (const [body, code] of [
-    [{ quoteId: futureQuote, serviceCompleted: true, evidenceRef: "x" }, "BOOKING_NOT_DUE"],
-    [{ quoteId: futureQuote, serviceCompleted: true, evidenceRef: "x", completedAt: new Date().toISOString() }, "COMPLETED_AT_SERVER_ONLY"],
-    [{ quoteId: futureQuote, evidenceRef: "x" }, "SERVICE_COMPLETION_REQUIRED"],
-    [{ quoteId: futureQuote, serviceCompleted: true }, "COMPLETION_EVIDENCE_REQUIRED"]]) {
+    [{ quoteId: futureQuote, serviceCompleted: true, evidenceId: "fabricated" }, "COMPLETION_EVIDENCE_NOT_FOUND"],
+    [{ quoteId: futureQuote, serviceCompleted: true, evidenceId: "fabricated", completedAt: new Date().toISOString() }, "COMPLETED_AT_SERVER_ONLY"],
+    [{ quoteId: futureQuote, evidenceId: "fabricated" }, "SERVICE_COMPLETION_REQUIRED"],
+    [{ quoteId: futureQuote, serviceCompleted: true }, "COMPLETION_EVIDENCE_REQUIRED"],
+    [{ quoteId: futureQuote, serviceCompleted: true, evidenceRef: "salon said yes" }, "COMPLETION_EVIDENCE_MISMATCH"]]) {
     const r = api.handle("POST", "/api/admin/bookings/complete", body, auth(admin.token));
     assert.equal(r.body.error, code, JSON.stringify(r.body));
   }
   assert.equal(api.handle("POST", "/api/admin/bookings/complete",
-    { quoteId: futureQuote, serviceCompleted: true, evidenceRef: "x" }, auth(salon.token)).status, 403);
+    { quoteId: futureQuote, serviceCompleted: true, evidenceId: "fabricated" }, auth(salon.token)).status, 403);
   assert.equal(api.store.completedBookings.length, 0);
 });
 
@@ -304,7 +317,7 @@ test("PR9 concurrent commission: same booking once, founding last free slot spen
   assert.equal(api.handle("POST", "/api/admin/founding/assign", { artistVendorId: vid }, auth(admin.token)).status, 201);
   const lifecycle = () => {
     const quoteId = acceptedQuote(api, salon, vid);
-    return { quoteId, bookingRef: completeViaLifecycle(api, admin, quoteId).id };
+    return { quoteId, bookingRef: completeViaLifecycle(api, admin, salon, quoteId).id };
   };
   const record = ({ bookingRef, quoteId }) => api.handle("POST", "/api/admin/commission/record",
     { bookingRef, quoteId }, auth(admin.token));
@@ -344,9 +357,19 @@ test("PR9 commission: authoritative completed booking only, quote match, no reus
     api.store.quotes.find((x) => x.id === q.body.quote.id).acceptedAt = new Date(now - 100 * 86400e3).toISOString();
     return q.body.quote.id;
   };
-  const book = (id, quoteId, over = {}) => api.store.completedBookings.push(
-    { id, status: "completed", quoteId, artistVendorId: vid, cityId: "hyderabad", guests: 4,
-      completedAt: new Date(now - 3600e3).toISOString(), ...over });
+  const book = (id, quoteId, over = {}) => {
+    const completedAt = over.completedAt || new Date(now - 3600e3).toISOString();
+    const quote = api.store.quotes.find((x) => x.id === quoteId);
+    const confirmation = { id: `confirmation-${id}`, status: "confirmed", serviceCompleted: true,
+      quoteId, artistVendorId: vid, cityId: "hyderabad", guests: 4, date: quote.date,
+      categoryId: "party-makeup", confirmedBy: salon.user.id, confirmerRole: "salon",
+      confirmedAt: new Date(Math.min(Date.parse(completedAt), now) - 3600e3).toISOString(),
+      source: "quote_creator_confirmation", consumedByBookingId: id };
+    api.store.completionConfirmations.push(confirmation);
+    api.store.completedBookings.push(
+      { id, status: "completed", quoteId, artistVendorId: vid, cityId: "hyderabad", guests: 4,
+        completedAt, completionEvidenceId: confirmation.id, ...over });
+  };
   const record = (bookingRef, quoteId, over = {}) => api.handle("POST", "/api/admin/commission/record",
     { bookingRef, quoteId, ...over }, auth(admin.token));
   // Invented reference / accepted quote alone is not a booking.
@@ -404,20 +427,143 @@ test("PR7-9 persistence: snapshot + entity round-trip, lambda scope/mutating", (
   api.handle("POST", "/api/enquiries", { city: "Kochi", email: "e@test.in", consent: true });
   api.handle("POST", "/api/admin/founding/assign", { artistVendorId: vid }, auth(admin.token));
   const salonP = register(api, "salon", "salonp@test.in", "9811111129");
-  completeViaLifecycle(api, admin, acceptedQuote(api, salonP, vid));
+  completeViaLifecycle(api, admin, salonP, acceptedQuote(api, salonP, vid));
   const restored = restoreStore(serializeStore(api.store));
   assert.equal(restored.enquiries.length, 1);
   assert.equal(restored.foundingEntitlements.length, 1);
   assert.equal(restored.completedBookings.length, 1);
+  assert.equal(restored.completionConfirmations.length, 1);
   const { items } = storeToEntityItems(api.store, { scope: "production" });
   const entityStore = entityItemsToStore(items);
   assert.equal(entityStore.enquiries.length, 1);
   assert.equal(entityStore.foundingEntitlements.length, 1);
   assert.equal(entityStore.completedBookings.length, 1);
+  assert.equal(entityStore.completionConfirmations.length, 1);
   assert.equal(entityStore.vendors.get(vid).pricing.perGuestPricePaise, 150000);
   for (const p of ["/api/enquiries", "/api/city-waitlist", "/api/quotes", "/api/quotes/accept",
-      "/api/profile/pricing", "/api/admin/commission/record", "/api/admin/founding/assign", "/api/admin/bookings/complete"])
+      "/api/profile/pricing", "/api/admin/commission/record", "/api/admin/founding/assign", "/api/admin/bookings/complete", "/api/bookings/completion-confirmation"])
     assert.equal(isMutating("POST", p), true, p);
   assert.equal(chooseSnapshotScope("POST", "/api/enquiries", { "x-demo-session": "x" }, {}), "production");
   assert.equal(chooseSnapshotScope("POST", "/api/quotes", { "x-demo-session": "x" }, {}), "production");
+});
+
+test("PR9 completion evidence: server record only, fabricated/mismatch refused at completion + commission", () => {
+  const api = createApi({ env: ON });
+  const admin = register(api, "admin", "adminev@test.in", "9815555501");
+  const { artist, vid } = pricedArtist(api, admin, "artistev@test.in", "9815555502");
+  const salon = register(api, "salon", "salonev@test.in", "9815555503");
+  const otherSalon = register(api, "salon", "othersalonev@test.in", "9815555504");
+  const quoteId = acceptedQuote(api, salon, vid);
+  const complete = (body) => api.handle("POST", "/api/admin/bookings/complete",
+    { quoteId, serviceCompleted: true, ...body }, auth(admin.token));
+  // Fabricated id and free-text reference are not evidence.
+  assert.equal(complete({ evidenceId: "fabricated-evidence-id" }).body.error, "COMPLETION_EVIDENCE_NOT_FOUND");
+  assert.equal(complete({ evidenceRef: "salon-confirmation-1" }).body.error, "COMPLETION_EVIDENCE_MISMATCH");
+  assert.equal(complete({}).body.error, "COMPLETION_EVIDENCE_REQUIRED");
+  // Artist, admin and another salon cannot mint the evidence record.
+  for (const actor of [artist, admin, otherSalon]) {
+    const r = api.handle("POST", "/api/bookings/completion-confirmation",
+      { quoteId, serviceCompleted: true }, auth(actor.token));
+    assert.equal(r.status, 403); assert.equal(r.body.error, "COMPLETION_CONFIRMER_FORBIDDEN");
+  }
+  assert.equal(api.store.completionConfirmations.length, 0);
+  // Another quote's genuine confirmation does not match this quote.
+  const otherQuote = acceptedQuote(api, salon, vid);
+  const otherConfirmation = confirmCompletion(api, salon, otherQuote);
+  assert.equal(complete({ evidenceId: otherConfirmation.id }).body.error, "COMPLETION_EVIDENCE_MISMATCH");
+  // Genuine salon confirmation: server-stamped from the quote snapshot.
+  const confirmation = confirmCompletion(api, salon, quoteId);
+  assert.equal(confirmation.quoteId, quoteId);
+  assert.equal(confirmation.artistVendorId, vid);
+  assert.equal(confirmation.guests, 4); assert.equal(confirmation.cityId, "hyderabad");
+  assert.equal(confirmation.confirmedBy, salon.user.id);
+  assert.equal(confirmation.source, "quote_creator_confirmation");
+  const dupConfirm = api.handle("POST", "/api/bookings/completion-confirmation",
+    { quoteId, serviceCompleted: true }, auth(salon.token));
+  assert.equal(dupConfirm.status, 200); assert.equal(dupConfirm.body.duplicate, true);
+  assert.equal(dupConfirm.body.confirmation.id, confirmation.id);
+  // Tampered server record (guest count) blocks completion.
+  const stored = api.store.completionConfirmations.find((x) => x.id === confirmation.id);
+  stored.guests = 99;
+  assert.equal(complete({ evidenceId: confirmation.id }).body.error, "COMPLETION_EVIDENCE_MISMATCH");
+  assert.equal(api.store.completedBookings.length, 0);
+  stored.guests = 4;
+  const done = complete({ evidenceId: confirmation.id });
+  assert.equal(done.status, 201, JSON.stringify(done.body));
+  assert.equal(done.body.booking.completionEvidenceId, confirmation.id);
+  assert.equal(stored.consumedByBookingId, done.body.booking.id);
+  // Duplicate completion with fabricated/different evidence is refused.
+  assert.equal(complete({ evidenceId: "fabricated" }).body.error, "COMPLETION_EVIDENCE_NOT_FOUND");
+  assert.equal(complete({ evidenceId: otherConfirmation.id }).body.error, "COMPLETION_EVIDENCE_MISMATCH");
+  // Commission re-verifies evidence: tampering after completion blocks accrual.
+  stored.artistVendorId = "someone-else";
+  const record = () => api.handle("POST", "/api/admin/commission/record",
+    { bookingRef: done.body.booking.id, quoteId }, auth(admin.token));
+  assert.equal(record().body.error, "COMPLETION_EVIDENCE_MISMATCH");
+  assert.equal(api.store.commissionLedger.length, 0);
+  stored.artistVendorId = vid;
+  api.store.completedBookings[0].completionEvidenceId = "fabricated-evidence-id";
+  assert.equal(record().body.error, "COMPLETION_EVIDENCE_NOT_FOUND");
+  api.store.completedBookings[0].completionEvidenceId = confirmation.id;
+  assert.equal(record().status, 201);
+  assert.equal(api.store.commissionLedger.length, 1);
+  // Anonymous/other-salon state never exposes the confirmation record.
+  assert.deepEqual(api.handle("GET", "/api/state").body.completionConfirmations, []);
+  assert.deepEqual(api.handle("GET", "/api/state", {}, auth(otherSalon.token)).body.completionConfirmations, []);
+});
+
+test("PR9 founding 90-day lifecycle boundaries: assignedAt inclusive, expiry exclusive, 3 free then 10%", () => {
+  const DAY = 86400e3;
+  const setup = (n) => { const suffix = String(n);
+    const api = createApi({ env: ON });
+    const admin = register(api, "admin", `admin90${suffix}@test.in`, `98166666${suffix}1`);
+    const { vid } = pricedArtist(api, admin, `artist90${suffix}@test.in`, `98166666${suffix}2`);
+    const salon = register(api, "salon", `salon90${suffix}@test.in`, `98166666${suffix}3`);
+    return { api, admin, salon, vid };
+  };
+  const lifecycleAt = ({ api, admin, salon, vid }, when) => {
+    const quoteId = acceptedQuote(api, salon, vid);
+    const quote = api.store.quotes.find((q) => q.id === quoteId);
+    quote.acceptedAt = new Date(when - 3600e3).toISOString();
+    const { confirmation } = createCompletionConfirmation(api.store,
+      { quoteId, serviceCompleted: true }, { id: salon.user.id, role: "salon" }, ON, RuleError, new Date(when));
+    const { booking } = completeBooking(api.store,
+      { quoteId, serviceCompleted: true, evidenceId: confirmation.id },
+      { id: admin.user.id, role: "admin" }, ON, RuleError, new Date(when));
+    return recordCommission(api.store, { bookingRef: booking.id, quoteId }, ON, RuleError, new Date(when)).entry;
+  };
+  const assignAt = ({ api, vid }, assignedAt) => {
+    api.store.vendors.get(vid).commissionTerms.acceptedAt = new Date(assignedAt - DAY).toISOString();
+    const { entitlement } = assignFounding(api.store, { artistVendorId: vid }, ON, RuleError, new Date(assignedAt));
+    assert.equal(Date.parse(entitlement.expiresAt) - Date.parse(entitlement.assignedAt), 90 * DAY);
+    return entitlement;
+  };
+  const base = Date.now();
+  // Day 89: three free bookings through the real lifecycle; day 90
+  // exactly (expiry instant) the fourth charges 10%.
+  {
+    const ctx = setup(1); assignAt(ctx, base);
+    for (let i = 0; i < 3; i++)
+      assert.equal(lifecycleAt(ctx, base + 89 * DAY).rateBps, 0, `free booking ${i + 1} at day 89`);
+    const fourth = lifecycleAt(ctx, base + 90 * DAY);
+    assert.equal(fourth.rateBps, 1000); assert.equal(fourth.foundingApplied, false);
+    assert.equal(ctx.api.store.commissionLedger.filter((x) => x.foundingApplied).length, 3);
+  }
+  // Exactly at assignedAt: free (inclusive start).
+  {
+    const ctx = setup(2); assignAt(ctx, base);
+    assert.equal(lifecycleAt(ctx, base).rateBps, 0);
+  }
+  // 1ms before expiry: still free.
+  {
+    const ctx = setup(3); const ent = assignAt(ctx, base - 90 * DAY + 1);
+    assert.equal(Date.parse(ent.expiresAt), base + 1);
+    assert.equal(lifecycleAt(ctx, base).rateBps, 0);
+  }
+  // 1ms before assignment: no retroactive free booking.
+  {
+    const ctx = setup(4); assignAt(ctx, base + 1);
+    const entry = lifecycleAt(ctx, base);
+    assert.equal(entry.rateBps, 1000); assert.equal(entry.foundingApplied, false);
+  }
 });

@@ -30,12 +30,21 @@ commission or collecting money.
   city is not bookable, and after expiry (48h TTL; expired quotes can
   never be accepted, completed or commissioned).
 - Real completion lifecycle: an accepted quote is the booking
-  reservation. `POST /api/admin/bookings/complete` (admin only, booking
-  flags ON, service date reached in Asia/Kolkata, explicit
-  `serviceCompleted` + evidence reference) creates the authoritative
-  `completedBookings` record `booking-<quoteId>` with server
-  `completedAt` and artist/guests/city derived from the quote snapshot;
-  caller-supplied `completedAt` is rejected. Idempotent per quote.
+  reservation. Completion evidence is a server record, never free text:
+  the salon that created the quote confirms receipt via
+  `POST /api/bookings/completion-confirmation` (authenticated quote
+  creator only — artist/admin/other salons cannot mint evidence; service
+  date reached in Asia/Kolkata), creating a `completionConfirmations`
+  record stamped from the quote snapshot. `POST /api/admin/bookings/complete`
+  (admin only, booking flags ON) must present that record's id as
+  `evidenceId`; fabricated ids (`COMPLETION_EVIDENCE_NOT_FOUND`), another
+  booking's confirmation or any tampered field
+  (`COMPLETION_EVIDENCE_MISMATCH`) are refused, as is legacy free-text
+  `evidenceRef`. It creates the authoritative `completedBookings` record
+  `booking-<quoteId>` with server `completedAt`; caller-supplied
+  `completedAt` is rejected. Idempotent per quote with the same evidence.
+  Commission recording re-verifies the same evidence record, so a
+  completed-booking row without matching server evidence never accrues.
 
 ## PR9 Commission / founding ledger (OFF)
 - Artist owner accepts `commission-terms-v1` explicitly
@@ -51,9 +60,17 @@ commission or collecting money.
   eligible artist gets `FOUNDING_FULL`. Check-and-assign and the
   founding claim in commission recording are single synchronous
   critical sections; Lambda's conditional-write snapshot save replays
-  on conflict, so concurrent assigns/records cannot overshoot 10
+  on conflict (up to 8 attempts, jittered backoff, then 409
+  `STATE_CONFLICT`), so concurrent assigns/records cannot overshoot 10
   slots, duplicate a slot, double-record a booking, or spend the last
-  free founding booking twice.
+  free founding booking twice. Proven against real DynamoDB Local with
+  separate Lambda handler instances in
+  `test/dynamodb-local-atomicity.test.js` (same-booking commission once,
+  last-free-slot race, last founding slot race with 11th rejected).
+  Founding window boundaries are lifecycle-tested: exactly `assignedAt`
+  and 1ms before `expiresAt` are free, exactly `expiresAt` (day 90) and
+  before assignment charge 10%; three free bookings at day 89, fourth
+  at day 90 charges.
 - `POST /api/admin/commission/record` requires `FEATURE_COMMISSION=1`,
   derives amounts only from the accepted quote snapshot, and is
   idempotent on `bookingRef`. `POST /api/admin/commission/adjust`
@@ -61,5 +78,5 @@ commission or collecting money.
 - Ledger/entitlements visible to admin and the owning artist only.
 
 Persistence: snapshot fields + entity-store rows
-(ENQUIRY/QUOTE/COMMISSION_LEDGER/FOUNDING_ENTITLEMENT/COMPLETED_BOOKING); demo seed/reset
+(ENQUIRY/QUOTE/COMMISSION_LEDGER/FOUNDING_ENTITLEMENT/COMPLETED_BOOKING/COMPLETION_CONFIRMATION); demo seed/reset
 preserve them. Rollback: revert PR; no migration/provider/cloud change.
