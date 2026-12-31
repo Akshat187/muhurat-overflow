@@ -141,7 +141,7 @@ function seededState({ expired = false } = {}) {
   assert.ok(adminUser.token);
   return { api, pool, payment, auth: { authorization: `Bearer ${adminUser.token}` },
     artistAuth: { authorization: `Bearer ${artistUser.token}` },
-    artistVendorId: artistVendor.id };
+    artistId: artistUser.user.id, artistVendorId: artistVendor.id };
 }
 
 const review = (handler, paymentId, auth, decision = "verify") => handler({
@@ -358,13 +358,13 @@ test("dynamodb-local: scheduler expiry vs approval race expires once, no payout"
 
 test("dynamodb-local: pool/share modification (artist cancel) vs stale approval", { skip }, async (t) => {
   const tableName = await makeTable(t);
-  const { api, pool, payment, auth } = seededState();
+  const { api, pool, payment, auth, artistId } = seededState();
   await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
   const [h1, h2] = twoHandlers(tableName);
   const [approval, cancel] = await Promise.all([
     review(h1, payment.id, auth, "verify"),
     call(h2, "/api/assignments/artist-cancel",
-      { poolId: pool.id, artistId: "neha", reason: "race_test" }, auth),
+      { poolId: pool.id, artistId, reason: "race_test" }, auth),
   ]);
   assert.equal(cancel.status, 200, JSON.stringify(cancel.body));
   const state = await loadState(tableName);
@@ -687,13 +687,29 @@ test("dynamodb-local PR10: concurrent Lambda last-seats join reaches 6/6 exactly
     const r = api.handle("POST", "/api/auth/register", {
       role: "salon", name: `Race Salon ${i}`, email: `race-salon${i}@test.in`,
       phone: `981111115${i}`, area: "Sector 12", password: "password1234",
-      shopName: `Race Salon ${i}`, proofLink: "https://instagram.com/racesalon",
+      shopName: `Race Salon ${i}`, proofLink: `https://instagram.com/racesalon${i}`,
       listingConsent: true,
     });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     api.store.vendors.get(r.body.user.vendorId).status = "approved";
     return r.body;
   });
+  // A real salon joining makes this a real (mixed) pool: demo artists are
+  // no longer eligible, so seed a real approved artist with declared
+  // capacity + availability, else the 6/6 trigger correctly marks the
+  // pool unfilled and every booking lifecycle becomes cancelled.
+  const artist = api.handle("POST", "/api/auth/register", {
+    role: "artist", name: "Race Artist", email: "race-artist@test.in",
+    phone: "9811111159", area: "Sector 12", password: "password1234",
+    shopName: "Race Artist", proofLink: "https://instagram.com/raceartist",
+    listingConsent: true, dayRate: 4800,
+  });
+  assert.equal(artist.status, 201, JSON.stringify(artist.body));
+  Object.assign(api.store.vendors.get(artist.body.user.vendorId), { status: "approved",
+    artistProfile: { maxGuestsPerDay: 6, guestsPerHour: 2, guestMinutes: 30,
+      bridalMinutes: 180, workingHoursPerDay: 12, teamSize: 1 } });
+  api.store.availability[artist.body.user.id] =
+    { [DEMO_DATE]: ["10:00", "13:00", "16:00"] };
   await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
   const handlers = [1, 2].map(() => createHandler({
     persistence: dynamoPersistence(tableName, null, "production", injected),
@@ -723,5 +739,11 @@ test("dynamodb-local PR10: concurrent Lambda last-seats join reaches 6/6 exactly
   assert.equal(pool.triggerCount, 1);
   assert.ok(Number.isInteger(pool.version) && pool.version >= 3);
   assert.equal(pool.bookings.filter((b) => salons.some((x) => x.user.vendorId === b.vendorId)).length, 1);
-  assert.ok(pool.bookings.every((b) => ["held", "confirmed"].includes(b.lifecycleState)));
+  // Lifecycle stamps survive the DynamoDB snapshot round-trip: invited
+  // (not yet accepted) pool keeps every booking held, with history.
+  assert.equal(pool.status, "assigned");
+  assert.equal(pool.assignment.artist.id, artist.body.user.id);
+  assert.ok(pool.bookings.every((b) => b.lifecycleState === "held" &&
+    Number.isInteger(b.lifecycleVersion) && Array.isArray(b.lifecycleHistory) &&
+    b.lifecycleHistory.length >= 1), JSON.stringify(pool.bookings.map((b) => b.lifecycleState)));
 });

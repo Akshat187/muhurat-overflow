@@ -912,6 +912,9 @@ export function createApi(options = {}) {
       if (verb === "POST" && path === "/api/payments/order") {
         const actor = authenticate(store, normalizedHeaders);
         assertPoolSalon(actor, body.poolId, body.vendorId);
+        // Async path must not bypass the sync path's gates: 3-flag real
+        // pooling forward gate + expectedPoolVersion, before any order.
+        assertRealPoolingForward(body.poolId); assertExpectedPoolVersion(body, body.poolId);
         const payment = await createPaymentOrderAsync(store, actor, body, envOf(), options.fetch || globalThis.fetch);
         return ok(201, { payment, state: state(actor) });
       }

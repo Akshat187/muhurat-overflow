@@ -552,3 +552,56 @@ test("PR11 lifecycle state sync: expired quote cancelled, stale duplicate confli
     (e) => e.code === "POOL_VERSION_CONFLICT");
   assert.equal(pool.bookings[0].lifecycleState, "confirmed");
 });
+
+test("PR10 async payment order: 3-flag + expectedPoolVersion gate direct (handleAsync)", async () => {
+  // The Lambda/async route must enforce the same gates as the sync route:
+  // partial 3-flag combos refuse before any order, stale version 409s,
+  // all-flags-ON + correct version creates the (provider-OFF) order.
+  const setup = (env) => {
+    const api = createApi({ env });
+    const salon = register(api, "salon", `async-${Math.random()}@test.in`, "9811111281");
+    const salonVid = salon.user.vendorId;
+    api.store.vendors.get(salonVid).status = "approved";
+    const poolId = "async-order-pool";
+    api.store.pools.set(poolId, { id: poolId, date: future(20), area: "Madhapur",
+      category: "party-makeup", status: "confirmed", version: 7, triggerCount: 1,
+      commitments: [], ledger: [], notices: [],
+      bookings: [{ vendorId: salonVid, vendor: "Glow Studio", ownerUserId: salon.user.id,
+        slot: "10:00", count: 6, demo: false, pricePer: 5000, lifecycleState: "confirmed",
+        lifecycleVersion: 2, lifecycleHistory: [] }],
+      assignment: { status: "accepted", phase: "CONFIRMED",
+        artist: { id: "artist-async", vendorId: "vendor-async", name: "Async Artist", guaranteeFee: 4500 },
+        guaranteeFee: 4500, rejectedBy: [],
+        split: [{ vendorId: salonVid, vendor: "Glow Studio", slot: "10:00", count: 6,
+          revenue: 30000, feeShare: 4500, keeps: 25500 }],
+        payments: [], route: [] } });
+    return { api, salon, salonVid, poolId };
+  };
+  const flags = ["FEATURE_REAL_BOOKING", "FEATURE_CITY_BOOKING", "FEATURE_REAL_POOLING"];
+  for (let mask = 0; mask < 7; mask++) {
+    const env = { MUHURAT_ENV: "staging", ADMIN_BOOTSTRAP_SECRET: "test-secret" };
+    flags.forEach((f, i) => { if (mask & (1 << i)) env[f] = "1"; });
+    const { api, salon, salonVid, poolId } = setup(env);
+    const r = await api.handleAsync("POST", "/api/payments/order",
+      { poolId, vendorId: salonVid, expectedPoolVersion: 7 }, auth(salon.token));
+    assert.equal(r.status, 403, `mask ${mask} ${JSON.stringify(r.body)}`);
+    assert.equal(r.body.error, "REAL_POOLING_OFF", `mask ${mask}`);
+    assert.equal(api.store.payments.length, 0, `mask ${mask} must not create order`);
+    assert.equal(api.store.pools.get(poolId).version, 7);
+  }
+  const { api, salon, salonVid, poolId } = setup(ON);
+  const stale = await api.handleAsync("POST", "/api/payments/order",
+    { poolId, vendorId: salonVid, expectedPoolVersion: 6 }, auth(salon.token));
+  assert.equal(stale.status, 409, JSON.stringify(stale.body));
+  assert.equal(stale.body.error, "POOL_VERSION_CONFLICT");
+  assert.equal(api.store.payments.length, 0, "stale version must not create order");
+  const bad = await api.handleAsync("POST", "/api/payments/order",
+    { poolId, vendorId: salonVid, expectedPoolVersion: "7" }, auth(salon.token));
+  assert.equal(bad.body.error, "BAD_POOL_VERSION");
+  assert.equal(api.store.payments.length, 0);
+  const okOrder = await api.handleAsync("POST", "/api/payments/order",
+    { poolId, vendorId: salonVid, expectedPoolVersion: 7 }, auth(salon.token));
+  assert.equal(okOrder.status, 201, JSON.stringify(okOrder.body));
+  assert.equal(okOrder.body.payment.status, "provider_disabled");
+  assert.equal(api.store.payments.length, 1);
+});
