@@ -1,0 +1,28 @@
+# PR3+PR4 — Schema, migration framework, demo/test isolation
+
+No real-data migration in this PR. `src/schema.js` is the contract:
+entities users, artists, verification, services, prices, availability,
+cities, waitlist, enquiry, pools, bookings, quotes, founding, commission,
+payments, refunds, cancellations, payouts, invoices, notifications,
+consent, outreach, audit, support. Money fields are integer paise
+(`*Paise`), one rounding rule, idempotency keys validated, explicit
+state machines, schemaVersion on every record.
+
+Migration: versioned registry, `planMigration()` pure dry-run
+(classify + count, writes 0). Real migration requires Akshat approval +
+verified backup + staging rehearsal (`assertMigrationApproved`), separate
+production-migration PR later. Rollback: revert PR; no data written.
+
+Classification: REAL_VERIFIED / REAL_UNVERIFIED / TEST / DEMO / UNKNOWN.
+Explicit dataClass wins, otherwise fail-closed heuristics. Demo/test/
+unknown can never promote to real; public real listing only
+REAL_VERIFIED + approved. Awaited registrations are REAL_UNVERIFIED leads.
+
+Demo isolation: `FEATURE_DEMO` flag. Legacy pilot (MUHURAT_ENV unset)
+keeps labelled demo. Explicit development/staging needs FEATURE_DEMO=1.
+Production: demo seed/reset always 403 DEMO_DISABLED, even if flag set.
+Fixed ₹4,500 category fee removed from category registry, public
+categories, assignment fallbacks, calculator defaults and UI defaults.
+₹4,500 remains only on labelled demo artist Priya / demo-engine example.
+Real artist price comes only from artist profile; missing price = pending,
+never invented. Mehndi/providers OFF, Party Makeup pooling preserved.

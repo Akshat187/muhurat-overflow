@@ -2,7 +2,7 @@
 // Mehndi is next pooling category but DISABLED until real artist data,
 // policies and manifest-atomicity fix. Others waitlist only, no prices.
 export const CATEGORY_REGISTRY = {
-  "party-makeup": { id:"party-makeup", label:"Party Makeup", mode:"POOL", live:true, threshold:6, guaranteeFee:4500, slotCapacity:2, slots:["10:00","13:00","16:00"] },
+  "party-makeup": { id:"party-makeup", label:"Party Makeup", mode:"POOL", live:true, threshold:6, guaranteeFee:null, slotCapacity:2, slots:["10:00","13:00","16:00"] },
   "mehndi": { id:"mehndi", label:"Mehndi", mode:"POOL", live:false, placeholder:true, threshold:null, guaranteeFee:null, slotCapacity:null, slots:[] },
   "photographer": { id:"photographer", label:"Photographer", mode:"WAITLIST", live:false },
   "dj": { id:"dj", label:"DJ", mode:"WAITLIST", live:false },
@@ -12,7 +12,7 @@ export const CATEGORY_REGISTRY = {
   "band": { id:"band", label:"Band", mode:"WAITLIST", live:false },
 };
 export const publicCategories = () => Object.values(CATEGORY_REGISTRY).map(c => c.live
-  ? { id:c.id,label:c.label,mode:c.mode,live:true,threshold:c.threshold,guaranteeFee:c.guaranteeFee,slotCapacity:c.slotCapacity,slots:c.slots }
+  ? { id:c.id,label:c.label,mode:c.mode,live:true,threshold:c.threshold,slotCapacity:c.slotCapacity,slots:c.slots }
   : { id:c.id,label:c.label,mode:c.mode,live:false,placeholder:!!c.placeholder,
       statusLabel:"Coming next", cta:"Join waitlist", pricingLabel:"Pricing not available yet",
       note:"Not available for booking yet. Illustrative concept — no live listings, prices or reviews." });

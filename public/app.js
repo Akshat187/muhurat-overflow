@@ -1237,7 +1237,7 @@ function render(state) {
     $("#bar").setAttribute("aria-valuenow", "0"); $("#bar").setAttribute("aria-label", t().progressLabel(0, 6));
     $("#counterText").textContent = t().poolEmpty; $("#slots").innerHTML = "";
     $("#seatsLeftBig").textContent = t().seatsLeft(6); $("#poolMeta").textContent = ""; $("#moreNeeded").textContent = t().moreNeeded(6);
-    $("#artistStatus").textContent = t().collectingNext; $("#totalsNote").textContent = t().totalsNote(inr(30000), inr(4500), inr(25500));
+    $("#artistStatus").textContent = t().collectingNext; $("#totalsNote").textContent = "Artist price is set by the verified artist. No fixed Muhurat fee.";
     $("#assignCard").hidden = true; $("#stickySummary").textContent = "0/6"; return;
   }
   $("#counterNum").textContent = `${pool.counter}/${pool.threshold}`;
@@ -1248,7 +1248,7 @@ function render(state) {
   $("#bar").setAttribute("aria-label", t().progressLabel(pool.counter, pool.threshold));
   $("#counterText").textContent = expiredPool ? invite.headline
     : pool.status === "open"
-    ? t().needMore(pool.threshold - pool.counter, pool.area, fmtDate(pool.date), inr(4500))
+    ? t().needMore(pool.threshold - pool.counter, pool.area, fmtDate(pool.date), "artist-set price")
     : t().poolStatusMap[pool.displayStatus || pool.status] || pool.status;
   $("#stickySummary").textContent = `${pool.counter}/${pool.threshold} · ${t().poolStatusMap[pool.displayStatus || pool.status] || pool.status}`;
   $("#seatsLeftBig").textContent = expiredPool ? invite.stamp : t().seatsLeft(Math.max(0, pool.threshold - pool.counter));
@@ -1276,19 +1276,19 @@ function render(state) {
       : `<div class="stop open"><span class="time">${s}</span><span class="dot"></span><div><b>${t().yourSalon}</b><small>${t().addTwo}</small></div><span class="price">${inr(10000)}<small>${t().projectedGross}</small></span></div>`;
     return b.map((x) => `<div class="stop"><span class="time">${s}</span><span class="dot"></span><div><b>${esc(x.vendor)}</b><small>${t().partyMakeups(x.count)}</small></div><span class="price">${inr(x.count * x.pricePer)}<small>${t().grossLabel}</small></span></div>`).join("");
   }).join("");
-  const fee = pool.assignment ? pool.assignment.guaranteeFee : 4500;
-  const share = pool.assignment && pool.assignment.split[0] ? pool.assignment.split[0] : { feeShare: 1500, keeps: 8500 };
+  const fee = pool.assignment ? pool.assignment.guaranteeFee : null;
+  const share = pool.assignment && pool.assignment.split[0] ? pool.assignment.split[0] : { feeShare: null, keeps: null };
   $("#moneyGross").textContent = inr(pool.assignment?.split?.[0]?.revenue ?? 10000);
-  $("#moneyArtist").textContent = inr(fee);
+  $("#moneyArtist").textContent = fee == null ? "Artist price pending" : inr(fee);
   $("#totalsNote").textContent = pool.assignment
     ? t().totalsNote(inr(pool.assignment.split.reduce((n, x) => n + x.revenue, 0)), inr(fee), inr(pool.assignment.split.reduce((n, x) => n + x.keeps, 0)))
-    : t().totalsNote(inr(30000), inr(4500), inr(25500));
-  $("#moneyPays").textContent = inr(share.feeShare);
-  $("#moneyKeeps").textContent = inr(share.keeps);
+    : "Artist price is set by the verified artist. No fixed Muhurat fee.";
+  $("#moneyPays").textContent = share.feeShare == null ? "—" : inr(share.feeShare);
+  $("#moneyKeeps").textContent = share.keeps == null ? "—" : inr(share.keeps);
   $("#poolReceipt").innerHTML = `<h3>${esc(t().receiptTitle)}</h3><p>${esc(pool.area)} · ${esc(fmtDate(pool.date))} · ${pool.counter}/${pool.threshold} · ${esc(t().poolStatusMap[pool.displayStatus || pool.status] || pool.status)}</p>` +
     (pool.assignment?.artist ? `<p>${esc(pool.assignment.artist.name)} · ${t().fullDayGuarantee} ${inr(pool.assignment.guaranteeFee)}</p>` : "") +
     (pool.assignment ? pool.assignment.split.map((x) => `<p>${esc(x.vendor)}: ${inr(x.revenue)} − ${inr(x.feeShare)} = <b>${inr(x.keeps)}</b> ${esc(t().moneyKeeps)}</p>`).join("")
-      : `<p>${inr(10000)} − ${inr(1500)} = <b>${inr(8500)}</b> ${esc(t().moneyKeeps)} (projected)</p>`) +
+      : `<p>Artist price pending — no fixed fee is shown.</p>`) +
     (pool.assignment ? `<p class="hint">${pool.assignment.artistRateSource === "demo_example_only" ? esc(t().artistRateDemoExample) : esc(t().artistRateOwn)}</p>` : "") +
     (pool.notices?.length ? `<div class="in-app-notices"><h3>${esc(t().inAppNotices)}</h3><ul>${pool.notices.map((n) => `<li>${esc(n.message)}</li>`).join("")}</ul></div>` : "") +
     pool.bookings.filter((b) => b.consentSlipText).map((b) =>

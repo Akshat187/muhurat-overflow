@@ -16,7 +16,8 @@ import { validateWaitlist, publicWaitlistLead, adminWaitlistLead, WAITLIST_STATU
 import { REVEAL_PURPOSES, decryptContactKms, encryptContactKms } from "./contact-vault.js";
 import { RATE_LIMITS, checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { derivePaymentState, paymentReconciliation } from "./lifecycle.js";
-import { featureEnabled, legacyPilot, publicConfig } from "./config.js";
+import { demoEnabled, featureEnabled, legacyPilot, publicConfig } from "./config.js";
+import { classifyRecord } from "./schema.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markManualRefundPaid, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
   automaticRouteTravelLegs, providerStatus, requestOtp, requestOtpAsync, reviewManualUpiProof, scheduledBackupRecord, setWhatsappOptIn, submitManualUpiProof, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
@@ -60,14 +61,14 @@ export function createApi(options = {}) {
   // Step 1 allowlist: a real artist's account id is only exposed to that
   // artist and admins; everyone else sees the public vendor id.
   const artists = (actor = null) => [
-    { id: "priya", name: "Priya (demo artist)", guaranteeFee: 4500, demo: true, rateLabel: "Demo example only — ₹4,500" },
-    { id: "neha", name: "Neha (demo backup)", guaranteeFee: 4800, demo: true, rateLabel: "Demo example only — ₹4,800" },
+    { id: "priya", name: "Priya (demo artist)", guaranteeFee: 4500, demo: true, dataClass: "DEMO", rateLabel: "Demo example only — ₹4,500" },
+    { id: "neha", name: "Neha (demo backup)", guaranteeFee: 4800, demo: true, dataClass: "DEMO", rateLabel: "Demo example only — ₹4,800" },
     ...[...store.vendors.values()]
       .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId)
       .map((v) => {
         const own = actor?.role === "admin" || actor?.id === v.ownerUserId;
         return { id: own ? v.ownerUserId : v.id, ...(own ? { userId: v.ownerUserId } : {}),
-          vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate, demo: false, rateLabel: "Artist-set pilot day rate" };
+          vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate, demo: false, dataClass: classifyRecord(v), rateLabel: "Artist-set pilot day rate" };
       }),
   ];
   // Trace events carry pool/artist/vendor ids; non-admins only get the
@@ -380,6 +381,7 @@ export function createApi(options = {}) {
         return ok(200, { pool: poolFor(pool, actor), state: state(actor) });
       }
       if (path === "/api/seed" || path === "/api/reset") {
+        if (!demoEnabled(envOf())) { const e = new RuleError("DEMO_DISABLED", "Demo seed/reset is disabled in this environment"); e.status = 403; throw e; }
         // Demo seed is isolated by x-demo-session on Lambda. Production reset
         // without that demo session is admin-only and preserves accounts.
         if (!normalizedHeaders["x-demo-session"] || actor) requireRole(actor, ["admin"]);

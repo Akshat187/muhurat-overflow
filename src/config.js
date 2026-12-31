@@ -28,6 +28,7 @@ const FLAG_ENV = {
   emailMarketing: "FEATURE_EMAIL_MARKETING",
   bedrock: "FEATURE_BEDROCK",
   reviews: "FEATURE_REVIEWS",
+  demo: "FEATURE_DEMO",
 };
 
 export const FEATURE_FLAG_ENV = Object.freeze({ ...FLAG_ENV });
@@ -75,4 +76,13 @@ export function featureEnabled(env, flag) {
 // Once staging/production is named, flags fail closed.
 export function legacyPilot(env = process.env) {
   return !resolveEnvironment(env).explicit;
+}
+
+// Demo seed/reset: legacy pilot only, or explicit development/staging with
+// FEATURE_DEMO=1. Production NEVER, even if the flag is set by mistake.
+export function demoEnabled(env = process.env) {
+  const e = resolveEnvironment(env);
+  if (!e.explicit) return true;
+  if (!e.valid || e.name === "production") return false;
+  return env.FEATURE_DEMO === "1";
 }

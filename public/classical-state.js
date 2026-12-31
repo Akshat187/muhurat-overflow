@@ -44,7 +44,6 @@ export function deriveFee(state, pool, artistVendor = null) {
   return pool?.assignment?.guaranteeFee
     ?? artistVendor?.dayRate
     ?? state?.artists?.[0]?.guaranteeFee
-    ?? state?.categories?.["party-makeup"]?.guaranteeFee
     ?? null;
 }
 
