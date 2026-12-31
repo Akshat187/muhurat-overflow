@@ -427,6 +427,11 @@ export function storeToEntityItems(input, { scope = "production", now = new Date
       counts: clone(record.counts || {}), storage: record.storage || null,
       independentStored: !!record.independentStored,
       extra: scrubExtra(record, new Set(["id","at","fileName","checksumSha256","bytes","counts","storage","independentStored"])) });
+  for (const [rows, type, pk] of [[store.enquiries, "ENQUIRY", "ENQUIRY"], [store.quotes, "QUOTE", "QUOTE"],
+      [store.commissionLedger, "COMMISSION_LEDGER", "COMMISSION"], [store.foundingEntitlements, "FOUNDING_ENTITLEMENT", "FOUNDING"]])
+    for (const row of rows || [])
+      put({ PK: `${prefix}${pk}#${row.id}`, SK: "META", entityType: type, id: row.id,
+        status: row.status || null, createdAt: row.createdAt || at, extra: clone(row) });
   put({ PK: `${prefix}SYSTEM#${scope}`, SK: "COUNTERS", entityType: "SYSTEM", id: `${scope}:counters`,
     vendorSeq: store.vendorSeq || 0, userSeq: store.userSeq || 0,
     productionSeq: store.productionSeq || 0, metrics: clone(store.metrics || null) });
@@ -441,7 +446,8 @@ export function entityItemsToStore(items) {
     vendors: new Map(), vendorSeq: 0, availability: {}, users: new Map(),
     sessions: new Map(), mfaChallenges: new Map(), audit: [], userSeq: 0, otps: new Map(), payments: [],
     payouts: [], refunds: [], notifications: [], productionSeq: 0,
-    webhookEvents: [], backupRecords: [], metrics: undefined, rateLimits: {} };
+    webhookEvents: [], backupRecords: [], metrics: undefined, rateLimits: {},
+    enquiries: [], quotes: [], commissionLedger: [], foundingEntitlements: [] };
   const byType = (type) => items.filter((i) => i.entityType === type);
   const merge = (base, item) => ({ ...clone(item.extra || {}), ...base });
 
@@ -561,6 +567,9 @@ export function entityItemsToStore(items) {
     store.backupRecords.push(merge({ id: item.id, at: item.at, fileName: item.fileName,
       checksumSha256: item.checksumSha256, bytes: item.bytes, counts: clone(item.counts || {}),
       storage: item.storage, independentStored: item.independentStored }, item));
+  for (const [type, key] of [["ENQUIRY", "enquiries"], ["QUOTE", "quotes"],
+      ["COMMISSION_LEDGER", "commissionLedger"], ["FOUNDING_ENTITLEMENT", "foundingEntitlements"]])
+    for (const item of byType(type)) store[key].push(clone(item.extra || { id: item.id }));
   const system = byType("SYSTEM")[0];
   if (system) {
     store.vendorSeq = system.vendorSeq || 0; store.userSeq = system.userSeq || 0;

@@ -63,7 +63,7 @@ export function publicUser(user, store = null) {
     phoneMasked: user.phone ? "••••••" + user.phone.slice(-4) : (user.phoneMasked || "—"),
     role: user.role,
     area: user.area || "Hyderabad",
-    city: "Hyderabad",
+    city: user.city || "Hyderabad",
     vendorId: user.vendorId || null,
     vendorStatus: vendor?.status || null,
     artistId: user.role === "artist" ? user.id : null,
@@ -136,7 +136,7 @@ export function registerUser(store, input, actor = null, env = process.env) {
     phone: data.phone,
     role: data.role,
     area: data.area,
-    city: "Hyderabad",
+    city: clean(input.city || "Hyderabad", 60) || "Hyderabad",
     password: hashPassword(data.password),
     vendorId: null, whatsappOptIn: !!input.whatsappOptIn,
     whatsappOptInAt: input.whatsappOptIn ? new Date().toISOString() : null,
@@ -159,12 +159,13 @@ export function registerUser(store, input, actor = null, env = process.env) {
               return rate; })()
           : input.dayRate==null||input.dayRate===""?null:Number(input.dayRate),
         proofLink: clean(input.proofLink, 300), lat: input.lat ?? null, lng: input.lng ?? null, artistProfile: input.artistProfile || null, contactVault: input.contactVault||null, listingConsent: input.listingConsent === true,
+        city: clean(input.city || "Hyderabad", 60) || "Hyderabad", serviceAreas: input.serviceAreas, travelRadiusKm: input.travelRadiusKm,
         ownerUserId: id,
       });
       user.vendorId = vendor.id;
       const storedVendor = store.vendors.get(vendor.id);
       storedVendor.ownerUserId = id;
-      storedVendor.city = "Hyderabad";
+      storedVendor.city = clean(input.city || "Hyderabad", 60) || "Hyderabad";
       if (data.role === "artist") {
         store.availability ||= {};
         store.availability[id] ||= {};

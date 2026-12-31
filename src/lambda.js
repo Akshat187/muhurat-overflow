@@ -53,7 +53,7 @@ const corsPreflight = () => ({
 export const MUTATING = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/mfa/verify", "/api/auth/mfa/enrol", "/api/auth/mfa/confirm", "/api/auth/mfa/disable", "/api/auth/sessions/revoke-all", "/api/auth/otp/request", "/api/auth/otp/verify", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/refunds/mark-refunded", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid", "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry",
   "/api/admin/claim-production", "/api/admin/recover-production", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export", "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/assignments/artist-cancel", "/api/seed", "/api/reset",
-  "/api/vendors", "/api/waitlist", "/api/profile/day-rate", "/api/accept", "/api/reject", "/api/approve-fee", "/api/admin/backup-fee/propose", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
+  "/api/vendors", "/api/waitlist", "/api/enquiries", "/api/city-waitlist", "/api/admin/enquiries/status", "/api/profile/pricing", "/api/profile/commission-terms", "/api/quotes", "/api/quotes/accept", "/api/admin/founding/assign", "/api/admin/commission/record", "/api/admin/commission/adjust", "/api/profile/day-rate", "/api/accept", "/api/reject", "/api/approve-fee", "/api/admin/backup-fee/propose", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);
 export const isMutating = (method, path) =>
   method === "POST" && (MUTATING.has(path) ||
@@ -83,7 +83,7 @@ export function chooseSnapshotScope(method, path, headers = {}, body = {}, sched
   if (/^\/api\/vendors\/[^/]+\/terms\/accept$/.test(path)) return "production";
   if (path === "/api/vendors" && method === "POST") return "production"; // real application, admin must see it
   if (path === "/api/vendors/find") return "production";
-  if (path === "/api/waitlist" || path.startsWith("/api/catalog/") || path === "/api/admin/waitlist") return "production";
+  if (["/api/waitlist", "/api/enquiries", "/api/city-waitlist", "/api/serviceability", "/api/quotes", "/api/quotes/accept"].includes(path) || path.startsWith("/api/catalog/") || path === "/api/admin/waitlist") return "production";
   // Travel: real-pool access needs production auth; only an explicit demo
   // session may read the labelled demo pool from its isolated snapshot.
   if (path === "/api/travel/match" && !h["x-demo-session"]) return "production";

@@ -19,6 +19,8 @@ export const RATE_LIMITS = {
   otpRequestIp: [30, 60 * 60 * 1000],
   waitlist: [5, 60 * 60 * 1000],
   waitlistIp: [15, 60 * 60 * 1000],
+  enquiry: [5, 60 * 60 * 1000],
+  enquiryIp: [15, 60 * 60 * 1000],
   contactReveal: [20, 60 * 60 * 1000],
   adminRecovery: [20, 60 * 60 * 1000],
   mfa: [10, 15 * 60 * 1000],

@@ -320,7 +320,12 @@ export function joinVendor(store, input) {
   // proofLink, or admin approval alone never implies it.
   const listingConsent = input.listingConsent === true;
   const listingConsentAt = listingConsent ? new Date().toISOString() : null;
-  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null, artistProfile, contactVault: input.contactVault||null, appliedAt, listingConsent, listingConsentAt, listingConsentVersion: listingConsent ? "listing-consent-v1" : null,
+  const city = String(input.city || "Hyderabad").trim().slice(0, 60) || "Hyderabad";
+  const serviceAreas = Array.isArray(input.serviceAreas) ? input.serviceAreas.map((x) => String(x).trim().slice(0, 80)).filter(Boolean).slice(0, 20) : [];
+  const travelRadiusKm = input.travelRadiusKm == null || input.travelRadiusKm === "" ? null : Number(input.travelRadiusKm);
+  if (travelRadiusKm !== null && (!Number.isFinite(travelRadiusKm) || travelRadiusKm < 0 || travelRadiusKm > 500))
+    throw new RuleError("BAD_TRAVEL_RADIUS", "Travel radius must be between 0 and 500 km");
+  const vendor = { id, shopName, ownerName, area, city, serviceAreas, travelRadiusKm, phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null, artistProfile, contactVault: input.contactVault||null, appliedAt, listingConsent, listingConsentAt, listingConsentVersion: listingConsent ? "listing-consent-v1" : null,
     verification: { state: input.invitedByAdmin ? "invited" : "application_received", identityVerifiedAt: null, identityMethod: null,
       proofVerifiedAt: null, termsAcceptedAt: null, termsVersion: null, decidedBy: null, decidedAt: null,
       history: [{ state: input.invitedByAdmin ? "invited" : "application_received", action: input.invitedByAdmin ? "invite" : "submit_application", actorRole: input.invitedByAdmin ? "admin" : "owner", at: appliedAt }] } };

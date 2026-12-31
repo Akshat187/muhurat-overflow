@@ -1,0 +1,366 @@
+// PR7 city/serviceability + enquiry/waitlist, PR8 pricing/quote snapshots,
+// PR9 commission + founding-offer ledger.
+//
+// Safety contract (all fail closed):
+// - Booking is city-by-city, Hyderabad first. Only Hyderabad is even a
+//   launch candidate; every other Indian city is enquiry/waitlist +
+//   artist applications until its own supply gates pass. A flag alone
+//   can never make another city bookable.
+// - FEATURE_CITY_BOOKING / FEATURE_REAL_BOOKING / FEATURE_COMMISSION /
+//   FEATURE_FOUNDING_OFFER all default OFF (see config.js); quote
+//   acceptance and commission recording refuse while OFF.
+// - Money is integer paise. Artist price is read server-side from the
+//   verified artist's own pricing profile; callers never supply the
+//   service price, commission rate, or entitlement.
+// - Commission is 10% of the completed service subtotal only (travel,
+//   add-ons and tax excluded). Founding offer: first 10 verified
+//   Hyderabad Party Makeup artists, 0% on first 3 completed bookings or
+//   90 days after assignment, whichever first. No retroactive charge.
+import { randomUUID } from "node:crypto";
+import { featureEnabled } from "./config.js";
+import { CATEGORY_REGISTRY } from "./categories.js";
+import { phoneHashLast4 } from "./reservation.js";
+import { validVerificationRecord } from "./verification.js";
+
+export const COMMISSION_RATE_BPS = 1000; // 10%
+export const FOUNDING_MAX_ARTISTS = 10;
+export const FOUNDING_FREE_BOOKINGS = 3;
+export const FOUNDING_WINDOW_DAYS = 90;
+export const COMMISSION_TERMS_VERSION = "commission-terms-v1";
+export const ENQUIRY_CONSENT_VERSION = "enquiry-consent-v1";
+export const QUOTE_TTL_HOURS = 48;
+
+// Hyderabad is the only launch candidate. Other listed cities accept
+// enquiries/waitlist and artist applications; unlisted Indian cities are
+// accepted as enquiry-only too (India-wide enquiry, city-by-city booking).
+export const CITY_REGISTRY = Object.freeze({
+  hyderabad: { id: "hyderabad", name: "Hyderabad", state: "Telangana", launchCandidate: true },
+  bengaluru: { id: "bengaluru", name: "Bengaluru", state: "Karnataka", launchCandidate: false },
+  chennai: { id: "chennai", name: "Chennai", state: "Tamil Nadu", launchCandidate: false },
+  mumbai: { id: "mumbai", name: "Mumbai", state: "Maharashtra", launchCandidate: false },
+  pune: { id: "pune", name: "Pune", state: "Maharashtra", launchCandidate: false },
+  delhi: { id: "delhi", name: "Delhi", state: "Delhi", launchCandidate: false },
+  kolkata: { id: "kolkata", name: "Kolkata", state: "West Bengal", launchCandidate: false },
+  ahmedabad: { id: "ahmedabad", name: "Ahmedabad", state: "Gujarat", launchCandidate: false },
+  jaipur: { id: "jaipur", name: "Jaipur", state: "Rajasthan", launchCandidate: false },
+  kochi: { id: "kochi", name: "Kochi", state: "Kerala", launchCandidate: false },
+});
+
+const clean = (v, max = 80) => String(v || "").trim().slice(0, max);
+export const cityIdOf = (v) => clean(v, 60).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const err = (RuleError, code, message, status) => { const e = new RuleError(code, message); if (status) e.status = status; return e; };
+
+export function ensureCityPricingStore(store) {
+  store.enquiries = Array.isArray(store.enquiries) ? store.enquiries : [];
+  store.quotes = Array.isArray(store.quotes) ? store.quotes : [];
+  store.commissionLedger = Array.isArray(store.commissionLedger) ? store.commissionLedger : [];
+  store.foundingEntitlements = Array.isArray(store.foundingEntitlements) ? store.foundingEntitlements : [];
+  return store;
+}
+
+// Bookable only when BOTH booking flags are ON in an explicit environment
+// AND the city is the Hyderabad launch candidate. Supply/legal gates are
+// checked elsewhere; this never invents availability.
+export function cityStatus(env, cityInput) {
+  const id = cityIdOf(cityInput);
+  const known = CITY_REGISTRY[id] || null;
+  const bookable = !!known?.launchCandidate &&
+    featureEnabled(env, "cityBooking") && featureEnabled(env, "realBooking");
+  return {
+    cityId: id || null,
+    cityName: known?.name || clean(cityInput, 60) || null,
+    known: !!known,
+    status: bookable ? "bookable" : known?.launchCandidate ? "enquiry_open" : "waitlist_open",
+    bookable,
+    enquiryOpen: true,
+    artistApplicationsOpen: true,
+    message: bookable
+      ? "Booking open in Hyderabad for verified Party Makeup artists."
+      : known?.launchCandidate
+        ? "Hyderabad enquiries are open. Booking opens only after verified artists, real prices and launch checks are ready."
+        : "Enquiries and artist applications are open here. Booking is not open in this city yet — join the waitlist.",
+  };
+}
+
+export const publicCities = (env) => Object.values(CITY_REGISTRY).map((c) => cityStatus(env, c.id));
+
+export function serviceability(env, body = {}, RuleError) {
+  if (!cityIdOf(body.city)) throw err(RuleError, "BAD_CITY", "City required");
+  const categoryId = clean(body.categoryId || body.category || "party-makeup", 40);
+  const category = CATEGORY_REGISTRY[categoryId];
+  if (!category) throw err(RuleError, "BAD_CATEGORY", "Unknown category");
+  const city = cityStatus(env, body.city);
+  const categoryBookable = category.live === true && !category.placeholder;
+  return { ...city, locality: clean(body.locality || body.area, 80) || null,
+    categoryId, categoryLive: categoryBookable,
+    bookable: city.bookable && categoryBookable,
+    status: city.bookable && categoryBookable ? "bookable" : city.status };
+}
+
+// ---- PR7 enquiry / city waitlist (no booking, no payment, no price) ----
+export function createEnquiry(store, body = {}, RuleError, now = new Date()) {
+  ensureCityPricingStore(store);
+  const kind = body.kind === "waitlist" ? "waitlist" : "enquiry";
+  const categoryId = clean(body.categoryId || body.category || "party-makeup", 40);
+  if (!CATEGORY_REGISTRY[categoryId]) throw err(RuleError, "BAD_CATEGORY", "Unknown category");
+  if (!cityIdOf(body.city)) throw err(RuleError, "BAD_CITY", "City required");
+  const email = clean(body.email, 160).toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw err(RuleError, "BAD_EMAIL", "Valid email required");
+  if (body.consent !== true) throw err(RuleError, "CONSENT_REQUIRED", "Explicit consent required so we can contact you about this enquiry");
+  const phone = body.phone ? phoneHashLast4(body.phone) : { phoneHash: null, phoneLast4: null };
+  if (body.phone && !phone.phoneHash) throw err(RuleError, "BAD_PHONE", "Enter a valid 10-digit Indian mobile number");
+  const preferredDate = /^\d{4}-\d{2}-\d{2}$/.test(body.preferredDate || "") ? body.preferredDate : null;
+  const guests = body.guests == null || body.guests === "" ? null : Number(body.guests);
+  if (guests !== null && (!Number.isInteger(guests) || guests < 1 || guests > 500))
+    throw err(RuleError, "BAD_GUESTS", "Guests must be a whole number between 1 and 500");
+  const city = cityStatus({}, body.city);
+  const duplicate = store.enquiries.find((x) => x.kind === kind && x.email === email &&
+    x.cityId === city.cityId && x.categoryId === categoryId &&
+    (x.preferredDate || null) === preferredDate && x.status !== "CLOSED");
+  if (duplicate) return { enquiry: duplicate, duplicate: true };
+  const enquiry = { id: randomUUID(), kind, categoryId, cityId: city.cityId,
+    cityName: city.cityName, locality: clean(body.locality || body.area, 80) || null,
+    name: clean(body.name, 80) || null, email, ...phone, preferredDate, guests,
+    note: clean(body.note, 500) || null,
+    consent: { given: true, version: ENQUIRY_CONSENT_VERSION, at: now.toISOString(),
+      purpose: kind === "waitlist" ? "city launch updates" : "reply to this enquiry" },
+    status: "NEW", createdAt: now.toISOString() };
+  store.enquiries.push(enquiry);
+  return { enquiry, duplicate: false };
+}
+export const publicEnquiry = (e, duplicate = false) => ({ id: e.id, kind: e.kind,
+  cityId: e.cityId, cityName: e.cityName, categoryId: e.categoryId, status: e.status,
+  duplicate, createdAt: e.createdAt,
+  message: e.kind === "waitlist"
+    ? "You are on the city waitlist. No booking or payment taken."
+    : "Enquiry received. This is not a booking and no payment is taken; we reply only when a verified artist can serve your date." });
+export const adminEnquiry = (e) => ({ id: e.id, kind: e.kind, categoryId: e.categoryId,
+  cityId: e.cityId, cityName: e.cityName, locality: e.locality, name: e.name, email: e.email,
+  phoneLast4: e.phoneLast4 || null, preferredDate: e.preferredDate, guests: e.guests,
+  note: e.note, status: e.status, createdAt: e.createdAt,
+  consentVersion: e.consent?.version || null });
+export const ENQUIRY_STATUSES = new Set(["NEW", "CONTACTED", "QUOTED", "CLOSED"]);
+
+// ---- PR8 artist pricing profile + quote snapshots (integer paise) ----
+const paise = (v, RuleError, field, { min = 0, max = 100_000_000 } = {}) => {
+  if (!Number.isInteger(v) || v < min || v > max)
+    throw err(RuleError, "BAD_PRICE_PAISE", `${field} must be a whole number of paise between ${min} and ${max}`);
+  return v;
+};
+
+// Owner-artist sets own price. Caller-supplied commission/entitlement
+// fields are ignored: pricing never carries commission terms.
+export function setArtistPricing(vendor, body = {}, RuleError, now = new Date()) {
+  if (!vendor || vendor.type !== "artist") throw err(RuleError, "NOT_ARTIST", "Only an artist profile can set artist pricing", 403);
+  const perGuestPricePaise = paise(body.perGuestPricePaise, RuleError, "perGuestPricePaise", { min: 100 });
+  const travelFeePaise = body.travelFeePaise == null ? 0 : paise(body.travelFeePaise, RuleError, "travelFeePaise");
+  const taxRateBps = body.taxRateBps == null ? 0 : body.taxRateBps;
+  if (!Number.isInteger(taxRateBps) || taxRateBps < 0 || taxRateBps > 10000)
+    throw err(RuleError, "BAD_TAX_RATE", "taxRateBps must be a whole number between 0 and 10000");
+  const addonsIn = Array.isArray(body.addons) ? body.addons : [];
+  if (addonsIn.length > 20) throw err(RuleError, "BAD_ADDONS", "At most 20 add-ons");
+  const seen = new Set();
+  const addons = addonsIn.map((a) => {
+    const id = cityIdOf(a?.id || a?.label);
+    if (!id || seen.has(id)) throw err(RuleError, "BAD_ADDONS", "Each add-on needs a unique id/label");
+    seen.add(id);
+    return { id, label: clean(a.label || id, 80), pricePaise: paise(a.pricePaise, RuleError, "add-on pricePaise", { min: 1 }) };
+  });
+  vendor.pricing = { perGuestPricePaise, travelFeePaise, taxRateBps, addons,
+    currency: "INR", updatedAt: now.toISOString() };
+  return vendor.pricing;
+}
+
+// Round half up on integer arithmetic (no float money).
+export const bpsOf = (amountPaise, bps) => Math.floor((amountPaise * bps + 5000) / 10000);
+
+function assertQuotableArtist(vendor, RuleError) {
+  if (!vendor || vendor.demo || vendor.type !== "artist")
+    throw err(RuleError, "ARTIST_NOT_QUOTABLE", "Quotes need a real verified artist", 422);
+  if (vendor.status !== "approved" || !validVerificationRecord(vendor) ||
+      vendor.listingConsent !== true || !vendor.listingConsentAt)
+    throw err(RuleError, "ARTIST_NOT_VERIFIED", "Artist is not verified and approved for listing yet", 422);
+  if (!vendor.pricing || !Number.isInteger(vendor.pricing.perGuestPricePaise))
+    throw err(RuleError, "ARTIST_PRICE_MISSING", "Artist has not set a real per-guest price yet", 422);
+}
+
+// Immutable snapshot: later price edits never change an issued quote.
+// Service price comes only from the artist profile; the request may pick
+// add-on ids and guest count, never amounts.
+export function createQuote(store, body = {}, actor, RuleError, now = new Date()) {
+  ensureCityPricingStore(store);
+  const vendor = store.vendors.get(clean(body.artistVendorId, 80));
+  assertQuotableArtist(vendor, RuleError);
+  const guests = Number(body.guests);
+  if (!Number.isInteger(guests) || guests < 1 || guests > 500)
+    throw err(RuleError, "BAD_GUESTS", "Guests must be a whole number between 1 and 500");
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(body.date || "") ? body.date : null;
+  if (!date) throw err(RuleError, "BAD_DATE", "Quote date (YYYY-MM-DD) required");
+  const city = cityStatus({}, body.city || vendor.city || "Hyderabad");
+  const addonIds = Array.isArray(body.addonIds) ? [...new Set(body.addonIds.map((x) => cityIdOf(x)))] : [];
+  const addons = addonIds.map((id) => {
+    const found = (vendor.pricing.addons || []).find((a) => a.id === id);
+    if (!found) throw err(RuleError, "BAD_ADDON", `Unknown add-on for this artist: ${id}`, 422);
+    return { ...found };
+  });
+  const serviceSubtotalPaise = vendor.pricing.perGuestPricePaise * guests;
+  const addonsPaise = addons.reduce((s, a) => s + a.pricePaise, 0);
+  const travelPaise = vendor.pricing.travelFeePaise || 0;
+  const taxPaise = bpsOf(serviceSubtotalPaise + addonsPaise, vendor.pricing.taxRateBps || 0);
+  const quote = { id: randomUUID(), status: "issued", categoryId: "party-makeup",
+    artistVendorId: vendor.id, artistName: vendor.shopName, cityId: city.cityId,
+    locality: clean(body.locality || body.area || vendor.area, 80) || null,
+    date, guests, currency: "INR",
+    perGuestPricePaise: vendor.pricing.perGuestPricePaise,
+    serviceSubtotalPaise, addons, addonsPaise, travelPaise,
+    taxRateBps: vendor.pricing.taxRateBps || 0, taxPaise,
+    totalPaise: serviceSubtotalPaise + addonsPaise + travelPaise + taxPaise,
+    priceSource: "artist_profile", createdBy: actor?.id || null,
+    enquiryId: clean(body.enquiryId, 80) || null,
+    createdAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + QUOTE_TTL_HOURS * 3600e3).toISOString(),
+    acceptedAt: null,
+    note: "Quote only — not a booking. No payment is taken until booking opens and you accept final terms." };
+  store.quotes.push(quote);
+  return quote;
+}
+export const publicQuote = (q) => ({ ...q, addons: (q.addons || []).map((a) => ({ ...a })) });
+
+// Acceptance is the booking gate: refuses while booking flags are OFF or
+// the city is not bookable, and after expiry. Partial pools never reprice
+// an accepted quote (snapshot is immutable).
+export function acceptQuote(store, quoteId, actor, env, RuleError, now = new Date()) {
+  ensureCityPricingStore(store);
+  const quote = store.quotes.find((q) => q.id === quoteId);
+  if (!quote) throw err(RuleError, "NO_QUOTE", "Quote not found", 404);
+  if (actor?.role !== "admin" && quote.createdBy !== actor?.id)
+    throw err(RuleError, "FORBIDDEN", "Only the quote creator or an admin can accept this quote", 403);
+  if (quote.status === "accepted") return quote;
+  if (quote.status !== "issued") throw err(RuleError, "QUOTE_NOT_ACCEPTABLE", `Quote is ${quote.status}`, 422);
+  if (Date.parse(quote.expiresAt) <= now.getTime()) {
+    quote.status = "expired";
+    throw err(RuleError, "QUOTE_EXPIRED", "Quote has expired; request a fresh quote at the artist's current price", 422);
+  }
+  const city = cityStatus(env, quote.cityId);
+  if (!city.bookable)
+    throw err(RuleError, "BOOKING_NOT_OPEN", "Booking is not open yet for this city. The quote stays an enquiry until launch gates pass.", 403);
+  quote.status = "accepted";
+  quote.acceptedAt = now.toISOString();
+  return quote;
+}
+
+// ---- PR9 commission terms, founding entitlement, ledger (OFF default) ----
+// Artist owner accepts commission terms in writing (server timestamp).
+export function acceptCommissionTerms(vendor, body = {}, RuleError, now = new Date()) {
+  if (!vendor || vendor.type !== "artist") throw err(RuleError, "NOT_ARTIST", "Only an artist can accept commission terms", 403);
+  if (body.accept !== true || body.termsVersion !== COMMISSION_TERMS_VERSION)
+    throw err(RuleError, "COMMISSION_TERMS_REQUIRED",
+      `Explicit acceptance of ${COMMISSION_TERMS_VERSION} required: 10% of completed service subtotal; founding offer where assigned`, 422);
+  vendor.commissionTerms = { version: COMMISSION_TERMS_VERSION, acceptedAt: now.toISOString(),
+    rateBps: COMMISSION_RATE_BPS };
+  return vendor.commissionTerms;
+}
+
+function assertFoundingEligible(vendor, RuleError) {
+  if (!vendor || vendor.demo || vendor.type !== "artist" ||
+      cityIdOf(vendor.city || "Hyderabad") !== "hyderabad" ||
+      !(vendor.categories || [vendor.workType || "party-makeup"]).includes("party-makeup"))
+    throw err(RuleError, "FOUNDING_NOT_ELIGIBLE", "Founding offer is only for verified Hyderabad Party Makeup artists", 422);
+  if (vendor.status !== "approved" || !validVerificationRecord(vendor))
+    throw err(RuleError, "FOUNDING_NOT_VERIFIED", "Artist must be verified and approved before a founding slot", 422);
+  if (vendor.commissionTerms?.version !== COMMISSION_TERMS_VERSION || !vendor.commissionTerms?.acceptedAt)
+    throw err(RuleError, "COMMISSION_TERMS_REQUIRED", "Artist must accept commission terms before a founding slot", 422);
+}
+
+// Exactly 10 slots, assigned once per artist, only while the founding
+// flag is ON in an explicit environment. Salon/team slots are not
+// assigned here (Akshat has not approved salon founding eligibility).
+export function assignFounding(store, body = {}, env, RuleError, now = new Date()) {
+  ensureCityPricingStore(store);
+  if (!featureEnabled(env, "foundingOffer"))
+    throw err(RuleError, "FOUNDING_OFFER_OFF", "Founding offer is OFF", 403);
+  const vendor = store.vendors.get(clean(body.artistVendorId, 80));
+  assertFoundingEligible(vendor, RuleError);
+  const existing = store.foundingEntitlements.find((x) => x.artistVendorId === vendor.id);
+  if (existing) return { entitlement: existing, duplicate: true };
+  if (store.foundingEntitlements.length >= FOUNDING_MAX_ARTISTS)
+    throw err(RuleError, "FOUNDING_FULL", "All 10 founding artist slots are assigned", 422);
+  const entitlement = { id: randomUUID(), artistVendorId: vendor.id,
+    slot: store.foundingEntitlements.length + 1, assignedAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + FOUNDING_WINDOW_DAYS * 86400e3).toISOString(),
+    freeBookingsTotal: FOUNDING_FREE_BOOKINGS, freeBookingsUsed: 0, status: "active" };
+  store.foundingEntitlements.push(entitlement);
+  return { entitlement, duplicate: false };
+}
+
+const foundingActive = (store, artistVendorId, at) => {
+  const e = store.foundingEntitlements.find((x) => x.artistVendorId === artistVendorId);
+  if (!e || e.status !== "active") return null;
+  if (e.freeBookingsUsed >= e.freeBookingsTotal) return null;
+  if (Date.parse(e.expiresAt) <= at.getTime()) return null;
+  return e;
+};
+
+// Record commission for one completed booking. Amounts derive only from
+// the accepted quote snapshot; bookingRef is the idempotency key, so a
+// retry returns the same entry and never double-charges or double-counts
+// a founding free booking.
+export function recordCommission(store, body = {}, env, RuleError, now = new Date()) {
+  ensureCityPricingStore(store);
+  if (!featureEnabled(env, "commission"))
+    throw err(RuleError, "COMMISSION_OFF", "Commission is OFF; no ledger entry created", 403);
+  const bookingRef = clean(body.bookingRef, 120);
+  if (!bookingRef) throw err(RuleError, "BAD_BOOKING_REF", "bookingRef required");
+  const existing = store.commissionLedger.find((x) => x.kind === "commission" && x.bookingRef === bookingRef);
+  if (existing) return { entry: existing, duplicate: true };
+  const quote = store.quotes.find((q) => q.id === clean(body.quoteId, 80));
+  if (!quote || quote.status !== "accepted")
+    throw err(RuleError, "QUOTE_NOT_ACCEPTED", "Commission needs an accepted quote snapshot", 422);
+  const vendor = store.vendors.get(quote.artistVendorId);
+  if (!vendor || vendor.commissionTerms?.version !== COMMISSION_TERMS_VERSION)
+    throw err(RuleError, "COMMISSION_TERMS_REQUIRED", "Artist has not accepted commission terms", 422);
+  const completedAt = body.completedAt && !Number.isNaN(Date.parse(body.completedAt))
+    ? new Date(body.completedAt) : now;
+  const entitlement = featureEnabled(env, "foundingOffer")
+    ? foundingActive(store, vendor.id, completedAt) : null;
+  const rateBps = entitlement ? 0 : COMMISSION_RATE_BPS;
+  const serviceSubtotalPaise = quote.serviceSubtotalPaise;
+  const commissionPaise = bpsOf(serviceSubtotalPaise, rateBps);
+  const entry = { id: randomUUID(), kind: "commission", bookingRef, quoteId: quote.id,
+    artistVendorId: vendor.id, cityId: quote.cityId, currency: "INR",
+    serviceSubtotalPaise, excludedPaise: quote.addonsPaise + quote.travelPaise + quote.taxPaise,
+    rateBps, commissionPaise, artistNetServicePaise: serviceSubtotalPaise - commissionPaise,
+    foundingApplied: !!entitlement, foundingEntitlementId: entitlement?.id || null,
+    status: "accrued", completedAt: completedAt.toISOString(), createdAt: now.toISOString() };
+  if (entitlement) entitlement.freeBookingsUsed += 1;
+  store.commissionLedger.push(entry);
+  return { entry, duplicate: false };
+}
+
+// Partial cancellation/refund: adjustment entry reduces commission in
+// proportion to the refunded service subtotal; never below zero total,
+// and a founding 0% entry stays 0 (no retroactive charge).
+export function adjustCommission(store, body = {}, env, RuleError, now = new Date()) {
+  ensureCityPricingStore(store);
+  if (!featureEnabled(env, "commission"))
+    throw err(RuleError, "COMMISSION_OFF", "Commission is OFF", 403);
+  const original = store.commissionLedger.find((x) => x.id === clean(body.entryId, 80) && x.kind === "commission");
+  if (!original) throw err(RuleError, "NO_LEDGER_ENTRY", "Commission entry not found", 404);
+  const refundedSubtotalPaise = paise(body.refundedSubtotalPaise, RuleError, "refundedSubtotalPaise", { min: 1 });
+  const alreadyRefunded = store.commissionLedger
+    .filter((x) => x.kind === "adjustment" && x.originalEntryId === original.id)
+    .reduce((s, x) => s + x.refundedSubtotalPaise, 0);
+  if (alreadyRefunded + refundedSubtotalPaise > original.serviceSubtotalPaise)
+    throw err(RuleError, "REFUND_EXCEEDS_SUBTOTAL", "Refunded subtotal exceeds the booking service subtotal", 422);
+  const adjustmentPaise = -bpsOf(refundedSubtotalPaise, original.rateBps);
+  const entry = { id: randomUUID(), kind: "adjustment", originalEntryId: original.id,
+    bookingRef: original.bookingRef, artistVendorId: original.artistVendorId,
+    currency: "INR", refundedSubtotalPaise, rateBps: original.rateBps,
+    commissionPaise: adjustmentPaise, reason: clean(body.reason, 200) || "partial_refund",
+    status: "accrued", createdAt: now.toISOString() };
+  store.commissionLedger.push(entry);
+  return entry;
+}
+
+export const publicLedgerEntry = (e) => ({ ...e });
+export const publicEntitlement = (e) => ({ ...e });

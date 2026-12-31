@@ -9,7 +9,7 @@ import { createApi } from "../src/api.js";
 import { createHandler, isMutating, MUTATING } from "../src/lambda.js";
 import { enqueueWhatsapp } from "../src/production.js";
 
-const READ_ONLY_POSTS = new Set(["/api/travel/match", "/api/vendors/find"]);
+const READ_ONLY_POSTS = new Set(["/api/travel/match", "/api/vendors/find", "/api/serviceability"]);
 
 test("every POST route in api.js is mutating or explicitly read-only", () => {
   const src = readFileSync(new URL("../src/api.js", import.meta.url), "utf8");
