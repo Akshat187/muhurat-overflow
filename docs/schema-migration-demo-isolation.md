@@ -14,9 +14,15 @@ verified backup + staging rehearsal (`assertMigrationApproved`), separate
 production-migration PR later. Rollback: revert PR; no data written.
 
 Classification: REAL_VERIFIED / REAL_UNVERIFIED / TEST / DEMO / UNKNOWN.
-Explicit dataClass wins, otherwise fail-closed heuristics. Demo/test/
-unknown can never promote to real; public real listing only
-REAL_VERIFIED + approved. Awaited registrations are REAL_UNVERIFIED leads.
+Trust boundary: a supplied `record.dataClass` is never trusted (forged
+values are ignored). REAL_VERIFIED is assigned only by trusted server
+verification/admin (`assignDataClass`) with validated evidence passed
+separately: approved status, reviewer, proof refs, subject match,
+consent + decision dates fresh (≤365 days, not future/expired), and
+record approved/approved_for_listing. Demo/test/unknown can never
+promote; public real listing requires that trusted evidence + approval.
+Awaited registrations are REAL_UNVERIFIED leads. State changes use the
+explicit `TRANSITIONS` graph; unlisted transitions are denied.
 
 Demo isolation: `FEATURE_DEMO` flag. Legacy pilot (MUHURAT_ENV unset)
 keeps labelled demo. Explicit development/staging needs FEATURE_DEMO=1.

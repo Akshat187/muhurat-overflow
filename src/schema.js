@@ -46,9 +46,37 @@ export function assertIdempotencyKey(key) {
     throw new TypeError("Idempotency-Key must be 8-128 safe characters");
   return String(key);
 }
+// Explicit allowed-transition graph. Anything not listed is denied,
+// including terminal-state exits and same-state "transitions".
+const T = (map) => Object.freeze(Object.fromEntries(Object.entries(map).map(([k,v]) => [k, Object.freeze(v)])));
+export const TRANSITIONS = Object.freeze({
+  users: T({active:["suspended","deleted"],suspended:["active","deleted"],deleted:[]}),
+  artists: T({invited:["applied","rejected"],applied:["identity_pending","rejected"],identity_pending:["proof_pending","rejected"],proof_pending:["terms_pending","rejected"],terms_pending:["verified","rejected"],verified:["approved_for_listing","suspended"],approved_for_listing:["suspended"],suspended:["verified","rejected"],rejected:[]}),
+  verification: T({pending:["approved","rejected","expired"],approved:["expired"],rejected:[],expired:[]}),
+  services: T({draft:["active","archived"],active:["paused","archived"],paused:["active","archived"],archived:[]}),
+  prices: T({draft:["active"],active:["superseded"],superseded:[]}),
+  availability: T({open:["blocked","full"],blocked:["open"],full:["open","blocked"]}),
+  cities: T({coming_soon:["applications_open","enquiry_open","paused"],applications_open:["enquiry_open","paused"],enquiry_open:["bookable","paused"],bookable:["paused"],paused:["applications_open","enquiry_open"]}),
+  waitlist: T({waiting:["contacted","opted_out"],contacted:["converted","opted_out"],converted:[],opted_out:[]}),
+  enquiry: T({new:["quoted","declined","expired","cancelled"],quoted:["accepted","declined","expired","cancelled"],accepted:["cancelled"],declined:[],expired:[],cancelled:[]}),
+  pools: T({collecting:["invited","unfilled","cancelled"],invited:["backup_invited","accepted_pending_fee_approval","unfilled","cancelled"],backup_invited:["accepted_pending_fee_approval","unfilled","cancelled"],accepted_pending_fee_approval:["confirmed","cancelled","released"],confirmed:["completed","cancelled"],unfilled:[],cancelled:[],released:[],completed:[]}),
+  bookings: T({held:["confirmed","cancelled"],confirmed:["completed","cancelled","no_show","disputed"],completed:["disputed"],cancelled:[],no_show:["disputed"],disputed:[]}),
+  quotes: T({draft:["sent","superseded"],sent:["accepted","declined","expired","superseded"],accepted:[],declined:[],expired:[],superseded:[]}),
+  founding: T({reserved:["active","revoked"],active:["exhausted","expired","revoked"],exhausted:[],expired:[],revoked:[]}),
+  commission: T({accrued:["invoiced","reversed","waived"],invoiced:["paid","reversed"],paid:["reversed"],reversed:[],waived:[]}),
+  payments: T({initiated:["pending","failed","unknown"],pending:["succeeded","failed","unknown"],unknown:["succeeded","failed"],succeeded:["refunded","partially_refunded"],partially_refunded:["refunded"],failed:[],refunded:[]}),
+  refunds: T({requested:["approved","rejected"],approved:["processing"],processing:["succeeded","failed"],failed:["processing"],succeeded:[],rejected:[]}),
+  cancellations: T({requested:["approved","rejected"],approved:["completed"],completed:[],rejected:[]}),
+  payouts: T({pending:["processing","blocked"],processing:["paid","failed"],failed:["pending","blocked"],blocked:["pending"],paid:[]}),
+  invoices: T({draft:["issued","void"],issued:["paid","void","credit_note"],paid:["credit_note"],void:[],credit_note:[]}),
+  notifications: T({queued:["sent","failed","suppressed"],sent:["delivered","failed"],delivered:[],failed:["queued"],suppressed:[]}),
+  consent: T({granted:["withdrawn","expired"],withdrawn:[],expired:[]}),
+  outreach: T({identified:["approved_to_contact","suppressed"],approved_to_contact:["contacted","suppressed"],contacted:["interested","declined","suppressed","converted"],interested:["converted","declined","suppressed"],declined:[],suppressed:[],converted:[]}),
+  audit: T({}),
+  support: T({open:["acknowledged"],acknowledged:["in_progress"],in_progress:["resolved"],resolved:["closed","in_progress"],closed:[]}),
+});
 export function canTransition(entity, from, to) {
-  const states = ENTITY_SCHEMAS[entity]?.states || [];
-  return states.includes(from) && states.includes(to) && from !== to;
+  return Boolean(TRANSITIONS[entity]?.[from]?.includes(to));
 }
 export function validateRecord(entity, record = {}) {
   const schema = ENTITY_SCHEMAS[entity];
@@ -67,23 +95,58 @@ export function validateRecord(entity, record = {}) {
   return { ok: errors.length === 0, errors };
 }
 
-// PR4 classification. Explicit dataClass wins; otherwise fail closed.
-// Demo/test/unknown can never be promoted by migration or approval code.
-export function classifyRecord(record = {}) {
-  if (DATA_CLASSES.includes(record.dataClass)) return record.dataClass;
+// PR4 trust boundary. A supplied record.dataClass is NEVER trusted: it may
+// be forged by a client/import. REAL_VERIFIED is assigned only from trusted
+// server-side verification/admin evidence passed separately in `trust`
+// ({source:"server_verification"|"admin", actorRole:"admin"|"system",
+// evidence:{...}, now?}), never from fields on the record itself.
+const TRUSTED_SOURCES = new Set(["server_verification","admin"]);
+const TRUSTED_ROLES = new Set(["admin","system"]);
+const EVIDENCE_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+function validEvidence(record, trust = {}) {
+  if (!TRUSTED_SOURCES.has(trust.source) || !TRUSTED_ROLES.has(trust.actorRole)) return false;
+  const e = trust.evidence;
+  if (!e || e.status !== "approved") return false;
+  if (!e.reviewerId || !Array.isArray(e.proofRefs) || !e.proofRefs.length || e.proofRefs.some((p) => !String(p || "").trim())) return false;
+  const subject = e.artistId || e.vendorId || e.subjectId;
+  if (!subject || ![record.id, record.artistId, record.vendorId].filter(Boolean).includes(subject)) return false;
+  const now = trust.now ? new Date(trust.now).getTime() : Date.now();
+  const decided = new Date(e.decidedAt || "").getTime();
+  const consent = new Date(e.consentAt || "").getTime();
+  if (!Number.isFinite(decided) || !Number.isFinite(consent)) return false;
+  if (decided > now || consent > now || now - decided > EVIDENCE_MAX_AGE_MS) return false; // future/stale
+  if (e.expiresAt && !(new Date(e.expiresAt).getTime() > now)) return false;
+  return true;
+}
+function nonRealClass(record) {
   const text = `${record.id || ""} ${record.name || ""} ${record.shopName || ""}`.toLowerCase();
   if (record.demo === true || record.simulation === true || ["priya","neha"].includes(record.id) || String(record.id||"").startsWith("demo-") || /\bdemo\b/.test(text)) return "DEMO";
   if (record.test === true || /(^|[-_ ])test($|[-_ ])|test delete/.test(text)) return "TEST";
-  if (record.status === "approved" && record.verified === true && record.consentAt) return "REAL_VERIFIED";
-  if (record.ownerUserId || record.status === "pending" || record.status === "approved") return "REAL_UNVERIFIED";
+  return null;
+}
+export function classifyRecord(record = {}, trust = {}) {
+  const nonReal = nonRealClass(record);
+  if (nonReal) return nonReal;
+  const approved = ["approved","approved_for_listing"].includes(record.status);
+  if (approved && validEvidence(record, trust)) return "REAL_VERIFIED";
+  if (record.ownerUserId || record.userId || ["pending","approved","approved_for_listing","applied","verified"].includes(record.status)) return "REAL_UNVERIFIED";
   return "UNKNOWN";
 }
-export const isRealClass = (c) => c === "REAL_VERIFIED" || c === "REAL_UNVERIFIED";
-export function canPromoteToReal(record = {}) {
-  return classifyRecord(record) === "REAL_UNVERIFIED";
+// Only trusted server verification/admin may assign a class for storage.
+export function assignDataClass(record = {}, trust = {}) {
+  if (!TRUSTED_SOURCES.has(trust.source) || !TRUSTED_ROLES.has(trust.actorRole))
+    throw new Error("dataClass assignment requires trusted server verification or admin");
+  return classifyRecord(record, trust);
 }
-export function isPublicRealRecord(record = {}) {
-  return classifyRecord(record) === "REAL_VERIFIED" && record.status === "approved";
+export const isRealClass = (c) => c === "REAL_VERIFIED" || c === "REAL_UNVERIFIED";
+// Promotion to REAL_VERIFIED: only a real-unverified record, only with
+// trusted valid evidence. Demo/test/unknown/already-verified never promote.
+export function canPromoteToReal(record = {}, trust = {}) {
+  return classifyRecord(record) === "REAL_UNVERIFIED" && classifyRecord(record, trust) === "REAL_VERIFIED";
+}
+export function isPublicRealRecord(record = {}, trust = {}) {
+  return classifyRecord(record, trust) === "REAL_VERIFIED" &&
+    ["approved","approved_for_listing"].includes(record.status);
 }
 
 // Versioned, idempotent migration framework. planMigration is pure/dry-run:
