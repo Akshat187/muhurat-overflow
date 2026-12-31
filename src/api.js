@@ -19,7 +19,7 @@ import { REVEAL_PURPOSES, decryptContactKms, encryptContactKms } from "./contact
 import { RATE_LIMITS, checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { derivePaymentState, paymentReconciliation } from "./lifecycle.js";
 import { demoEnabled, featureEnabled, legacyPilot, publicConfig } from "./config.js";
-import { ENQUIRY_STATUSES, acceptCommissionTerms, acceptQuote, adminEnquiry, adjustCommission, assignFounding, createEnquiry, createQuote, ensureCityPricingStore, publicCities, publicEnquiry, publicEntitlement, publicLedgerEntry, publicQuote, recordCommission, serviceability, setArtistPricing } from "./city-pricing-commission.js";
+import { ENQUIRY_STATUSES, acceptCommissionTerms, acceptQuote, adminEnquiry, adjustCommission, assignFounding, completeBooking, createEnquiry, createQuote, ensureCityPricingStore, publicCities, publicCompletedBooking, publicEnquiry, publicEntitlement, publicLedgerEntry, publicQuote, recordCommission, serviceability, setArtistPricing } from "./city-pricing-commission.js";
 import { classifyRecord, createTrustVerifier, isPublicRealRecord } from "./schema.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markManualRefundPaid, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
@@ -34,7 +34,7 @@ const POST_ROUTES = new Set([
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/assignments/artist-cancel", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/profile/day-rate", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/admin/backup-fee/propose",
   "/api/jobs/run", "/api/waitlist", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export",
-  "/api/serviceability", "/api/enquiries", "/api/city-waitlist", "/api/admin/enquiries/status", "/api/profile/pricing", "/api/profile/commission-terms", "/api/quotes", "/api/quotes/accept", "/api/admin/founding/assign", "/api/admin/commission/record", "/api/admin/commission/adjust",
+  "/api/serviceability", "/api/enquiries", "/api/city-waitlist", "/api/admin/enquiries/status", "/api/profile/pricing", "/api/profile/commission-terms", "/api/quotes", "/api/quotes/accept", "/api/admin/founding/assign", "/api/admin/commission/record", "/api/admin/commission/adjust", "/api/admin/bookings/complete",
 ]);
 
 export function createApi(options = {}) {
@@ -159,6 +159,9 @@ export function createApi(options = {}) {
       : actor ? (store.commissionLedger || []).filter((x) => store.vendors.get(x.artistVendorId)?.ownerUserId === actor.id).map(publicLedgerEntry) : [],
     foundingEntitlements: actor?.role === "admin" ? (store.foundingEntitlements || []).map(publicEntitlement)
       : actor ? (store.foundingEntitlements || []).filter((x) => store.vendors.get(x.artistVendorId)?.ownerUserId === actor.id).map(publicEntitlement) : [],
+    completedBookings: actor ? (store.completedBookings || []).filter((b) => actor.role === "admin" ||
+      store.vendors.get(b.artistVendorId)?.ownerUserId === actor.id ||
+      store.quotes.find((q) => q.id === b.quoteId)?.createdBy === actor.id).map(publicCompletedBooking) : [],
     demoDate: DEMO_DATE,
   });
 
@@ -587,6 +590,13 @@ export function createApi(options = {}) {
         const quote = acceptQuote(store, body.quoteId, actor, envOf(), RuleError);
         audit(store, actor, "quote_accepted", quote.artistVendorId, { quoteId: quote.id });
         return ok(200, { quote: publicQuote(quote) });
+      }
+      if (path === "/api/admin/bookings/complete") {
+        requireRole(actor, ["admin"]); rateLimit("adminAction", actor.id);
+        const { booking, duplicate } = completeBooking(store, body, actor, envOf(), RuleError);
+        if (!duplicate) audit(store, actor, "booking_completed", booking.artistVendorId,
+          { bookingId: booking.id, quoteId: booking.quoteId, guests: booking.guests });
+        return ok(duplicate ? 200 : 201, { booking: publicCompletedBooking(booking), duplicate });
       }
       if (path === "/api/admin/founding/assign") {
         requireRole(actor, ["admin"]); rateLimit("adminAction", actor.id);

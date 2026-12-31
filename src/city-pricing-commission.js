@@ -250,6 +250,55 @@ export function acceptQuote(store, quoteId, actor, env, RuleError, now = new Dat
   return quote;
 }
 
+// ---- Real booking completion lifecycle ----
+// An accepted quote is the booking reservation. Only an admin-attested
+// completion (explicit serviceCompleted + evidence reference, server
+// timestamp, service date reached in Asia/Kolkata) creates the
+// authoritative completedBookings record commission may use. Callers can
+// never supply completedAt/artist/guests/city: all derive from the quote
+// snapshot. Idempotent per quote; a second completion returns the same
+// booking and never creates a second commissionable record.
+export function completeBooking(store, body = {}, actor, env, RuleError, now = new Date()) {
+  ensureCityPricingStore(store);
+  if (body.completedAt != null)
+    throw err(RuleError, "COMPLETED_AT_SERVER_ONLY", "completedAt is set by the server at completion, not by the request", 422);
+  const quote = store.quotes.find((q) => q.id === clean(body.quoteId, 80));
+  if (!quote) throw err(RuleError, "NO_QUOTE", "Quote not found", 404);
+  const existing = store.completedBookings.find((b) => b.quoteId === quote.id);
+  if (existing) {
+    if (existing.id !== `booking-${quote.id}` || existing.status !== "completed")
+      throw err(RuleError, "BOOKING_COMPLETION_CONFLICT", "A different completion record already exists for this quote", 409);
+    return { booking: existing, duplicate: true };
+  }
+  if (quote.status === "expired" || Date.parse(quote.expiresAt) <= now.getTime() && quote.status !== "accepted")
+    throw err(RuleError, "QUOTE_EXPIRED", "An expired quote cannot become a completed booking", 422);
+  if (quote.status !== "accepted")
+    throw err(RuleError, "QUOTE_NOT_ACCEPTED", "Only an accepted quote booking can be completed", 422);
+  if (!cityStatus(env, quote.cityId).bookable)
+    throw err(RuleError, "BOOKING_NOT_OPEN", "Booking is not open yet for this city", 403);
+  if (body.serviceCompleted !== true)
+    throw err(RuleError, "SERVICE_COMPLETION_REQUIRED", "Explicit serviceCompleted attestation required", 422);
+  const evidenceRef = clean(body.evidenceRef, 200);
+  if (!evidenceRef)
+    throw err(RuleError, "COMPLETION_EVIDENCE_REQUIRED", "Completion evidence reference (salon/customer confirmation) required", 422);
+  const todayKolkata = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata",
+    year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  if (quote.date > todayKolkata)
+    throw err(RuleError, "BOOKING_NOT_DUE", `Service date ${quote.date} has not been reached yet`, 422);
+  const vendor = store.vendors.get(quote.artistVendorId);
+  if (!vendor || vendor.demo)
+    throw err(RuleError, "ARTIST_NOT_QUOTABLE", "Booking artist is not a real artist", 422);
+  const booking = { id: `booking-${quote.id}`, status: "completed", quoteId: quote.id,
+    artistVendorId: quote.artistVendorId, cityId: quote.cityId, guests: quote.guests,
+    date: quote.date, categoryId: quote.categoryId, demo: false,
+    completedAt: now.toISOString(), completedBy: actor?.id || null,
+    completionEvidenceRef: evidenceRef, source: "accepted_quote_lifecycle" };
+  store.completedBookings.push(booking);
+  quote.status = "completed"; quote.completedAt = booking.completedAt; quote.bookingId = booking.id;
+  return { booking, duplicate: false };
+}
+export const publicCompletedBooking = (b) => ({ ...b });
+
 // ---- PR9 commission terms, founding entitlement, ledger (OFF default) ----
 // Artist owner accepts commission terms in writing (server timestamp).
 export function acceptCommissionTerms(vendor, body = {}, RuleError, now = new Date()) {
@@ -262,6 +311,13 @@ export function acceptCommissionTerms(vendor, body = {}, RuleError, now = new Da
   return vendor.commissionTerms;
 }
 
+function foundingEligible(vendor) {
+  return !!vendor && !vendor.demo && vendor.type === "artist" &&
+    cityIdOf(vendor.city || "Hyderabad") === "hyderabad" &&
+    (vendor.categories || [vendor.workType || "party-makeup"]).includes("party-makeup") &&
+    vendor.status === "approved" && validVerificationRecord(vendor) &&
+    vendor.commissionTerms?.version === COMMISSION_TERMS_VERSION && !!vendor.commissionTerms?.acceptedAt;
+}
 function assertFoundingEligible(vendor, RuleError) {
   if (!vendor || vendor.demo || vendor.type !== "artist" ||
       cityIdOf(vendor.city || "Hyderabad") !== "hyderabad" ||
@@ -272,10 +328,30 @@ function assertFoundingEligible(vendor, RuleError) {
   if (vendor.commissionTerms?.version !== COMMISSION_TERMS_VERSION || !vendor.commissionTerms?.acceptedAt)
     throw err(RuleError, "COMMISSION_TERMS_REQUIRED", "Artist must accept commission terms before a founding slot", 422);
 }
+// Eligibility instant = when the last gate passed (listing approval or
+// commission-terms acceptance, whichever later). Queue order is that
+// instant, tie-broken by vendor insertion order (registration order), so
+// "first 10" is deterministic even within the same millisecond.
+const foundingEligibleSince = (vendor) => Math.max(
+  Date.parse(vendor.verification?.decidedAt || "") || 0,
+  Date.parse(vendor.commissionTerms?.acceptedAt || "") || 0);
+export function foundingQueue(store) {
+  ensureCityPricingStore(store);
+  const assigned = new Set(store.foundingEntitlements.map((x) => x.artistVendorId));
+  return [...store.vendors.values()]
+    .map((vendor, index) => ({ vendor, index, since: foundingEligibleSince(vendor) }))
+    .filter(({ vendor }) => foundingEligible(vendor) && !assigned.has(vendor.id))
+    .sort((a, b) => a.since - b.since || a.index - b.index)
+    .map(({ vendor, since }) => ({ artistVendorId: vendor.id, eligibleSince: new Date(since).toISOString() }));
+}
 
-// Exactly 10 slots, assigned once per artist, only while the founding
-// flag is ON in an explicit environment. Salon/team slots are not
-// assigned here (Akshat has not approved salon founding eligibility).
+// Exactly 10 slots, in eligible order, assigned once per artist, only
+// while the founding flag is ON in an explicit environment. The whole
+// check-and-assign is one synchronous critical section (Lambda persists
+// with a conditional write and replays on conflict), so concurrent
+// assigns cannot overshoot 10, duplicate a slot, or let the 11th in.
+// Salon/team slots are not assigned here (Akshat has not approved salon
+// founding eligibility).
 export function assignFounding(store, body = {}, env, RuleError, now = new Date()) {
   ensureCityPricingStore(store);
   if (!featureEnabled(env, "foundingOffer"))
@@ -286,8 +362,21 @@ export function assignFounding(store, body = {}, env, RuleError, now = new Date(
   if (existing) return { entitlement: existing, duplicate: true };
   if (store.foundingEntitlements.length >= FOUNDING_MAX_ARTISTS)
     throw err(RuleError, "FOUNDING_FULL", "All 10 founding artist slots are assigned", 422);
+  const slots = store.foundingEntitlements.map((x) => x.slot);
+  if (new Set(slots).size !== slots.length || slots.some((n) => !Number.isInteger(n) || n < 1 || n > FOUNDING_MAX_ARTISTS))
+    throw err(RuleError, "FOUNDING_SLOT_CONFLICT", "Existing founding slots are inconsistent; refusing to assign", 409);
+  const queue = foundingQueue(store);
+  const position = queue.findIndex((x) => x.artistVendorId === vendor.id);
+  const remaining = FOUNDING_MAX_ARTISTS - store.foundingEntitlements.length;
+  if (position < 0 || position >= remaining)
+    throw err(RuleError, "FOUNDING_QUEUE_ORDER",
+      `Founding slots go to the first ${FOUNDING_MAX_ARTISTS} eligible artists in order; this artist is #${position + 1} in the eligible queue with ${remaining} slot(s) left`, 422);
+  if (position !== 0)
+    throw err(RuleError, "FOUNDING_QUEUE_ORDER",
+      `Founding slots are assigned in eligible order; ${position} earlier eligible artist(s) must be assigned first`, 422);
   const entitlement = { id: randomUUID(), artistVendorId: vendor.id,
-    slot: store.foundingEntitlements.length + 1, assignedAt: now.toISOString(),
+    slot: Math.max(0, ...slots) + 1, assignedAt: now.toISOString(),
+    eligibleSince: queue[0].eligibleSince,
     expiresAt: new Date(now.getTime() + FOUNDING_WINDOW_DAYS * 86400e3).toISOString(),
     freeBookingsTotal: FOUNDING_FREE_BOOKINGS, freeBookingsUsed: 0, status: "active" };
   store.foundingEntitlements.push(entitlement);
@@ -377,7 +466,7 @@ export function recordCommission(store, body = {}, env, RuleError, now = new Dat
   if (requestedQuoteId && requestedQuoteId !== booking.quoteId)
     throw err(RuleError, "QUOTE_BOOKING_MISMATCH", "Quote does not match the completed booking", 422);
   const quote = store.quotes.find((q) => q.id === booking.quoteId);
-  if (!quote || quote.status !== "accepted")
+  if (!quote || !["accepted", "completed"].includes(quote.status))
     throw err(RuleError, "QUOTE_NOT_ACCEPTED", "Commission needs the booking's accepted quote snapshot", 422);
   if (store.commissionLedger.some((x) => x.kind === "commission" && x.quoteId === quote.id))
     throw err(RuleError, "QUOTE_ALREADY_USED", "This quote already funded commission for another booking; quotes cannot be reused", 409);
