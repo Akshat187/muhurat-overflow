@@ -69,7 +69,7 @@ export function transitionVerification(vendor, action, actor, input = {}, now = 
   if (action === "verify") {
     if (!v.identityVerifiedAt) fail("IDENTITY_NOT_VERIFIED", "Identity must be verified first");
     if (!v.proofVerifiedAt) fail("PROOF_NOT_VERIFIED", "Proof of work must be verified first");
-    if (!v.termsAcceptedAt) fail("TERMS_NOT_ACCEPTED", "Vendor must explicitly accept terms first");
+    if (!v.termsAcceptedAt && !v.termsAttestedByAdminAt) fail("TERMS_NOT_ACCEPTED", "Vendor must explicitly accept terms first");
   }
   if (action === "approve_listing") {
     if (vendor.listingConsent !== true || !vendor.listingConsentAt)
@@ -89,4 +89,38 @@ export function publicVerification(vendor, privileged = false) {
     ? { state: v.state, identityVerified: !!v.identityVerifiedAt, proofVerified: !!v.proofVerifiedAt,
         termsAcceptedAt: v.termsAcceptedAt, history: v.history || [] }
     : { state: v.state === "approved_for_listing" ? "approved_for_listing" : "not_listed" };
+}
+
+// Legacy approve/reject endpoint delegates to this workflow — it must not
+// bypass identity/proof/terms/consent. Admin approve attests identity+proof
+// review (recorded in history); terms must already be accepted or be
+// attested by admin as confirmed offline. Without explicit listing consent
+// the vendor stops at "verified" (status approved for booking, never
+// public listing) instead of approved_for_listing.
+export function legacyReviewVerification(vendor, approve, actor, input = {}, now = new Date()) {
+  const v = ensureVerification(vendor);
+  if (!approve) {
+    if (v.state === "approved_for_listing") { transitionVerification(vendor, "suspend", actor, input, now); }
+    return transitionVerification(vendor, "reject", actor, input, now);
+  }
+  if (v.state === "approved_for_listing") return v;
+  if (v.state === "rejected") transitionVerification(vendor, "reopen", actor, input, now);
+  if (v.state === "suspended") transitionVerification(vendor, "reinstate", actor, input, now);
+  if (v.state === "invited") fail("BAD_VERIFICATION_TRANSITION", "Vendor has not submitted an application yet", 409);
+  if (v.state === "application_received") transitionVerification(vendor, "request_identity", actor, input, now);
+  if (v.state === "identity_pending")
+    transitionVerification(vendor, "verify_identity", actor,
+      { ...input, method: input.identityMethod || input.method || "admin legacy review attestation" }, now);
+  if (v.state === "proof_pending") transitionVerification(vendor, "verify_proof", actor, input, now);
+  if (v.state === "terms_pending") {
+    if (!v.termsAcceptedAt) {
+      v.termsAttestedByAdminAt = now.toISOString(); v.termsAttestedBy = actor?.id || null;
+      v.history.push({ state: v.state, action: "legacy_terms_attested", actorRole: "admin", actorId: actor?.id || null, at: now.toISOString() });
+    }
+    transitionVerification(vendor, "verify", actor, input, now);
+  }
+  if (v.state === "verified" && vendor.listingConsent === true && vendor.listingConsentAt)
+    transitionVerification(vendor, "approve_listing", actor, input, now);
+  else if (v.state === "verified") vendor.status = "approved"; // bookable, not publicly listed
+  return v;
 }

@@ -47,7 +47,7 @@ const epochSeconds = (isoOrMs) => {
 };
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 // Fields that must never be copied into entity items in plain form.
-const SENSITIVE_KEYS = new Set(["phone", "utr", "reference", "identity", "waLink", "token", "code"]);
+const SENSITIVE_KEYS = new Set(["phone", "utr", "reference", "identity", "waLink", "token", "code", "mfaSecret", "mfaPendingSecret"]);
 function scrubExtra(record, knownKeys) {
   const extra = {};
   for (const [k, v] of Object.entries(record || {})) {
@@ -82,7 +82,7 @@ export function storeToEntityItems(input, { scope = "production", now = new Date
   const prefix = scope === "production" ? "" : "DEMO#";
   const items = [];
   const conflicts = [];
-  const skipped = { expiredSessions: 0, expiredOtps: 0 };
+  const skipped = { expiredSessions: 0, expiredOtps: 0, expiredMfaChallenges: 0 };
   const seen = new Map();
   const put = (item) => {
     const key = `${item.PK}\n${item.SK}`;
@@ -363,6 +363,15 @@ export function storeToEntityItems(input, { scope = "production", now = new Date
       id: tokenHash, userId: session.userId, createdAt: session.createdAt || at,
       expiresAt: epochSeconds(session.expiresAt), expiresAtIso: session.expiresAt || null });
   }
+  for (const [challengeHash, challenge] of store.mfaChallenges || []) {
+    if (epochSeconds(challenge.expiresAt) !== null && epochSeconds(challenge.expiresAt) * 1000 <= now.getTime()) {
+      skipped.expiredMfaChallenges++; continue;
+    }
+    put({ PK: `${prefix}MFACHALLENGE#${challengeHash}`, SK: "META", entityType: "MFA_CHALLENGE",
+      id: challengeHash, userId: challenge.userId, attempts: challenge.attempts || 0,
+      createdAt: challenge.createdAt || at, expiresAt: epochSeconds(challenge.expiresAt),
+      expiresAtIso: challenge.expiresAt || null });
+  }
   for (const [key, otp] of store.otps || []) {
     if (otp.expiresAt && otp.expiresAt <= now.getTime()) { skipped.expiredOtps++; continue; }
     const identity = otp.identity || otp.email || otp.phone || key;
@@ -430,7 +439,7 @@ export function storeToEntityItems(input, { scope = "production", now = new Date
 export function entityItemsToStore(items) {
   const store = { pools: new Map(), idempotency: new Map(), trace: [],
     vendors: new Map(), vendorSeq: 0, availability: {}, users: new Map(),
-    sessions: new Map(), audit: [], userSeq: 0, otps: new Map(), payments: [],
+    sessions: new Map(), mfaChallenges: new Map(), audit: [], userSeq: 0, otps: new Map(), payments: [],
     payouts: [], refunds: [], notifications: [], productionSeq: 0,
     webhookEvents: [], backupRecords: [], metrics: undefined, rateLimits: {} };
   const byType = (type) => items.filter((i) => i.entityType === type);
@@ -520,6 +529,9 @@ export function entityItemsToStore(items) {
   for (const item of byType("SESSION"))
     store.sessions.set(item.id, { userId: item.userId, createdAt: item.createdAt,
       expiresAt: item.expiresAtIso });
+  for (const item of byType("MFA_CHALLENGE"))
+    store.mfaChallenges.set(item.id, { userId: item.userId, attempts: item.attempts || 0,
+      createdAt: item.createdAt, expiresAt: item.expiresAtIso });
   for (const item of byType("OTP"))
     store.otps.set(`otp-v3|${item.channel}|${item.identityHash}|${item.purpose}`, {
       channel: item.channel, purpose: item.purpose, identity: null,

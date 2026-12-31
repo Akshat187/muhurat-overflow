@@ -3,7 +3,8 @@
 // env only; absent keys mean honestly disabled, never fake sent/paid claims.
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, markPaymentsRefundPending, markPoolUnfilled, poolCutoffAt, provisionalTravelEstimate, routeLegs } from "./rules.js";
-import { audit, createSession } from "./auth.js";
+import { audit, beginMfaChallenge, createSession } from "./auth.js";
+import { mfaEnabled } from "./mfa.js";
 import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, sendOtpEmail, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
 import { SNAPSHOT_MIGRATION_PLAN, snapshotSizeInfo } from "./persistence.js";
 import { derivePaymentState, stampPaymentState, paymentReconciliation } from "./lifecycle.js";
@@ -250,9 +251,12 @@ export function loginWithOtp(store, input, now = new Date()) {
       : u.phone === identity || (u.phoneHash && u.phoneHash === sha(identity)));
   if (!user) throw err("NO_ACCOUNT",
     channel === "email" ? "No account with this email. Register first." : "No account with this phone. Register first.", 404);
+  if (user.status === "suspended") throw err("ACCOUNT_SUSPENDED", "This account is suspended. Contact support.", 403);
   verifyOtp(store, { ...input, purpose: "login" }, now);
   if (channel === "email") user.emailVerifiedAt = now.toISOString();
   else user.phoneVerifiedAt = now.toISOString();
+  // OTP is one factor only: MFA-enabled accounts still need TOTP/recovery.
+  if (mfaEnabled(user)) return beginMfaChallenge(store, user, now);
   return { user, ...createSession(store, user, now) };
 }
 

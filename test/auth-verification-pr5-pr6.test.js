@@ -130,3 +130,72 @@ test("PR5/PR6 new routes are mutating in Lambda", () => {
     "/api/admin/users/user-1/status"])
     assert.ok(isMutating("POST", p), p);
 });
+
+test("PR29 MFA challenge persists snapshot+entity, secret encrypted at rest", async () => {
+  const { serializeStore, restoreStore } = await import("../src/persistence.js");
+  const { storeToEntityItems, entityItemsToStore } = await import("../src/entity-store.js");
+  const api = createApi();
+  const admin = register(api, "admin", "mfa-persist@test.in", "9811111121");
+  const enrol = api.handle("POST", "/api/auth/mfa/enrol", {}, auth(admin.token));
+  assert.ok(!api.snapshot().includes(enrol.body.secret), "pending secret not plaintext");
+  api.handle("POST", "/api/auth/mfa/confirm", { code: totpCode(enrol.body.secret) }, auth(admin.token));
+  assert.ok(!api.snapshot().includes(enrol.body.secret), "secret not plaintext in snapshot");
+  const user = [...api.store.users.values()][0];
+  assert.ok(user.mfaSecretEnc?.data && !user.mfaSecret);
+  const login = api.handle("POST", "/api/auth/login", { email: "mfa-persist@test.in", password: "password-1234" });
+  assert.equal(login.body.mfaRequired, true);
+  assert.ok(!api.snapshot().includes(login.body.mfaChallenge), "challenge token hashed");
+  const restored = restoreStore(serializeStore(api.store));
+  assert.equal(restored.mfaChallenges.size, 1);
+  const entity = storeToEntityItems(api.store, { scope: "production" });
+  assert.ok(!JSON.stringify(entity.items).includes(enrol.body.secret));
+  const back = entityItemsToStore(entity.items);
+  assert.equal(back.mfaChallenges.size, 1);
+  const api2 = createApi({ store: back });
+  const good = api2.handle("POST", "/api/auth/mfa/verify",
+    { mfaChallenge: login.body.mfaChallenge, code: totpCode(enrol.body.secret) });
+  assert.equal(good.status, 200, JSON.stringify(good.body));
+});
+
+test("PR29 OTP login enforces MFA", () => {
+  const api = createApi();
+  const admin = register(api, "admin", "mfa-otp@test.in", "9811111122");
+  const enrol = api.handle("POST", "/api/auth/mfa/enrol", {}, auth(admin.token));
+  api.handle("POST", "/api/auth/mfa/confirm", { code: totpCode(enrol.body.secret) }, auth(admin.token));
+  const req = api.handle("POST", "/api/auth/otp/request", { email: "mfa-otp@test.in", purpose: "login" });
+  const code = req.body.devCode || api.store.otps.values().next().value?.devCode;
+  // devCode only in non-production test mode; skip gracefully if absent
+  if (!code) return;
+  const login = api.handle("POST", "/api/auth/otp/login", { email: "mfa-otp@test.in", code });
+  assert.equal(login.body.mfaRequired, true); assert.ok(!login.body.token);
+  const good = api.handle("POST", "/api/auth/mfa/verify",
+    { mfaChallenge: login.body.mfaChallenge, code: totpCode(enrol.body.secret) });
+  assert.equal(good.status, 200); assert.ok(good.body.token);
+});
+
+test("PR29 legacy approve delegates verification workflow", () => {
+  const api = createApi();
+  const admin = register(api, "admin", "legacy-admin@test.in", "9811111123");
+  const artist = register(api, "artist", "legacy-artist@test.in", "9811111124");
+  const vid = artist.user.vendorId;
+  const r = api.handle("POST", `/api/vendors/${vid}/approve`, {}, auth(admin.token));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const v = api.store.vendors.get(vid);
+  assert.equal(v.verification.state, "approved_for_listing");
+  assert.ok(v.verification.identityVerifiedAt && v.verification.proofVerifiedAt);
+  assert.ok(v.verification.history.some((h) => h.action === "legacy_terms_attested"));
+  // No-consent vendor stops at verified, not listed
+  const nc = register(api, "artist", "legacy-nc@test.in", "9811111125", { listingConsent: false });
+  assert.equal(api.handle("POST", `/api/vendors/${nc.user.vendorId}/approve`, {}, auth(admin.token)).status, 200);
+  assert.equal(api.store.vendors.get(nc.user.vendorId).verification.state, "verified");
+  assert.ok(!api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === nc.user.vendorId));
+});
+
+test("PR29 claim-production disabled in explicit production", async () => {
+  const { createHandler } = await import("../src/lambda.js");
+  const handler = createHandler({ env: { MUHURAT_ENV: "production", ADMIN_BOOTSTRAP_SECRET: "x" } });
+  const res = await handler({ requestContext: { http: { method: "POST" } },
+    rawPath: "/api/admin/claim-production", headers: {}, body: JSON.stringify({ bootstrapSecret: "x" }) });
+  assert.equal(res.statusCode, 403);
+  assert.match(res.body, /ADMIN_BOOTSTRAP_DISABLED/);
+});

@@ -9,7 +9,7 @@ import {
 } from "./rules.js";
 import { audit, authenticate, completeMfaLogin, createSession, ensureAuthStore, loginUser, logoutUser, publicUser, recoverProductionAdmin, registerUser, requireOwnership, requireRole, requireUser, revokeUserSessions, setUserStatus } from "./auth.js";
 import { confirmMfaEnrolment, disableMfa, mfaEnabled, startMfaEnrolment } from "./mfa.js";
-import { acceptTerms, ensureVerification, publicVerification, transitionVerification } from "./verification.js";
+import { acceptTerms, ensureVerification, legacyReviewVerification, publicVerification, transitionVerification } from "./verification.js";
 import { parseWithFallback } from "./aws-plan.js";
 import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
@@ -40,10 +40,10 @@ export function createApi(options = {}) {
   let store;
   function seed() {
     const prior = store ? ensureAuthStore(store) : null;
-    const users = prior?.users, sessions = prior?.sessions, auditLog = prior?.audit, userSeq = prior?.userSeq, evidence = prior?.verificationEvidence;
+    const users = prior?.users, sessions = prior?.sessions, challenges = prior?.mfaChallenges, auditLog = prior?.audit, userSeq = prior?.userSeq, evidence = prior?.verificationEvidence;
     const prod = prior ? { rateLimits: prior.rateLimits, otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
     store = seedDemoVendors(createStore());
-    if (users) { store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod); }
+    if (users) { store.users = users; store.sessions = sessions; store.mfaChallenges = challenges || new Map(); store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod); }
     const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", pricePer: 5000 };
     addBooking(store, { ...base, vendorId: "demo-salon-a", vendor: "Salon A (demo)", slot: "10:00", count: 2 }, "seed-a");
     addBooking(store, { ...base, vendorId: "demo-salon-b", vendor: "Salon B (demo)", slot: "13:00", count: 2 }, "seed-b");
@@ -315,6 +315,7 @@ export function createApi(options = {}) {
       }
       if (path === "/api/auth/otp/login") {
         const session = loginWithOtp(store, body);
+        if (session.mfaRequired) return ok(200, { mfaRequired: true, mfaChallenge: session.mfaChallenge });
         return ok(200, { user: publicUser(session.user, store), token: session.token, expiresAt: session.expiresAt, state: state(session.user) });
       }
       if (path === "/api/auth/whatsapp-opt-in") {
@@ -392,25 +393,25 @@ export function createApi(options = {}) {
       }
       if (path === "/api/auth/mfa/verify") {
         rateLimit("mfa", String(body.mfaChallenge || "").slice(0, 16));
-        const session = completeMfaLogin(store, body.mfaChallenge, body.code);
+        const session = completeMfaLogin(store, body.mfaChallenge, body.code, new Date(), envOf());
         return ok(200, { user: publicUser(session.user, store), token: session.token, expiresAt: session.expiresAt, state: state(session.user) });
       }
       if (path === "/api/auth/mfa/enrol") {
         requireRole(actor, ["admin"]);
         if (mfaEnabled(actor)) throw new RuleError("MFA_ALREADY_ENABLED", "MFA is already enabled");
-        const enrol = startMfaEnrolment(actor);
+        const enrol = startMfaEnrolment(actor, envOf());
         audit(store, actor, "account_mfa_enrol_started", actor.id);
         return ok(200, enrol);
       }
       if (path === "/api/auth/mfa/confirm") {
         requireRole(actor, ["admin"]); rateLimit("mfa", actor.id);
-        const result = confirmMfaEnrolment(actor, body.code);
+        const result = confirmMfaEnrolment(actor, body.code, new Date(), envOf());
         audit(store, actor, "account_mfa_enabled", actor.id);
         return ok(200, { mfaEnabled: true, recoveryCodes: result.recoveryCodes });
       }
       if (path === "/api/auth/mfa/disable") {
         requireRole(actor, ["admin"]); rateLimit("mfa", actor.id);
-        const result = disableMfa(actor, body.code);
+        const result = disableMfa(actor, body.code, new Date(), envOf());
         audit(store, actor, "account_mfa_disabled", actor.id);
         return ok(200, result);
       }
@@ -490,9 +491,9 @@ export function createApi(options = {}) {
         if (!normalizedHeaders["x-demo-session"] || actor) requireRole(actor, ["admin"]);
         if (path === "/api/seed") seed();
         else {
-          const users = store.users, sessions = store.sessions, auditLog = store.audit, userSeq = store.userSeq, evidence = store.verificationEvidence, prod = { otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
+          const users = store.users, sessions = store.sessions, challenges = store.mfaChallenges, auditLog = store.audit, userSeq = store.userSeq, evidence = store.verificationEvidence, prod = { otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
           store = seedDemoVendors(createStore());
-          store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod);
+          store.users = users; store.sessions = sessions; store.mfaChallenges = challenges || new Map(); store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod);
         }
         audit(store, actor, path === "/api/seed" ? "demo_seed_reset" : "demo_reset", null, { demo: true });
         return ok(200, state(actor));
@@ -562,8 +563,15 @@ export function createApi(options = {}) {
       if (vendorReview) {
         requireRole(actor, ["admin"]);
         const vendorId = decodeURIComponent(vendorReview[1]);
-        const vendor = reviewVendor(store, vendorId, vendorReview[2] === "approve");
-        audit(store, actor, vendorReview[2] === "approve" ? "vendor_approved" : "vendor_rejected", vendorId);
+        const rawVendor = store.vendors.get(vendorId);
+        if (!rawVendor) { const e = new RuleError("NO_VENDOR", "Vendor not found"); e.status = 404; throw e; }
+        if (rawVendor.status !== "pending" && !(vendorReview[2] === "reject" && rawVendor.status === "approved"))
+          throw new RuleError("ALREADY_REVIEWED", `Vendor is already ${rawVendor.status}`);
+        // Legacy endpoint delegates to verification workflow (no bypass).
+        const verification = legacyReviewVerification(rawVendor, vendorReview[2] === "approve", actor, body);
+        const vendor = publicVendor(rawVendor, store, actor);
+        audit(store, actor, vendorReview[2] === "approve" ? "vendor_approved" : "vendor_rejected", vendorId,
+          { verificationState: verification.state, via: "legacy_delegate" });
         if (vendorReview[2] === "approve") {
           const raw = store.vendors.get(vendorId);
           // Server-written evidence only; incomplete proof/consent stays

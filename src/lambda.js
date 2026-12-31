@@ -13,6 +13,7 @@ import { validateWaitlist, waitlistItems, publicWaitlistLead, adminWaitlistLead,
 import { RuleError } from "./rules.js";
 import { entityChecksum, entityItemsToStore, marshallItem, phoneHashOf, storageMode,
   storeToEntityItems, unmarshallItem } from "./entity-store.js";
+import { resolveEnvironment } from "./config.js";
 import { getDualWriteStatus, hydrateDualWriteStatus, markBackupFailed, markBackupStored, recordDualWriteError, recordDualWriteOk } from "./production.js";
 
 const json = (statusCode, value, headers = {}) => ({
@@ -485,6 +486,9 @@ export function createHandler(options = {}) {
   const memoryApi = (options.persistence || options.persistenceFor || useDynamo) ? null : createApi({ mode: "aws-lambda-memory", env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null });
 
   async function claimProductionAdmin(headers, body) {
+    const environment = resolveEnvironment(env);
+    if (environment.explicit && environment.valid && environment.name === "production")
+      return json(403, { error: "ADMIN_BOOTSTRAP_DISABLED", message: "Claim-production is disabled in explicit production" });
     // Migration for an admin created before this fix inside a browser demo
     // snapshot. Requires BOTH the admin password and ADMIN_BOOTSTRAP_SECRET
     // (Lambda env, set by Akshat only); neither is stored or logged.

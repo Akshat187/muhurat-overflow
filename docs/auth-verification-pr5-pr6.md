@@ -37,3 +37,9 @@ Suspend removes public listing and evidence; reinstate returns to verified
 
 Rollback: revert PR. No migration, provider, cloud or flag change.
 Mehndi/providers remain OFF; pooling and classical UI preserved.
+
+PR29 fixes: MFA challenges persisted (snapshot + MFA_CHALLENGE entity, hashed);
+OTP login enforces MFA; legacy vendor approve delegates to verification
+workflow; TOTP secrets AES-256-GCM encrypted at rest (MFA_ENCRYPTION_KEY
+required in explicit staging/production); claim-production disabled in
+explicit production.

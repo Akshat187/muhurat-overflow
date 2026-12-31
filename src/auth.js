@@ -15,6 +15,7 @@ export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export function ensureAuthStore(store) {
   store.users ||= new Map();
   store.sessions ||= new Map();
+  store.mfaChallenges ||= new Map();
   store.audit ||= [];
   store.userSeq ||= 0;
   return store;
@@ -283,6 +284,14 @@ export function createSession(store, user, now = new Date(), ttlMs = SESSION_TTL
   return { token, expiresAt };
 }
 
+export function beginMfaChallenge(store, user, now = new Date()) {
+  ensureAuthStore(store);
+  const challenge = randomBytes(32).toString("base64url");
+  store.mfaChallenges.set(tokenHash(challenge),
+    { userId: user.id, createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + 5 * 60 * 1000).toISOString(), attempts: 0 });
+  audit(store, user, "account_mfa_challenge", user.id);
+  return { user, mfaRequired: true, mfaChallenge: challenge };
+}
 export function loginUser(store, input, now = new Date()) {
   ensureAuthStore(store);
   const rawPassword = String(input?.password || "");
@@ -308,19 +317,12 @@ export function loginUser(store, input, now = new Date()) {
     const error = new RuleError("ACCOUNT_SUSPENDED", "This account is suspended. Contact support.");
     error.status = 403; throw error;
   }
-  if (mfaEnabled(user)) {
-    store.mfaChallenges ||= new Map();
-    const challenge = randomBytes(32).toString("base64url");
-    store.mfaChallenges.set(tokenHash(challenge),
-      { userId: user.id, expiresAt: new Date(now.getTime() + 5 * 60 * 1000).toISOString(), attempts: 0 });
-    audit(store, user, "account_mfa_challenge", user.id);
-    return { user, mfaRequired: true, mfaChallenge: challenge };
-  }
+  if (mfaEnabled(user)) return beginMfaChallenge(store, user, now);
   const session = createSession(store, user, now);
   return { user, ...session };
 }
 
-export function completeMfaLogin(store, challenge, code, now = new Date()) {
+export function completeMfaLogin(store, challenge, code, now = new Date(), env = process.env) {
   ensureAuthStore(store); store.mfaChallenges ||= new Map();
   const key = tokenHash(String(challenge || ""));
   const record = store.mfaChallenges.get(key);
@@ -330,7 +332,7 @@ export function completeMfaLogin(store, challenge, code, now = new Date()) {
   if (!user || user.status === "suspended") { store.mfaChallenges.delete(key); fail(); }
   record.attempts = (record.attempts || 0) + 1;
   if (record.attempts > 5) { store.mfaChallenges.delete(key); audit(store, user, "account_mfa_locked", user.id); fail(); }
-  if (!verifyMfa(user, code, now)) { audit(store, user, "account_mfa_failed", user.id); fail(); }
+  if (!verifyMfa(user, code, now, env)) { audit(store, user, "account_mfa_failed", user.id); fail(); }
   store.mfaChallenges.delete(key);
   return { user, ...createSession(store, user, now) };
 }
