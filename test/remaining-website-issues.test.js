@@ -123,7 +123,7 @@ test("provider checklist flips only when owner env is present, names only", () =
 
 test("UI: disabled OTP/payment, retry queue, health panel, checklist, travel clarity", () => {
   assert.match(html, /OTP disabled/);
-  assert.match(html, /owner email\/SMS keys pending; no OTP is sent yet/);
+  assert.match(html, /Email verification is not available yet/);
   assert.match(html, /Provider setup checklist \(owner keys pending\)/);
   assert.match(html, /Monitoring health/);
   assert.match(html, /manual send \+ retry/);

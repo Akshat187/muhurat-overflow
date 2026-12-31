@@ -44,9 +44,15 @@
     };
     timer = setTimeout(step, 300);
   };
+  function clearDemoVisuals() {
+    document.querySelectorAll("#demoStages li").forEach((li) => li.classList.toggle("on", li.dataset.stage === "collecting"));
+    document.querySelectorAll(".story-card,.story-artist,.story-backup,.story-money").forEach((el) => el.classList.remove("on","show","active"));
+    const artist = document.querySelector(".story-artist"); if (artist) artist.hidden = true;
+    const backup = document.querySelector(".story-backup"); if (backup) backup.hidden = true;
+  }
   if (reset) reset.onclick = function () {
-    clearTimeout(timer); setDots(0);
-    if (msg) msg.textContent = "Demo reset. Example only: ₹4,500 artist fee = ₹1,500 per salon. Manual UPI, no escrow.";
+    clearTimeout(timer); setDots(0); clearDemoVisuals();
+    if (msg) msg.textContent = "Demo reset — 0/6 collecting bookings. No artist assigned. Example only: ₹4,500 artist fee = ₹1,500 per salon. Manual UPI, no escrow.";
   };
 
   /* ---- landing route map: same keyless Google embed style as live app.
@@ -111,9 +117,11 @@
       const show = (!q || text.includes(q)) && (Number.isNaN(maxKm) || km === null || km <= maxKm);
       li.hidden = !show; if (show) visible++;
     });
-    if (findMsg && (q || !Number.isNaN(maxKm)))
+    if (findMsg && (q || !Number.isNaN(maxKm))) {
       findMsg.textContent = visible ? visible + " salon(s) match your filters."
         : "No salon matches. Clear filters to see all results.";
+      findMsg.dataset.kind = "info";
+    }
   }
   if (findName) findName.addEventListener("input", applyFindFilters);
   if (distInput) distInput.addEventListener("input", applyFindFilters);
@@ -132,9 +140,15 @@
     if (findName) findName.value = "";
     if (distInput) distInput.value = "";
     if (sortSel) sortSel.value = "default";
+    const svc = $("#findService"); if (svc) { svc.value = "party-makeup"; svc.dispatchEvent(new Event("change")); }
+    const area = $("#findArea"); if (area) area.value = "";
+    const date = $("#findDate"); if (date) date.value = "";
+    const verified = $("#verifiedOnly"); if (verified) { verified.checked = false; verified.dispatchEvent(new Event("change")); }
+    document.querySelectorAll("[data-budget]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.budget === "15000")));
+    const budgetBtn = document.querySelector('[data-budget="15000"]'); if (budgetBtn) budgetBtn.click();
     restoreOriginalOrder();
     applyFindFilters();
-    if (findMsg) findMsg.textContent = "Filters cleared.";
+    if (findMsg) { findMsg.textContent = "Filters cleared — showing Party Makeup in Hyderabad."; findMsg.dataset.kind = "info"; }
   };
 
   /* ---- OTP resend countdown (UI mirror; server rate limit is truth) ---- */
@@ -497,13 +511,15 @@
   if (rejectBtn) rejectBtn.onclick = function () {
     cancelStageTimers(); clearTimeout(timer);
     setStage("match");
+    const assigned = document.querySelector(".story-artist"); if (assigned) assigned.hidden = true;
+    const backup = document.querySelector(".story-backup"); if (backup) backup.hidden = false;
     if (msg) msg.textContent = "Artist rejects → backup artist is offered the same route. If backup fee is higher, salons must approve the extra fee first. If no backup, pool is released and verified manual UPI is refund-pending. Never auto-confirmed.";
   };
   if (start) {
     const oldStart = start.onclick;
     start.onclick = function () {
       cancelStageTimers();
-      setStage("collecting"); if (oldStart) oldStart();
+      setStage("collecting"); const aEl=document.querySelector(".story-artist"); if(aEl) aEl.hidden=false; const bEl=document.querySelector(".story-backup"); if(bEl) bEl.hidden=true; if (oldStart) oldStart();
       const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
       const seq = [["ready", "6/6 collected — Ready for approval, not confirmed. Salon A 2 + Salon B 2 + Salon C 2."],
         ["match", "Artist match: availability, capacity, team and service area checked."],

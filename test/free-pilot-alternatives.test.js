@@ -223,7 +223,7 @@ test("UI: email OTP fields, manual UPI form/admin verify, snapshot card, checkli
   const js = fs.readFileSync("public/app.js", "utf8");
   const css = fs.readFileSync("public/style.css", "utf8");
   for (const id of ["otpEmail", "otpEmailWrap", "otpChannelNote"]) assert.ok(html.includes(`id="${id}"`), id);
-  assert.match(html, /free pilot alternative/);
+  assert.match(html, /Email verification will appear here when available/);
   assert.match(js, /emailConfigured/);
   assert.match(js, /data-manual-upi-submit/);
   assert.match(js, /data-upi-verify/);

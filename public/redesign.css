@@ -933,3 +933,16 @@ img,video{max-width:100%;height:auto}
   .next-step-banner{padding:10px 12px}
   .journey-steps{font-size:.92rem}
 }
+
+/* UI audit fixes 2026-12-30: trust, layout, images, mobile */
+:root{--maroon:#5B0F1D;--ivory:#FFF8EE;--gold:#C99A3C}
+html,body{overflow-x:hidden}
+main{max-width:1280px;margin-inline:auto;width:100%}
+section.card,#policies,.hero-below,.role-split,.artist-profile-preview,.route-planning{max-width:1200px;margin-inline:auto}
+.hero{max-width:1280px;margin-inline:auto}
+#forSalons,#forArtists,#pilotProtection,#trust,#adminPools,#adminVerify,#adminPayments,#adminNotifications,#adminMonitoring,#adminAudit{scroll-margin-top:120px}
+.find-results .salon-photo,.vendors .salon-photo,.salon-photo{object-fit:contain!important;background:var(--ivory)}
+label.check{display:flex;align-items:center;gap:.5rem}
+label.check input[type="checkbox"]{width:18px;height:18px;flex:0 0 18px;margin:0}
+input,select,textarea,button{max-width:100%}
+@media(max-width:640px){main{padding-inline:12px}.hero-cta>*{flex:1 1 auto}.pair{grid-template-columns:1fr!important}.find-results .salon-photo{width:100%!important;height:auto!important;aspect-ratio:4/3}}

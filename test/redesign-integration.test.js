@@ -40,7 +40,7 @@ test("complete redesign: role/route/workspaces/wizard, features kept", () => {
 });
 
 test("final correction P0/P1 labels and role guard", () => {
-  for (const s of ["demoStages","demoRejectBtn","poolSourceLabel","SMS OTP is disabled","manual UPI with admin UTR"])
+  for (const s of ["demoStages","demoRejectBtn","poolSourceLabel","manual UPI with admin verification","manual UPI"])
     assert.ok(html.includes(s), s);
   for (const s of ["syncRole","demoRejectBtn","admin-ops-panel","verify-states","view-profile","kolkataDemoDate"])
     assert.ok(js.includes(s), s);

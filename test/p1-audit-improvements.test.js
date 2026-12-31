@@ -10,7 +10,7 @@ test("P1 homepage has no Admin nav or Demo Admin; admin uses normal login",()=>{
 });
 test("OTP hidden until provider configured with coming-soon label",()=>{
   assert.match(html,/id="otpSection" hidden/);
-  assert.match(html,/OTP disabled — owner email\/SMS keys pending/);
+  assert.match(html,/Email verification is not available yet/);
   assert.match(js,/providers\?\.otp\?\.configured/);
   assert.match(js,/section\.hidden = !configured/);
 });

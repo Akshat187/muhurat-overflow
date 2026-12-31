@@ -14,9 +14,8 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="redesign.css">
 </head>
-<body class="is-loading redesign-complete">
+<body class="redesign-complete">
 <a class="skip-link" href="#mainContent">Skip to main content</a>
-<div id="appSkeleton" class="app-skeleton" aria-hidden="true"><div class="sk-hero"><i></i><i></i><i></i></div><div class="sk-grid"><i></i><i></i><i></i><i></i></div></div>
 <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 <header>
   <p class="demo-banner" role="status"><span class="banner-full" data-i18n="demoBanner">Supervised Hyderabad pilot (limited, approval-based) · checking backend status · sample/demo data is labelled</span><span class="banner-short" data-i18n="demoBannerShort">Supervised pilot · checking backend · demo labelled</span></p>
@@ -47,7 +46,6 @@
     <button type="button" data-judge-demo data-i18n="judgeDemo">Judge demo</button>
     <button type="button" data-view-link="pool" aria-pressed="true" aria-current="page" data-i18n="navPool">Pool</button>
     <button type="button" data-go-add="1" data-i18n="navAdd">Add booking</button>
-    <button type="button" data-view-link="find" aria-pressed="false" data-i18n="navFind">Find salons</button>
     <button type="button" data-view-link="salon" aria-pressed="false" data-i18n="navSalon">Salon dashboard</button>
     <button type="button" data-view-link="artist" aria-pressed="false" data-i18n="navArtist">Artist dashboard</button>
   </nav>
@@ -208,7 +206,7 @@
     <h2 data-i18n="addBookings"></h2>
     <p class="journey-steps" data-i18n="salonJourneySteps"></p>
     <label for="chat"><span data-i18n="chatLabel"></span></label>
-    <textarea id="chat" rows="2" maxlength="500">25 Dec 2 extra makeup Sector 12 4pm 5000 each</textarea>
+    <textarea id="chat" rows="2" maxlength="500">2 extra makeup Banjara Hills 4pm 5000 each</textarea>
     <p class="hint" data-i18n="chatHint"></p>
     <button type="button" id="parseBtn" data-i18n="readChat"></button>
     <form id="form">
@@ -220,7 +218,7 @@
           <input name="date" id="dateInput" type="date" required>
           <span class="hint" id="dateHint"></span></label>
         <label><span data-i18n="area"></span>
-          <input name="area" value="Sector 12" required maxlength="60"></label>
+          <input name="area" placeholder="Hyderabad area, e.g. Banjara Hills" required maxlength="60"></label>
       </div>
       <div class="pair">
         <label><span data-i18n="slot"></span>
@@ -338,7 +336,7 @@
     <div class="step-card"><h3 data-i18n="faq1Q"></h3><p data-i18n="faq1A"></p></div>
     <div class="step-card"><h3 data-i18n="faq2Q"></h3><p data-i18n="faq2A"></p></div>
   </section>
-  <section class="card saas pilot-protection" id="pilotProtection" aria-labelledby="pilotProtectionTitle">
+  <section class="card saas pilot-protection" id="pilotProtection" data-anchor-alias="trust" aria-labelledby="pilotProtectionTitle">
     <h2 id="pilotProtectionTitle" data-i18n="pilotProtectionTitle"></h2>
     <p class="hint" data-i18n="pilotProtectionSub"></p>
     <div class="steps-grid">
@@ -440,13 +438,13 @@
                 <label>Admin name (only if creating first admin)<input name="adminName" maxlength="80" autocomplete="name" placeholder="Your name"></label>
                 <label>Mobile (only if creating first admin)<input name="adminPhone" inputmode="numeric" autocomplete="tel" placeholder="9812345678"></label>
               </div>
-              <label>Hyderabad area<input name="adminArea" maxlength="80" value="Banjara Hills"></label>
+              <label>Hyderabad area<input name="adminArea" maxlength="80" placeholder="Hyderabad area"></label>
               <button type="button" id="recoverAdminBtn">Create first production admin</button>
               <p class="hint">Use Create only if there is no production admin yet. It uses the email, password and bootstrap secret above. Once an admin exists, this closes automatically.</p>
             </details>
             <button type="submit" class="primary auth-submit">Login</button>
-            <p class="hint forgot-pw-note">Forgot password? Password-reset email/SMS is disabled while owner keys are pending — email <a href="mailto:muhuratoverflow.hyd@gmail.com">muhuratoverflow.hyd@gmail.com</a> for supervised pilot recovery.</p>
-            <p class="hint otp-coming" id="otpComingSoon" role="status"><span class="status-badge pending">OTP disabled</span> OTP disabled — owner email/SMS keys pending; no OTP is sent yet. Please use password login.</p>
+            <p class="hint forgot-pw-note">Forgot password? Email <a href="mailto:muhuratoverflow.hyd@gmail.com">muhuratoverflow.hyd@gmail.com</a> for supervised pilot recovery.</p>
+            <p class="hint otp-coming" id="otpComingSoon" role="status"><span class="status-badge pending">OTP disabled</span> Email verification is not available yet. Please use password login.</p>
             <section id="otpSection" hidden aria-label="OTP login">
             <p class="auth-divider" aria-hidden="true"><span>or login with OTP</span></p>
             <div class="pair">
@@ -454,7 +452,7 @@
               <label id="otpPhoneWrap">Mobile<input id="otpPhone" inputmode="numeric" autocomplete="tel" placeholder="9812345678"></label>
               <label>OTP code<input id="otpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code"></label>
             </div>
-            <p class="hint" id="otpChannelNote">Email OTP is the free pilot alternative when the owner email key is set; SMS OTP needs MSG91/Twilio keys.</p>
+            <p class="hint" id="otpChannelNote">Email verification will appear here when available.</p>
             <div class="auth-otp-actions"><button type="button" id="otpRequestBtn">Request OTP</button><button type="button" id="otpLoginBtn" class="primary">Login with OTP</button></div>
             <p class="hint" id="otpMsg">OTP is hashed and expires in 5 minutes.</p>
             </section>
@@ -476,8 +474,8 @@
               <label>Mobile<input name="phone" inputmode="numeric" autocomplete="tel" required placeholder="9812345678"></label>
             </div>
             <div class="pair">
-              <label>Hyderabad area<input name="area" required maxlength="80" value="Banjara Hills"></label>
-              <label>Shop / artist name<input name="shopName" maxlength="80" placeholder="Glow Studio Hyderabad"></label>
+              <label>Hyderabad area<input name="area" required maxlength="80" placeholder="Hyderabad area, e.g. Banjara Hills"></label>
+              <label>Shop / artist name<input name="shopName" maxlength="80" placeholder="Your salon or artist name"></label>
             </div>
             <div class="pair">
               <label>Day rate (₹) — required for artists, optional for salons<input name="dayRate" type="number" min="1" placeholder="Enter your own day rate"><small class="hint" data-i18n="artistRateOwn"></small></label>
@@ -511,7 +509,7 @@
         </div>
 
         <p id="authMsg" role="status" aria-live="polite"></p>
-        <p class="auth-foot">Honest pilot status: password login works. Email OTP works only when the owner email provider is configured (shown above); SMS OTP is disabled. Real gateway payment (Razorpay) is disabled — manual UPI with admin UTR verification only, no escrow, no gateway money taken.</p>
+        <p class="auth-foot">Pilot status: password login works. Email verification is shown above when available. Payment is manual UPI with admin verification only — no gateway money is taken.</p>
       </div>
     </div>
   </div>
@@ -534,13 +532,13 @@
     <form id="joinForm">
       <div class="pair">
         <label><span data-i18n="shopName"></span>
-          <input name="shopName" required maxlength="80" placeholder="Glow Studio"></label>
+          <input name="shopName" required maxlength="80" placeholder="Your salon or artist name"></label>
         <label><span data-i18n="ownerName"></span>
-          <input name="ownerName" required maxlength="60" placeholder="Riya Sharma"></label>
+          <input name="ownerName" required maxlength="60" placeholder="Your full name"></label>
       </div>
       <div class="pair">
         <label><span data-i18n="area"></span>
-          <input name="area" required maxlength="60" value="Sector 12"></label>
+          <input name="area" required maxlength="60" placeholder="Hyderabad area, e.g. Banjara Hills"></label>
         <label><span data-i18n="phone"></span>
           <input name="phone" required inputmode="numeric" autocomplete="tel" placeholder="9812345678"></label>
       </div>
@@ -554,7 +552,7 @@
           <input name="dayRate" type="number" min="1" placeholder="Enter your own day rate"><small class="hint" data-i18n="artistRateOwn"></small></label>
       </div>
       <label><span data-i18n="proofLink"></span>
-        <input name="proofLink" type="url" required placeholder="https://www.instagram.com/yourshop"></label>
+        <input name="proofLink" type="url" required placeholder="https://www.instagram.com/yourshop"><small class="hint">Proof of work required. Certificate not required.</small></label>
       <input type="hidden" name="workType" value="party-makeup">
       <button type="submit" class="primary" id="joinBtn" data-i18n="joinBtn"></button>
     </form>
@@ -674,8 +672,8 @@
     <div class="dash-grid" id="adminSummary"></div>
     <section class="admin-ops-panel" aria-label="Admin quick actions"><h3>Action required: approvals · conflicts · payments · audit · health</h3><div class="ops-grid"><button type="button" data-scroll-target="adminVerify">Vendor approval queue + Reveal</button><button type="button" data-scroll-target="adminPools">Pools &amp; route conflicts</button><button type="button" data-scroll-target="adminPayments">Payment reconciliation (UTR)</button><button type="button" data-scroll-target="adminNotifications">Cancellations / notifications</button><button type="button" data-scroll-target="adminMonitoring">System health</button><button type="button" data-scroll-target="adminAudit">Audit log</button></div></section><div class="live-panel" id="adminLive"></div><div class="chart-card"><h3 data-i18n="platformGrowth"></h3><div id="adminChart" class="bar-chart" aria-label="Pool activity chart"></div></div>
     <div id="adminFeeApproval"></div>
-    <h3 data-i18n="adminPools"></h3><div id="adminPools"></div>
-    <h3 data-i18n="adminVerify"></h3><div id="adminVerify"></div>
+    <h3 id="adminPoolsTitle" data-i18n="adminPools"></h3><div id="adminPools"></div>
+    <h3 id="adminVerifyTitle" data-i18n="adminVerify"></h3><div id="adminVerify"></div>
     <h3>Waitlist leads (Coming next categories)</h3>
     <p class="hint">People who asked for launch updates. Phone is shown as last 4 digits only. No booking or payment is taken for these categories.</p>
     <div class="hero-cta"><button type="button" id="adminWaitlistRefresh">Refresh waitlist</button><button type="button" id="adminWaitlistExport">Export CSV (audited)</button></div>
@@ -716,9 +714,9 @@
 <li>Artist hygiene: clean brushes, sanitised tools, no expired products. Customer must tell allergy before makeup.</li>
 <li>Professional conduct only. Parent or guardian consent for minors. Medical emergency: call local emergency help first.</li>
 <li>Complaint: contact support, admin investigates using the booking record.</li></ul>
-<p>Contact: muhuratoverflow.hyd@gmail.com | Instagram @muhuratoverflow.hyd</p>
+<p>Help / contact: <a href="mailto:muhuratoverflow.hyd@gmail.com">muhuratoverflow.hyd@gmail.com</a> · <a href="https://www.instagram.com/muhuratoverflow.hyd" target="_blank" rel="noopener noreferrer">Instagram @muhuratoverflow.hyd</a></p>
 </section>
-<footer><p><a href="#policies">Terms, Privacy and Cancellation</a></p><p data-i18n="footerNote"></p><p class="footer-demo"><button type="button" data-judge-demo-footer data-i18n="judgeDemoFooter"></button></p></footer>
+<footer><p><a href="#policies">Terms, Privacy and Cancellation</a> · <a href="mailto:muhuratoverflow.hyd@gmail.com">Help / contact</a> · <a href="https://www.instagram.com/muhuratoverflow.hyd" target="_blank" rel="noopener noreferrer">Instagram</a></p><p data-i18n="footerNote"></p><p class="footer-demo"><button type="button" data-judge-demo-footer data-i18n="judgeDemoFooter"></button></p></footer>
 </main>
 <button type="button" id="stickySummary" aria-label="Pool status" aria-live="polite" aria-atomic="true"></button>
 <nav class="bottomnav" aria-label="Mobile">

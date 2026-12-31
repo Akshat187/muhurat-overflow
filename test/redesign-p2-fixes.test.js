@@ -9,7 +9,7 @@ test("P2: Clear filters restores original salon result order", () => {
   assert.match(js, /function restoreOriginalOrder\(\)/);
   // Clear filters restores order, not just the sort dropdown value.
   const clear = js.slice(js.indexOf("clearBtn.onclick"));
-  assert.match(clear.slice(0, 400), /restoreOriginalOrder\(\)/);
+  assert.match(clear.slice(0, 1200), /restoreOriginalOrder\(\)/);
   // Choosing "Best match" again also restores the original order.
   assert.match(js, /sortSel\.value === "default"\) \{ restoreOriginalOrder\(\)/);
 });

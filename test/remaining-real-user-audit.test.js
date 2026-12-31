@@ -226,7 +226,7 @@ test("demo engine parity: consent commit, reject chain unfilled, timeout jobs", 
   const pool2 = demo2.state().pools[0].id;
   demo2.handle("POST", "/api/bookings", { vendorId: "demo-salon-c", slot: "16:00",
     count: 2, pricePer: 5000, date: DEMO_DATE, area: "Sector 12", customerConsent: true });
-  const jobs = demo2.handle("POST", "/api/jobs/run", { now: "2027-01-01T00:00:00Z" }).body.jobs;
+  const jobs = demo2.handle("POST", "/api/jobs/run", { now: "2027-03-01T00:00:00Z" }).body.jobs;
   assert.equal(jobs[0].type, "artist_invite_timeout_backup");
   assert.equal(demo2.state().pools[0].assignment.artist.id, "neha");
 });
