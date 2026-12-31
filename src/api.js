@@ -34,6 +34,7 @@ const POST_ROUTES = new Set([
 ]);
 
 export function createApi(options = {}) {
+  const envOfEarly = () => ({ ...process.env, ...(options.env || {}) });
   let store;
   function seed() {
     const prior = store ? ensureAuthStore(store) : null;
@@ -47,7 +48,8 @@ export function createApi(options = {}) {
   }
   if (options.snapshot) store = restoreStore(options.snapshot);
   else if (options.store) store = options.store;
-  else seed();
+  else if (demoEnabled(envOfEarly())) seed();
+  else store = createStore(); // unset/production env: no demo seed, fail closed
   ensureAuthStore(store); ensureProductionStore(store); ensureRateLimitStore(store);
   const envForConfig = () => ({ ...process.env, ...(options.env || {}) });
   // Bedrock: legacy pilot keeps USE_BEDROCK; named staging/production also
@@ -61,8 +63,9 @@ export function createApi(options = {}) {
   // Step 1 allowlist: a real artist's account id is only exposed to that
   // artist and admins; everyone else sees the public vendor id.
   const artists = (actor = null) => [
+    ...(demoEnabled(envOfEarly()) ? [
     { id: "priya", name: "Priya (demo artist)", guaranteeFee: 4500, demo: true, dataClass: "DEMO", rateLabel: "Demo example only — ₹4,500" },
-    { id: "neha", name: "Neha (demo backup)", guaranteeFee: 4800, demo: true, dataClass: "DEMO", rateLabel: "Demo example only — ₹4,800" },
+    { id: "neha", name: "Neha (demo backup)", guaranteeFee: 4800, demo: true, dataClass: "DEMO", rateLabel: "Demo example only — ₹4,800" }] : []),
     ...[...store.vendors.values()]
       .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId)
       .map((v) => {

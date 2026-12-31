@@ -32,3 +32,8 @@ categories, assignment fallbacks, calculator defaults and UI defaults.
 ₹4,500 remains only on labelled demo artist Priya / demo-engine example.
 Real artist price comes only from artist profile; missing price = pending,
 never invented. Mehndi/providers OFF, Party Makeup pooling preserved.
+
+## Trust, validation, demo fail-closed (PR28 fix)
+- REAL_VERIFIED only via branded `createTrustVerifier` (DB lookup or server-signed evidence); caller-supplied evidence/source/role alone never suffices.
+- `validateRecord` enforces declared fields only, required fields, and types (string/integer/paise/date/datetime/string[]/status/dataClass).
+- Demo seed/reset and demo artists fail closed when MUHURAT_ENV is unset/invalid/production; only explicit development/staging + FEATURE_DEMO=1 (or NODE_ENV=test) enables demo.

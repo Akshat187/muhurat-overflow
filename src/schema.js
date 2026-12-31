@@ -1,6 +1,7 @@
 // PR3+PR4: real-production schema, migration framework, data classification.
 // Framework only: no real-data migration runs from this module. Migrations
 // are dry-run plans until a separately approved production migration PR.
+import { createHmac, timingSafeEqual } from "node:crypto";
 export const SCHEMA_VERSION = 1;
 export const DATA_CLASSES = Object.freeze(["REAL_VERIFIED","REAL_UNVERIFIED","TEST","DEMO","UNKNOWN"]);
 
@@ -78,43 +79,114 @@ export const TRANSITIONS = Object.freeze({
 export function canTransition(entity, from, to) {
   return Boolean(TRANSITIONS[entity]?.[from]?.includes(to));
 }
+// Declared field types. Every declared field is required unless listed in
+// OPTIONAL_FIELDS (nullable); unknown fields are rejected. This is a
+// fail-closed boundary for imports/API records, not a partial shape check.
+const OPTIONAL_FIELDS = new Set(["phoneHash","cityId","verificationId","effectiveTo","expiresAt","withdrawnAt","providerRef","consentId","assigneeId","suppressionReason","bookingId","commissionId"]);
+const ARRAY_FIELDS = new Set(["areaIds","proofRefs","inclusions","exclusions"]);
+const INT_FIELDS = new Set(["schemaVersion","version","durationMins","capacity","bookedCount","guestCount","threshold","counter","cohortSlot","completedFreeBookings","rateBps","travelRadiusKm"]);
+const DATE_FIELDS = new Set(["date"]);
+const DATETIME_FIELDS = new Set(["createdAt","updatedAt","consentAt","decidedAt","effectiveFrom","effectiveTo","startAt","endAt","expiresAt","approvedAt","capturedAt","withdrawnAt"]);
+function fieldType(entity, field, schema) {
+  if (schema.moneyPaise.includes(field)) return "paise";
+  if (field === "status") return "status";
+  if (field === "dataClass") return "dataClass";
+  if (ARRAY_FIELDS.has(field)) return "string[]";
+  if (INT_FIELDS.has(field)) return "integer";
+  if (DATE_FIELDS.has(field)) return "date";
+  if (DATETIME_FIELDS.has(field)) return "datetime";
+  if (field === "metadata") return "object";
+  return "string";
+}
 export function validateRecord(entity, record = {}) {
   const schema = ENTITY_SCHEMAS[entity];
   if (!schema) return { ok: false, errors: [`unknown entity ${entity}`] };
+  if (!record || typeof record !== "object" || Array.isArray(record))
+    return { ok: false, errors: ["record must be an object"] };
   const errors = [];
-  if (!DATA_CLASSES.includes(record.dataClass)) errors.push("dataClass invalid");
-  if (record.schemaVersion !== SCHEMA_VERSION) errors.push("schemaVersion invalid");
-  for (const f of schema.moneyPaise) if (record[f] !== undefined) {
-    try { assertPaise(record[f], f); } catch (e) { errors.push(e.message); }
+  const declared = new Set([...schema.fields, ...schema.moneyPaise]);
+  for (const f of Object.keys(record)) if (!declared.has(f)) errors.push(`${f} is not a declared field`);
+  for (const f of declared) {
+    const v = record[f];
+    if (v === undefined || v === null) {
+      if (!OPTIONAL_FIELDS.has(f)) errors.push(`${f} is required`);
+      continue;
+    }
+    const t = fieldType(entity, f, schema);
+    if (t === "paise") { try { assertPaise(v, f); } catch (e) { errors.push(e.message); } }
+    else if (t === "dataClass" && !DATA_CLASSES.includes(v)) errors.push("dataClass invalid");
+    else if (t === "status" && (!schema.states.length || !schema.states.includes(v))) errors.push("status invalid");
+    else if (t === "string[]" && (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !x.trim()))) errors.push(`${f} must be an array of non-empty strings`);
+    else if (t === "integer" && (!Number.isSafeInteger(v) || v < 0 || (["version","schemaVersion","durationMins","capacity","guestCount","threshold","cohortSlot"].includes(f) && v < 1))) errors.push(`${f} must be a valid integer`);
+    else if (t === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(v)) errors.push(`${f} must be YYYY-MM-DD`);
+    else if (t === "datetime" && (typeof v !== "string" || !Number.isFinite(Date.parse(v)))) errors.push(`${f} must be an ISO datetime`);
+    else if (t === "object" && (typeof v !== "object" || Array.isArray(v))) errors.push(`${f} must be an object`);
+    else if (t === "string" && (typeof v !== "string" || !v.trim())) errors.push(`${f} must be a non-empty string`);
   }
-  if (schema.states.length && record.status !== undefined && !schema.states.includes(record.status))
-    errors.push("status invalid");
-  if (record.idempotencyKey !== undefined) {
+  if (record.schemaVersion !== undefined && record.schemaVersion !== SCHEMA_VERSION) errors.push("schemaVersion invalid");
+  if (record.rateBps !== undefined && Number.isSafeInteger(record.rateBps) && record.rateBps > 10000) errors.push("rateBps must be <= 10000");
+  if (record.idempotencyKey !== undefined && record.idempotencyKey !== null) {
     try { assertIdempotencyKey(record.idempotencyKey); } catch (e) { errors.push(e.message); }
   }
   return { ok: errors.length === 0, errors };
 }
 
-// PR4 trust boundary. A supplied record.dataClass is NEVER trusted: it may
-// be forged by a client/import. REAL_VERIFIED is assigned only from trusted
-// server-side verification/admin evidence passed separately in `trust`
-// ({source:"server_verification"|"admin", actorRole:"admin"|"system",
-// evidence:{...}, now?}), never from fields on the record itself.
+// PR4 trust boundary. Caller-supplied evidence objects, source strings and
+// actor roles are NEVER trusted. REAL_VERIFIED requires a branded verifier
+// created server-side by createTrustVerifier(): evidence is fetched through
+// its DB lookup abstraction (or verified from a server-signed token), never
+// taken from the record or a plain caller object. A forged plain object
+// cannot enter the WeakSet brand.
 const TRUSTED_SOURCES = new Set(["server_verification","admin"]);
 const TRUSTED_ROLES = new Set(["admin","system"]);
 const EVIDENCE_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+const verifierBrand = new WeakSet();
+function evidencePayload(e) {
+  return JSON.stringify({status:e.status,artistId:e.artistId||null,vendorId:e.vendorId||null,subjectId:e.subjectId||null,reviewerId:e.reviewerId,proofRefs:e.proofRefs,consentAt:e.consentAt,decidedAt:e.decidedAt,expiresAt:e.expiresAt||null});
+}
+export function signEvidence(evidence, secret) {
+  if (!secret || String(secret).length < 16) throw new Error("evidence signing secret must be server-side and at least 16 chars");
+  return createHmac("sha256", String(secret)).update(evidencePayload(evidence)).digest("hex");
+}
+// lookup(subjectId) -> evidence record from DB (sync), OR secret + signed
+// token presented by server code. source/actorRole are bound at creation
+// by trusted server code, not per-call by the caller.
+export function createTrustVerifier({ source, actorRole, lookup = null, secret = null, now = null } = {}) {
+  if (!TRUSTED_SOURCES.has(source) || !TRUSTED_ROLES.has(actorRole))
+    throw new Error("trust verifier requires trusted server source and role");
+  if (typeof lookup !== "function" && !secret)
+    throw new Error("trust verifier requires a DB lookup or signing secret");
+  const verifier = Object.freeze({ source, actorRole,
+    resolve(subjectId, presented = null) {
+      let e = null;
+      if (typeof lookup === "function") e = lookup(subjectId);
+      else if (presented?.evidence && presented?.signature && secret) {
+        const expected = signEvidence(presented.evidence, secret);
+        const a = Buffer.from(expected), b = Buffer.from(String(presented.signature));
+        if (a.length === b.length && timingSafeEqual(a, b)) e = presented.evidence;
+      }
+      return e || null;
+    },
+    nowMs: () => now ? new Date(now).getTime() : Date.now(),
+  });
+  verifierBrand.add(verifier);
+  return verifier;
+}
 function validEvidence(record, trust = {}) {
-  if (!TRUSTED_SOURCES.has(trust.source) || !TRUSTED_ROLES.has(trust.actorRole)) return false;
-  const e = trust.evidence;
+  const verifier = trust?.verifier;
+  if (!verifier || !verifierBrand.has(verifier)) return false;
+  const subjects = [record.id, record.artistId, record.vendorId].filter(Boolean);
+  let e = null;
+  for (const subject of subjects) { e = verifier.resolve(subject, trust.presented || null); if (e) break; }
   if (!e || e.status !== "approved") return false;
   if (!e.reviewerId || !Array.isArray(e.proofRefs) || !e.proofRefs.length || e.proofRefs.some((p) => !String(p || "").trim())) return false;
   const subject = e.artistId || e.vendorId || e.subjectId;
-  if (!subject || ![record.id, record.artistId, record.vendorId].filter(Boolean).includes(subject)) return false;
-  const now = trust.now ? new Date(trust.now).getTime() : Date.now();
+  if (!subject || !subjects.includes(subject)) return false;
+  const now = verifier.nowMs();
   const decided = new Date(e.decidedAt || "").getTime();
   const consent = new Date(e.consentAt || "").getTime();
   if (!Number.isFinite(decided) || !Number.isFinite(consent)) return false;
-  if (decided > now || consent > now || now - decided > EVIDENCE_MAX_AGE_MS) return false; // future/stale
+  if (decided > now || consent > now || now - decided > EVIDENCE_MAX_AGE_MS) return false;
   if (e.expiresAt && !(new Date(e.expiresAt).getTime() > now)) return false;
   return true;
 }
@@ -132,10 +204,9 @@ export function classifyRecord(record = {}, trust = {}) {
   if (record.ownerUserId || record.userId || ["pending","approved","approved_for_listing","applied","verified"].includes(record.status)) return "REAL_UNVERIFIED";
   return "UNKNOWN";
 }
-// Only trusted server verification/admin may assign a class for storage.
 export function assignDataClass(record = {}, trust = {}) {
-  if (!TRUSTED_SOURCES.has(trust.source) || !TRUSTED_ROLES.has(trust.actorRole))
-    throw new Error("dataClass assignment requires trusted server verification or admin");
+  if (!trust?.verifier || !verifierBrand.has(trust.verifier))
+    throw new Error("dataClass assignment requires a server-created trust verifier");
   return classifyRecord(record, trust);
 }
 export const isRealClass = (c) => c === "REAL_VERIFIED" || c === "REAL_UNVERIFIED";
