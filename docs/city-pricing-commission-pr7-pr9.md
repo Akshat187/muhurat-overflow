@@ -35,13 +35,26 @@ commission or collecting money.
   `POST /api/bookings/completion-confirmation` (authenticated quote
   creator only — artist/admin/other salons cannot mint evidence; service
   date reached in Asia/Kolkata), creating a `completionConfirmations`
-  record stamped from the quote snapshot, with a `receiptRef` SHA-256
-  digest (`sha256:<hex>`, canonical `completion-receipt-v1`) binding the
-  confirmation to its booking id, artist and quote plus snapshot/confirmer
-  fields. Completion and commission recompute and validate the digest;
-  an altered `receiptRef`, an altered bound field, or a booking whose
-  `receiptRef` differs from the confirmation's is refused
-  (`COMPLETION_EVIDENCE_MISMATCH`). `POST /api/admin/bookings/complete`
+  record stamped from the quote snapshot. The confirmation request must
+  upload the actual receipt artefact as
+  `receiptArtefact: {fileName, contentType, dataBase64}` (PDF/JPEG/PNG/
+  WebP/plain text, magic bytes must match the declared type, canonical
+  base64, max 192 KiB decoded). The server stores the exact bytes in a
+  private `receiptArtefacts` record bound to booking id, artist, quote and
+  uploader, computes SHA-256 over the decoded bytes itself, and rejects
+  caller-assigned artefact ids or a claimed hash that differs from the
+  bytes. Bytes are never returned in state/API responses; only artefact
+  id/hash/size/type/name metadata is exposed to authorised parties.
+  `receiptRef` is a second SHA-256 digest (`sha256:<hex>`, canonical
+  `completion-receipt-v2`) binding the confirmation, booking, artist,
+  quote, snapshot/confirmer fields and receipt artefact id/byte-hash.
+  Completion and commission reload the stored artefact, strictly decode
+  and re-hash its exact bytes, and recompute `receiptRef`; missing
+  (`RECEIPT_ARTEFACT_REQUIRED`/`RECEIPT_ARTEFACT_NOT_FOUND`), fabricated,
+  altered-byte/hash, wrong-booking/artist/quote/uploader, or otherwise
+  mismatched evidence (`RECEIPT_ARTEFACT_MISMATCH` /
+  `COMPLETION_EVIDENCE_MISMATCH`) is refused. Assertion-only legacy
+  confirmations without a stored artefact fail closed. `POST /api/admin/bookings/complete`
   (admin only, booking flags ON) must present that record's id as
   `evidenceId`; fabricated ids (`COMPLETION_EVIDENCE_NOT_FOUND`), another
   booking's confirmation or any tampered field
@@ -86,5 +99,5 @@ commission or collecting money.
 - Ledger/entitlements visible to admin and the owning artist only.
 
 Persistence: snapshot fields + entity-store rows
-(ENQUIRY/QUOTE/COMMISSION_LEDGER/FOUNDING_ENTITLEMENT/COMPLETED_BOOKING/COMPLETION_CONFIRMATION); demo seed/reset
+(ENQUIRY/QUOTE/COMMISSION_LEDGER/FOUNDING_ENTITLEMENT/COMPLETED_BOOKING/COMPLETION_CONFIRMATION/RECEIPT_ARTEFACT); demo seed/reset
 preserve them. Rollback: revert PR; no migration/provider/cloud change.

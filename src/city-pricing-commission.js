@@ -48,13 +48,27 @@ export const CITY_REGISTRY = Object.freeze({
 
 const clean = (v, max = 80) => String(v || "").trim().slice(0, max);
 
-// Completion receipt integrity: SHA-256 over a canonical, versioned record
-// binding the confirmation to its booking, artist and quote (plus the
-// snapshot/confirmer fields). Validation always recomputes the digest from
-// the stored fields; an altered receiptRef, or an altered bound field with
-// the old receiptRef, fails closed. This is an integrity digest, not a
-// secret/HMAC: the server-record and snapshot-field checks remain required.
-export const COMPLETION_RECEIPT_VERSION = "completion-receipt-v1";
+// Completion receipt integrity has two server-side layers:
+// 1. The quote creator uploads the actual receipt artefact bytes. The
+//    server stores those exact bytes (base64 in the snapshot/entity store),
+//    computes SHA-256 over the decoded bytes, and binds the artefact row
+//    to the booking, artist, quote and uploader. Caller-supplied hashes or
+//    artefact ids are never trusted.
+// 2. receiptRef is SHA-256 over a canonical, versioned confirmation record
+//    including the artefact id, byte hash, size, type and file name.
+// Validation reloads the stored artefact, strictly decodes its bytes,
+// recomputes the byte hash, and recomputes receiptRef. Missing, fabricated,
+// altered or mismatched artefact/confirmation data fails closed. This is
+// integrity binding, not a secret/HMAC or proof that a receipt is truthful.
+export const COMPLETION_RECEIPT_VERSION = "completion-receipt-v2";
+export const RECEIPT_ARTEFACT_MAX_BYTES = 192 * 1024;
+export const RECEIPT_ARTEFACT_TYPES = Object.freeze({
+  "application/pdf": [".pdf"],
+  "image/jpeg": [".jpg", ".jpeg"],
+  "image/png": [".png"],
+  "image/webp": [".webp"],
+  "text/plain": [".txt"],
+});
 export function completionReceiptRef(record = {}) {
   const canonical = {
     version: COMPLETION_RECEIPT_VERSION,
@@ -72,6 +86,11 @@ export function completionReceiptRef(record = {}) {
     source: clean(record.source, 60) || null,
     status: clean(record.status, 40) || null,
     serviceCompleted: record.serviceCompleted === true,
+    receiptArtefactId: clean(record.receiptArtefactId, 120) || null,
+    receiptSha256: clean(record.receiptSha256, 80) || null,
+    receiptSizeBytes: Number.isInteger(record.receiptSizeBytes) ? record.receiptSizeBytes : null,
+    receiptContentType: clean(record.receiptContentType, 60) || null,
+    receiptFileName: clean(record.receiptFileName, 120) || null,
   };
   return `sha256:${createHash("sha256").update(JSON.stringify(canonical)).digest("hex")}`;
 }
@@ -91,6 +110,7 @@ export function ensureCityPricingStore(store) {
   store.foundingEntitlements = Array.isArray(store.foundingEntitlements) ? store.foundingEntitlements : [];
   store.completedBookings = Array.isArray(store.completedBookings) ? store.completedBookings : [];
   store.completionConfirmations = Array.isArray(store.completionConfirmations) ? store.completionConfirmations : [];
+  store.receiptArtefacts = Array.isArray(store.receiptArtefacts) ? store.receiptArtefacts : [];
   return store;
 }
 
@@ -290,11 +310,121 @@ export function acceptQuote(store, quoteId, actor, env, RuleError, now = new Dat
 // SERVER record, never an admin-supplied string: the salon that created
 // the quote confirms service receipt through an authenticated endpoint,
 // which stamps quote/artist/guests/city/date from the quote snapshot and
-// a server timestamp. Admin completion must reference that exact record;
+// a server timestamp, and stores the uploaded receipt artefact bytes with
+// a server-computed SHA-256. Admin completion must reference that record;
 // a fabricated id, another booking's confirmation, or any tampered field
 // is refused. The same record is re-verified before commission accrual.
 const kolkataDate = (now) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata",
   year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+
+const receiptFileName = (value) => clean(String(value || "").split(/[\\/]/).pop(), 120);
+function receiptMagicMatches(contentType, bytes) {
+  if (contentType === "application/pdf")
+    return bytes.subarray(0, 5).toString("ascii") === "%PDF-";
+  if (contentType === "image/jpeg")
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (contentType === "image/png")
+    return bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]));
+  if (contentType === "image/webp")
+    return bytes.length >= 12 && bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
+      bytes.subarray(8, 12).toString("ascii") === "WEBP";
+  if (contentType === "text/plain") {
+    if (bytes.includes(0)) return false;
+    try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return true; }
+    catch { return false; }
+  }
+  return false;
+}
+function decodeReceiptBytes(dataBase64, RuleError, code = "RECEIPT_ARTEFACT_INVALID") {
+  const encoded = typeof dataBase64 === "string" ? dataBase64 : "";
+  // Canonical base64 only: no whitespace, URL-safe substitutions, missing
+  // padding, or non-canonical trailing bits. Re-encoding must round-trip.
+  if (!encoded || encoded.length % 4 !== 0 ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))
+    throw err(RuleError, code, "Receipt artefact dataBase64 must be canonical base64 bytes", 422);
+  const bytes = Buffer.from(encoded, "base64");
+  if (!bytes.length || bytes.toString("base64") !== encoded)
+    throw err(RuleError, code, "Receipt artefact dataBase64 must be canonical base64 bytes", 422);
+  return bytes;
+}
+const sha256Hex = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+// Parse and hash the actual uploaded bytes. Any caller-supplied id/hash is
+// ignored as authority; if present and different from the server-computed
+// values it is a mismatch rather than evidence.
+function parseReceiptArtefactUpload(body, quote, actor, RuleError, now) {
+  const upload = body.receiptArtefact || body.receipt || null;
+  if (!upload || typeof upload !== "object" || Array.isArray(upload))
+    throw err(RuleError, "RECEIPT_ARTEFACT_REQUIRED",
+      "Completion confirmation requires receiptArtefact {fileName, contentType, dataBase64} with the actual receipt bytes", 422);
+  const fileName = receiptFileName(upload.fileName);
+  const contentType = clean(upload.contentType, 60).toLowerCase();
+  const extensions = RECEIPT_ARTEFACT_TYPES[contentType];
+  if (!fileName || !extensions || !extensions.some((ext) => fileName.toLowerCase().endsWith(ext)))
+    throw err(RuleError, "RECEIPT_ARTEFACT_INVALID",
+      "Receipt artefact needs a PDF, JPEG, PNG, WebP or plain-text file name matching its contentType", 422);
+  const bytes = decodeReceiptBytes(upload.dataBase64, RuleError);
+  if (bytes.length > RECEIPT_ARTEFACT_MAX_BYTES)
+    throw err(RuleError, "RECEIPT_ARTEFACT_TOO_LARGE",
+      `Receipt artefact must be at most ${RECEIPT_ARTEFACT_MAX_BYTES} bytes`, 422);
+  if (!receiptMagicMatches(contentType, bytes))
+    throw err(RuleError, "RECEIPT_ARTEFACT_INVALID",
+      "Receipt artefact bytes do not match the declared contentType", 422);
+  const sha256 = sha256Hex(bytes);
+  const claimedSha = clean(upload.sha256 || upload.receiptSha256, 80).replace(/^sha256:/, "");
+  if (claimedSha && claimedSha !== sha256)
+    throw err(RuleError, "RECEIPT_ARTEFACT_MISMATCH",
+      "Claimed receipt SHA-256 does not match the uploaded receipt bytes", 422);
+  if (upload.id || upload.receiptArtefactId)
+    throw err(RuleError, "RECEIPT_ARTEFACT_MISMATCH",
+      "Receipt artefact ids are assigned by the server after upload, not supplied by the caller", 422);
+  return { id: randomUUID(), status: "stored",
+    bookingId: `booking-${quote.id}`, quoteId: quote.id,
+    artistVendorId: quote.artistVendorId, uploadedBy: actor.id,
+    uploaderRole: actor.role, fileName, contentType,
+    sizeBytes: bytes.length, sha256, dataBase64: bytes.toString("base64"),
+    uploadedAt: now.toISOString() };
+}
+
+// Reload the stored artefact and prove it is still the exact byte sequence
+// bound into the confirmation. This is called before completion and again
+// before commission, so deleting/altering bytes after confirmation fails.
+function validateStoredReceiptArtefact(store, confirmation, quote, expectedBookingId, RuleError) {
+  const artefactId = clean(confirmation.receiptArtefactId, 120);
+  if (!artefactId || !clean(confirmation.receiptSha256, 80))
+    throw err(RuleError, "RECEIPT_ARTEFACT_REQUIRED",
+      "Completion evidence has no stored receipt artefact; legacy/assertion-only evidence is refused", 422);
+  const artefact = store.receiptArtefacts.find((x) => x.id === artefactId);
+  if (!artefact)
+    throw err(RuleError, "RECEIPT_ARTEFACT_NOT_FOUND",
+      "Stored receipt artefact is missing; fabricated or deleted evidence is refused", 422);
+  let bytes;
+  try { bytes = decodeReceiptBytes(artefact.dataBase64, RuleError, "RECEIPT_ARTEFACT_MISMATCH"); }
+  catch (e) { throw err(RuleError, "RECEIPT_ARTEFACT_MISMATCH", e.message, 422); }
+  const actualSha256 = sha256Hex(bytes);
+  const uploadedMs = Date.parse(artefact.uploadedAt || "");
+  const mismatch =
+    artefact.status !== "stored" ||
+    artefact.bookingId !== expectedBookingId || artefact.quoteId !== quote.id ||
+    artefact.artistVendorId !== quote.artistVendorId ||
+    artefact.uploadedBy !== confirmation.confirmedBy ||
+    artefact.uploaderRole !== confirmation.confirmerRole ||
+    artefact.fileName !== confirmation.receiptFileName ||
+    artefact.contentType !== confirmation.receiptContentType ||
+    artefact.sizeBytes !== bytes.length || artefact.sizeBytes !== confirmation.receiptSizeBytes ||
+    bytes.length > RECEIPT_ARTEFACT_MAX_BYTES ||
+    !receiptMagicMatches(artefact.contentType, bytes) ||
+    artefact.sha256 !== actualSha256 || confirmation.receiptSha256 !== actualSha256 ||
+    !Number.isFinite(uploadedMs) || uploadedMs > Date.parse(confirmation.confirmedAt || "");
+  if (mismatch)
+    throw err(RuleError, "RECEIPT_ARTEFACT_MISMATCH",
+      "Stored receipt artefact bytes/hash/binding do not match this booking, artist and quote", 422);
+  return artefact;
+}
+export const publicReceiptArtefact = (a) => a ? ({ id: a.id, status: a.status,
+  bookingId: a.bookingId, quoteId: a.quoteId, artistVendorId: a.artistVendorId,
+  fileName: a.fileName, contentType: a.contentType, sizeBytes: a.sizeBytes,
+  sha256: a.sha256, uploadedAt: a.uploadedAt }) : null;
 
 export function createCompletionConfirmation(store, body = {}, actor, env, RuleError, now = new Date()) {
   ensureCityPricingStore(store);
@@ -316,10 +446,20 @@ export function createCompletionConfirmation(store, body = {}, actor, env, RuleE
     throw err(RuleError, "SERVICE_COMPLETION_REQUIRED", "Explicit serviceCompleted confirmation required", 422);
   if (quote.date > kolkataDate(now))
     throw err(RuleError, "BOOKING_NOT_DUE", `Service date ${quote.date} has not been reached yet`, 422);
+  // Actual receipt bytes are mandatory. Parse/hash before any mutation;
+  // a missing, fabricated-hash, wrong-type or oversized artefact stores
+  // neither an artefact nor a confirmation.
+  const artefact = parseReceiptArtefactUpload(body, quote, actor, RuleError, now);
   const existing = store.completionConfirmations.find((x) => x.quoteId === quote.id && x.status === "confirmed");
   if (existing) {
     resolveCompletionEvidence(store, quote, existing.id, RuleError,
       { bookingId: existing.bookingId || `booking-${quote.id}`, now });
+    if (existing.receiptSha256 !== artefact.sha256 ||
+        existing.receiptSizeBytes !== artefact.sizeBytes ||
+        existing.receiptContentType !== artefact.contentType ||
+        existing.receiptFileName !== artefact.fileName)
+      throw err(RuleError, "RECEIPT_ARTEFACT_MISMATCH",
+        "This booking was already confirmed with a different receipt artefact", 422);
     return { confirmation: existing, duplicate: true };
   }
   const confirmation = { id: randomUUID(), status: "confirmed", serviceCompleted: true,
@@ -328,8 +468,14 @@ export function createCompletionConfirmation(store, body = {}, actor, env, RuleE
     guests: quote.guests, date: quote.date, categoryId: quote.categoryId,
     confirmedBy: actor.id, confirmerRole: actor.role,
     confirmedAt: now.toISOString(), source: "quote_creator_confirmation",
+    receiptArtefactId: artefact.id, receiptSha256: artefact.sha256,
+    receiptSizeBytes: artefact.sizeBytes, receiptContentType: artefact.contentType,
+    receiptFileName: artefact.fileName,
     consumedByBookingId: null };
   confirmation.receiptRef = completionReceiptRef(confirmation);
+  // Store artefact bytes and confirmation together; validation above has
+  // already passed, so no partial evidence is created on bad uploads.
+  store.receiptArtefacts.push(artefact);
   store.completionConfirmations.push(confirmation);
   return { confirmation, duplicate: false };
 }
@@ -365,6 +511,7 @@ export function resolveCompletionEvidence(store, quote, evidenceId, RuleError, {
   if (mismatch)
     throw err(RuleError, "COMPLETION_EVIDENCE_MISMATCH",
       "Completion evidence does not match this quote/booking server record", 422);
+  validateStoredReceiptArtefact(store, record, quote, expectedBookingId, RuleError);
   return record;
 }
 
@@ -387,7 +534,9 @@ export function completeBooking(store, body = {}, actor, env, RuleError, now = n
     // Idempotent retry must present the same verifiable evidence.
     const evidence = resolveCompletionEvidence(store, quote, evidenceId, RuleError, { bookingId: existing.id, now });
     if (existing.completionEvidenceId !== evidenceId ||
-        (existing.receiptRef || existing.completionReceiptRef) !== evidence.receiptRef)
+        (existing.receiptRef || existing.completionReceiptRef) !== evidence.receiptRef ||
+        existing.receiptArtefactId !== evidence.receiptArtefactId ||
+        existing.receiptSha256 !== evidence.receiptSha256)
       throw err(RuleError, "COMPLETION_EVIDENCE_MISMATCH", "This booking was completed with different evidence", 422);
     return { booking: existing, duplicate: true };
   }
@@ -411,6 +560,7 @@ export function completeBooking(store, body = {}, actor, env, RuleError, now = n
     completedAt: now.toISOString(), completedBy: actor?.id || null,
     completionEvidenceId: evidence.id, completionEvidenceRef: evidence.id,
     receiptRef: evidence.receiptRef, completionReceiptRef: evidence.receiptRef,
+    receiptArtefactId: evidence.receiptArtefactId, receiptSha256: evidence.receiptSha256,
     completionConfirmedBy: evidence.confirmedBy, completionConfirmedAt: evidence.confirmedAt,
     source: "accepted_quote_lifecycle" };
   store.completedBookings.push(booking);
@@ -536,6 +686,8 @@ function findAuthoritativeBooking(store, bookingRef) {
       guests: Number.isInteger(b.guests) ? b.guests : Number.isInteger(b.guestCount) ? b.guestCount : null,
       completionEvidenceId: clean(b.completionEvidenceId, 120) || null,
       receiptRef: clean(b.receiptRef || b.completionReceiptRef, 100) || null,
+      receiptArtefactId: clean(b.receiptArtefactId, 120) || null,
+      receiptSha256: clean(b.receiptSha256, 80) || null,
       demo: !!b.demo };
   }
   for (const pool of store.pools?.values?.() || []) {
@@ -596,9 +748,11 @@ export function recordCommission(store, body = {}, env, RuleError, now = new Dat
   // (fabricated, tampered, or another booking's evidence) never accrues.
   const evidence = resolveCompletionEvidence(store, quote, booking.completionEvidenceId,
     RuleError, { bookingId: booking.id, now });
-  if (booking.receiptRef !== evidence.receiptRef)
+  if (booking.receiptRef !== evidence.receiptRef ||
+      booking.receiptArtefactId !== evidence.receiptArtefactId ||
+      booking.receiptSha256 !== evidence.receiptSha256)
     throw err(RuleError, "COMPLETION_EVIDENCE_MISMATCH",
-      "Completed booking receiptRef does not match the recomputed completion receipt digest", 422);
+      "Completed booking receipt artefact does not match the stored receipt bytes/hash", 422);
   if (Date.parse(evidence.confirmedAt) > Date.parse(booking.completedAt || ""))
     throw err(RuleError, "COMPLETION_EVIDENCE_MISMATCH", "Completion was recorded before service was confirmed", 422);
   if (store.commissionLedger.some((x) => x.kind === "commission" && x.quoteId === quote.id))
@@ -632,6 +786,7 @@ export function recordCommission(store, body = {}, env, RuleError, now = new Dat
   const commissionPaise = bpsOf(serviceSubtotalPaise, rateBps);
   const entry = { id: randomUUID(), kind: "commission", bookingRef, bookingId: booking.id, quoteId: quote.id,
     completionEvidenceId: evidence.id, receiptRef: evidence.receiptRef,
+    receiptArtefactId: evidence.receiptArtefactId, receiptSha256: evidence.receiptSha256,
     artistVendorId: vendor.id, cityId: quote.cityId, currency: "INR",
     serviceSubtotalPaise, excludedPaise: quote.addonsPaise + quote.travelPaise + quote.taxPaise,
     rateBps, commissionPaise, artistNetServicePaise: serviceSubtotalPaise - commissionPaise,

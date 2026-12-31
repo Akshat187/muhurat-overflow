@@ -6,6 +6,7 @@ import { storeToEntityItems, entityItemsToStore } from "../src/entity-store.js";
 import { chooseSnapshotScope, isMutating } from "../src/lambda.js";
 import { acceptQuote, assignFounding, bpsOf, cityStatus, completeBooking, completionReceiptRef, createCompletionConfirmation, foundingQueue, recordCommission } from "../src/city-pricing-commission.js";
 import { RuleError } from "../src/rules.js";
+import { createHash } from "node:crypto";
 
 const auth = (t) => ({ authorization: `Bearer ${t}` });
 const ON = { MUHURAT_ENV: "staging", FEATURE_CITY_BOOKING: "1", FEATURE_REAL_BOOKING: "1",
@@ -53,9 +54,12 @@ function acceptedQuote(api, salon, vid, over = {}) {
   assert.equal(a.status, 200, JSON.stringify(a.body));
   return q.body.quote.id;
 }
+const receiptArtefact = (quoteId, text = "service received") => ({
+  fileName: "receipt.pdf", contentType: "application/pdf",
+  dataBase64: Buffer.from(`%PDF-1.4\nMuhurat receipt ${quoteId} ${text}\n%%EOF\n`).toString("base64") });
 function confirmCompletion(api, salon, quoteId) {
   const r = api.handle("POST", "/api/bookings/completion-confirmation",
-    { quoteId, serviceCompleted: true }, auth(salon.token));
+    { quoteId, serviceCompleted: true, receiptArtefact: receiptArtefact(quoteId) }, auth(salon.token));
   assert.equal(r.status, 201, JSON.stringify(r.body));
   return r.body.confirmation;
 }
@@ -293,7 +297,7 @@ test("PR8 expired quote: accept refused, never completable, no commission", () =
   const futureQuote = acceptedQuote(api, salon, vid, { date: "2999-01-01" });
   // Salon cannot confirm a future service; admin cannot complete it either.
   const earlyConfirm = api.handle("POST", "/api/bookings/completion-confirmation",
-    { quoteId: futureQuote, serviceCompleted: true }, auth(salon.token));
+    { quoteId: futureQuote, serviceCompleted: true, receiptArtefact: receiptArtefact(futureQuote) }, auth(salon.token));
   assert.equal(earlyConfirm.body.error, "BOOKING_NOT_DUE");
   for (const [body, code] of [
     [{ quoteId: futureQuote, serviceCompleted: true, evidenceId: "fabricated" }, "COMPLETION_EVIDENCE_NOT_FOUND"],
@@ -360,17 +364,29 @@ test("PR9 commission: authoritative completed booking only, quote match, no reus
   const book = (id, quoteId, over = {}) => {
     const completedAt = over.completedAt || new Date(now - 3600e3).toISOString();
     const quote = api.store.quotes.find((x) => x.id === quoteId);
+    const receiptBytes = Buffer.from(`%PDF-1.4\nMuhurat receipt ${id} ${quoteId}\n%%EOF\n`);
+    const artefact = { id: `artefact-${id}`, status: "stored", bookingId: id, quoteId,
+      artistVendorId: vid, uploadedBy: salon.user.id, uploaderRole: "salon",
+      fileName: "receipt.pdf", contentType: "application/pdf", sizeBytes: receiptBytes.length,
+      sha256: createHash("sha256").update(receiptBytes).digest("hex"),
+      dataBase64: receiptBytes.toString("base64"),
+      uploadedAt: new Date(Math.min(Date.parse(completedAt), now) - 3600e3).toISOString() };
     const confirmation = { id: `confirmation-${id}`, status: "confirmed", serviceCompleted: true,
       bookingId: id, quoteId, artistVendorId: vid, cityId: "hyderabad", guests: 4, date: quote.date,
       categoryId: "party-makeup", confirmedBy: salon.user.id, confirmerRole: "salon",
-      confirmedAt: new Date(Math.min(Date.parse(completedAt), now) - 3600e3).toISOString(),
-      source: "quote_creator_confirmation", consumedByBookingId: id };
+      confirmedAt: artefact.uploadedAt,
+      source: "quote_creator_confirmation", consumedByBookingId: id,
+      receiptArtefactId: artefact.id, receiptSha256: artefact.sha256,
+      receiptSizeBytes: artefact.sizeBytes, receiptContentType: artefact.contentType,
+      receiptFileName: artefact.fileName };
     confirmation.receiptRef = completionReceiptRef(confirmation);
+    api.store.receiptArtefacts.push(artefact);
     api.store.completionConfirmations.push(confirmation);
     api.store.completedBookings.push(
       { id, status: "completed", quoteId, artistVendorId: vid, cityId: "hyderabad", guests: 4,
         completedAt, completionEvidenceId: confirmation.id, receiptRef: confirmation.receiptRef,
-        completionReceiptRef: confirmation.receiptRef, ...over });
+        completionReceiptRef: confirmation.receiptRef, receiptArtefactId: artefact.id,
+        receiptSha256: artefact.sha256, ...over });
   };
   const record = (bookingRef, quoteId, over = {}) => api.handle("POST", "/api/admin/commission/record",
     { bookingRef, quoteId, ...over }, auth(admin.token));
@@ -439,6 +455,11 @@ test("PR7-9 persistence: snapshot + entity round-trip, lambda scope/mutating", (
   assert.equal(restored.completionConfirmations[0].receiptRef,
     completionReceiptRef(restored.completionConfirmations[0]));
   assert.equal(restored.completedBookings[0].receiptRef, restored.completionConfirmations[0].receiptRef);
+  assert.equal(restored.receiptArtefacts.length, 1);
+  assert.equal(createHash("sha256").update(Buffer.from(restored.receiptArtefacts[0].dataBase64, "base64")).digest("hex"),
+    restored.receiptArtefacts[0].sha256);
+  assert.equal(restored.completionConfirmations[0].receiptArtefactId, restored.receiptArtefacts[0].id);
+  assert.equal(restored.completionConfirmations[0].receiptSha256, restored.receiptArtefacts[0].sha256);
   const { items } = storeToEntityItems(api.store, { scope: "production" });
   const entityStore = entityItemsToStore(items);
   assert.equal(entityStore.enquiries.length, 1);
@@ -448,6 +469,10 @@ test("PR7-9 persistence: snapshot + entity round-trip, lambda scope/mutating", (
   assert.equal(entityStore.completionConfirmations[0].receiptRef,
     completionReceiptRef(entityStore.completionConfirmations[0]));
   assert.equal(entityStore.completedBookings[0].receiptRef, entityStore.completionConfirmations[0].receiptRef);
+  assert.equal(entityStore.receiptArtefacts.length, 1);
+  assert.equal(entityStore.receiptArtefacts[0].dataBase64, api.store.receiptArtefacts[0].dataBase64);
+  assert.equal(createHash("sha256").update(Buffer.from(entityStore.receiptArtefacts[0].dataBase64, "base64")).digest("hex"),
+    entityStore.completionConfirmations[0].receiptSha256);
   assert.equal(entityStore.vendors.get(vid).pricing.perGuestPricePaise, 150000);
   for (const p of ["/api/enquiries", "/api/city-waitlist", "/api/quotes", "/api/quotes/accept",
       "/api/profile/pricing", "/api/admin/commission/record", "/api/admin/founding/assign", "/api/admin/bookings/complete", "/api/bookings/completion-confirmation"])
@@ -472,10 +497,33 @@ test("PR9 completion evidence: server record only, fabricated/mismatch refused a
   // Artist, admin and another salon cannot mint the evidence record.
   for (const actor of [artist, admin, otherSalon]) {
     const r = api.handle("POST", "/api/bookings/completion-confirmation",
-      { quoteId, serviceCompleted: true }, auth(actor.token));
+      { quoteId, serviceCompleted: true, receiptArtefact: receiptArtefact(quoteId) }, auth(actor.token));
     assert.equal(r.status, 403); assert.equal(r.body.error, "COMPLETION_CONFIRMER_FORBIDDEN");
   }
   assert.equal(api.store.completionConfirmations.length, 0);
+  assert.equal(api.store.receiptArtefacts.length, 0);
+  // Actual receipt bytes are mandatory: assertion-only, fabricated hash/id,
+  // invalid base64, wrong magic/type and oversized uploads store nothing.
+  const confirmWith = (receiptArtefact) => api.handle("POST", "/api/bookings/completion-confirmation",
+    { quoteId, serviceCompleted: true, ...(receiptArtefact === undefined ? {} : { receiptArtefact }) },
+    auth(salon.token));
+  assert.equal(confirmWith(undefined).body.error, "RECEIPT_ARTEFACT_REQUIRED");
+  assert.equal(confirmWith({ ...receiptArtefact(quoteId), sha256: "0".repeat(64) }).body.error,
+    "RECEIPT_ARTEFACT_MISMATCH");
+  assert.equal(confirmWith({ ...receiptArtefact(quoteId), id: "fabricated-artefact" }).body.error,
+    "RECEIPT_ARTEFACT_MISMATCH");
+  assert.equal(confirmWith({ fileName: "receipt.pdf", contentType: "application/pdf",
+    dataBase64: "not canonical base64!" }).body.error, "RECEIPT_ARTEFACT_INVALID");
+  assert.equal(confirmWith({ fileName: "receipt.pdf", contentType: "application/pdf",
+    dataBase64: Buffer.from("plain assertion, not a PDF").toString("base64") }).body.error,
+    "RECEIPT_ARTEFACT_INVALID");
+  assert.equal(confirmWith({ fileName: "receipt.png", contentType: "application/pdf",
+    dataBase64: receiptArtefact(quoteId).dataBase64 }).body.error, "RECEIPT_ARTEFACT_INVALID");
+  const oversized = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(192 * 1024, 0x20)]);
+  assert.equal(confirmWith({ fileName: "receipt.pdf", contentType: "application/pdf",
+    dataBase64: oversized.toString("base64") }).body.error, "RECEIPT_ARTEFACT_TOO_LARGE");
+  assert.equal(api.store.completionConfirmations.length, 0);
+  assert.equal(api.store.receiptArtefacts.length, 0);
   // Another quote's genuine confirmation does not match this quote.
   const otherQuote = acceptedQuote(api, salon, vid);
   const otherConfirmation = confirmCompletion(api, salon, otherQuote);
@@ -490,10 +538,47 @@ test("PR9 completion evidence: server record only, fabricated/mismatch refused a
   assert.equal(confirmation.bookingId, `booking-${quoteId}`);
   assert.match(confirmation.receiptRef, /^sha256:[0-9a-f]{64}$/);
   assert.equal(confirmation.receiptRef, completionReceiptRef(confirmation));
+  const genuineArtefact = api.store.receiptArtefacts.find((x) => x.id === confirmation.receiptArtefactId);
+  assert.ok(genuineArtefact);
+  assert.equal(genuineArtefact.bookingId, `booking-${quoteId}`);
+  assert.equal(genuineArtefact.quoteId, quoteId);
+  assert.equal(genuineArtefact.artistVendorId, vid);
+  assert.equal(genuineArtefact.uploadedBy, salon.user.id);
+  assert.equal(genuineArtefact.sha256, confirmation.receiptSha256);
+  assert.equal(createHash("sha256").update(Buffer.from(genuineArtefact.dataBase64, "base64")).digest("hex"),
+    confirmation.receiptSha256);
+  assert.ok(!("dataBase64" in confirmation)); // bytes stay server-side/private
+  // Re-confirming with different receipt bytes is a mismatch, not a replace.
+  const differentReceipt = api.handle("POST", "/api/bookings/completion-confirmation",
+    { quoteId, serviceCompleted: true, receiptArtefact: receiptArtefact(quoteId, "different receipt") },
+    auth(salon.token));
+  assert.equal(differentReceipt.body.error, "RECEIPT_ARTEFACT_MISMATCH");
+  assert.equal(api.store.receiptArtefacts.filter((x) => x.quoteId === quoteId).length, 1);
   const dupConfirm = api.handle("POST", "/api/bookings/completion-confirmation",
-    { quoteId, serviceCompleted: true }, auth(salon.token));
+    { quoteId, serviceCompleted: true, receiptArtefact: receiptArtefact(quoteId) }, auth(salon.token));
   assert.equal(dupConfirm.status, 200); assert.equal(dupConfirm.body.duplicate, true);
   assert.equal(dupConfirm.body.confirmation.id, confirmation.id);
+  // Missing, altered-byte, altered-hash and mismatched-binding artefacts
+  // all block completion; restoring the exact stored artefact succeeds.
+  const artefactIndex = api.store.receiptArtefacts.indexOf(genuineArtefact);
+  api.store.receiptArtefacts.splice(artefactIndex, 1);
+  assert.equal(complete({ evidenceId: confirmation.id }).body.error, "RECEIPT_ARTEFACT_NOT_FOUND");
+  api.store.receiptArtefacts.splice(artefactIndex, 0, genuineArtefact);
+  const genuineBytes = genuineArtefact.dataBase64;
+  genuineArtefact.dataBase64 = Buffer.from("%PDF-1.4\nAltered receipt bytes\n%%EOF\n").toString("base64");
+  assert.equal(complete({ evidenceId: confirmation.id }).body.error, "RECEIPT_ARTEFACT_MISMATCH");
+  genuineArtefact.dataBase64 = genuineBytes;
+  const genuineSha = genuineArtefact.sha256;
+  genuineArtefact.sha256 = "0".repeat(64);
+  assert.equal(complete({ evidenceId: confirmation.id }).body.error, "RECEIPT_ARTEFACT_MISMATCH");
+  genuineArtefact.sha256 = genuineSha;
+  for (const [field, value] of [["bookingId", "booking-other"], ["quoteId", "other-quote"],
+      ["artistVendorId", "someone-else"], ["uploadedBy", otherSalon.user.id]]) {
+    const original = genuineArtefact[field]; genuineArtefact[field] = value;
+    assert.equal(complete({ evidenceId: confirmation.id }).body.error, "RECEIPT_ARTEFACT_MISMATCH", field);
+    genuineArtefact[field] = original;
+  }
+  assert.equal(api.store.completedBookings.length, 0);
   // Tampered server record (guest count) blocks completion.
   const stored = api.store.completionConfirmations.find((x) => x.id === confirmation.id);
   stored.guests = 99;
@@ -517,6 +602,8 @@ test("PR9 completion evidence: server record only, fabricated/mismatch refused a
   assert.equal(done.status, 201, JSON.stringify(done.body));
   assert.equal(done.body.booking.completionEvidenceId, confirmation.id);
   assert.equal(done.body.booking.receiptRef, genuineReceiptRef);
+  assert.equal(done.body.booking.receiptArtefactId, genuineArtefact.id);
+  assert.equal(done.body.booking.receiptSha256, genuineArtefact.sha256);
   assert.equal(done.body.booking.completionReceiptRef, genuineReceiptRef);
   assert.equal(stored.consumedByBookingId, done.body.booking.id);
   // Duplicate completion with fabricated/different evidence is refused.
@@ -539,14 +626,24 @@ test("PR9 completion evidence: server record only, fabricated/mismatch refused a
   stored.receiptRef = `sha256:${"f".repeat(64)}`;
   assert.equal(record().body.error, "COMPLETION_EVIDENCE_MISMATCH");
   stored.receiptRef = genuineReceiptRef;
+  // Altered/deleted stored bytes after completion also block commission.
+  genuineArtefact.dataBase64 = Buffer.from("%PDF-1.4\nTampered after completion\n%%EOF\n").toString("base64");
+  assert.equal(record().body.error, "RECEIPT_ARTEFACT_MISMATCH");
+  genuineArtefact.dataBase64 = genuineBytes;
+  api.store.receiptArtefacts.splice(api.store.receiptArtefacts.indexOf(genuineArtefact), 1);
+  assert.equal(record().body.error, "RECEIPT_ARTEFACT_NOT_FOUND");
+  api.store.receiptArtefacts.push(genuineArtefact);
   assert.equal(api.store.commissionLedger.length, 0);
   const recorded = record();
   assert.equal(recorded.status, 201);
   assert.equal(recorded.body.entry.receiptRef, genuineReceiptRef);
+  assert.equal(recorded.body.entry.receiptArtefactId, genuineArtefact.id);
+  assert.equal(recorded.body.entry.receiptSha256, genuineArtefact.sha256);
   assert.equal(api.store.commissionLedger.length, 1);
   // Anonymous/other-salon state never exposes the confirmation record.
   assert.deepEqual(api.handle("GET", "/api/state").body.completionConfirmations, []);
   assert.deepEqual(api.handle("GET", "/api/state", {}, auth(otherSalon.token)).body.completionConfirmations, []);
+  assert.ok(!JSON.stringify(api.handle("GET", "/api/state", {}, auth(admin.token)).body).includes("dataBase64"));
 });
 
 test("PR9 founding 90-day lifecycle boundaries: assignedAt inclusive, expiry exclusive, 3 free then 10%", () => {
@@ -563,7 +660,8 @@ test("PR9 founding 90-day lifecycle boundaries: assignedAt inclusive, expiry exc
     const quote = api.store.quotes.find((q) => q.id === quoteId);
     quote.acceptedAt = new Date(when - 3600e3).toISOString();
     const { confirmation } = createCompletionConfirmation(api.store,
-      { quoteId, serviceCompleted: true }, { id: salon.user.id, role: "salon" }, ON, RuleError, new Date(when));
+      { quoteId, serviceCompleted: true, receiptArtefact: receiptArtefact(quoteId) },
+      { id: salon.user.id, role: "salon" }, ON, RuleError, new Date(when));
     const { booking } = completeBooking(api.store,
       { quoteId, serviceCompleted: true, evidenceId: confirmation.id },
       { id: admin.user.id, role: "admin" }, ON, RuleError, new Date(when));

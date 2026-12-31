@@ -428,7 +428,7 @@ export function storeToEntityItems(input, { scope = "production", now = new Date
       independentStored: !!record.independentStored,
       extra: scrubExtra(record, new Set(["id","at","fileName","checksumSha256","bytes","counts","storage","independentStored"])) });
   for (const [rows, type, pk] of [[store.enquiries, "ENQUIRY", "ENQUIRY"], [store.quotes, "QUOTE", "QUOTE"],
-      [store.commissionLedger, "COMMISSION_LEDGER", "COMMISSION"], [store.foundingEntitlements, "FOUNDING_ENTITLEMENT", "FOUNDING"], [store.completedBookings, "COMPLETED_BOOKING", "COMPLETED_BOOKING"], [store.completionConfirmations, "COMPLETION_CONFIRMATION", "COMPLETION_CONFIRMATION"]])
+      [store.commissionLedger, "COMMISSION_LEDGER", "COMMISSION"], [store.foundingEntitlements, "FOUNDING_ENTITLEMENT", "FOUNDING"], [store.completedBookings, "COMPLETED_BOOKING", "COMPLETED_BOOKING"], [store.completionConfirmations, "COMPLETION_CONFIRMATION", "COMPLETION_CONFIRMATION"], [store.receiptArtefacts, "RECEIPT_ARTEFACT", "RECEIPT_ARTEFACT"]])
     for (const row of rows || [])
       put({ PK: `${prefix}${pk}#${row.id}`, SK: "META", entityType: type, id: row.id,
         status: row.status || null, createdAt: row.createdAt || at, extra: clone(row) });
@@ -447,7 +447,7 @@ export function entityItemsToStore(items) {
     sessions: new Map(), mfaChallenges: new Map(), audit: [], userSeq: 0, otps: new Map(), payments: [],
     payouts: [], refunds: [], notifications: [], productionSeq: 0,
     webhookEvents: [], backupRecords: [], metrics: undefined, rateLimits: {},
-    enquiries: [], quotes: [], commissionLedger: [], foundingEntitlements: [], completedBookings: [], completionConfirmations: [] };
+    enquiries: [], quotes: [], commissionLedger: [], foundingEntitlements: [], completedBookings: [], completionConfirmations: [], receiptArtefacts: [] };
   const byType = (type) => items.filter((i) => i.entityType === type);
   const merge = (base, item) => ({ ...clone(item.extra || {}), ...base });
 
@@ -568,7 +568,7 @@ export function entityItemsToStore(items) {
       checksumSha256: item.checksumSha256, bytes: item.bytes, counts: clone(item.counts || {}),
       storage: item.storage, independentStored: item.independentStored }, item));
   for (const [type, key] of [["ENQUIRY", "enquiries"], ["QUOTE", "quotes"],
-      ["COMMISSION_LEDGER", "commissionLedger"], ["FOUNDING_ENTITLEMENT", "foundingEntitlements"], ["COMPLETED_BOOKING", "completedBookings"], ["COMPLETION_CONFIRMATION", "completionConfirmations"]])
+      ["COMMISSION_LEDGER", "commissionLedger"], ["FOUNDING_ENTITLEMENT", "foundingEntitlements"], ["COMPLETED_BOOKING", "completedBookings"], ["COMPLETION_CONFIRMATION", "completionConfirmations"], ["RECEIPT_ARTEFACT", "receiptArtefacts"]])
     for (const item of byType(type)) store[key].push(clone(item.extra || { id: item.id }));
   const system = byType("SYSTEM")[0];
   if (system) {

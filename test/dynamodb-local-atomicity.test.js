@@ -490,7 +490,10 @@ function pr30Seed({ artists = 1, assignFirst = 0, completedBookings = 0, spendFr
     const quoteId = q.body.quote.id;
     assert.equal(api.handle("POST", "/api/quotes/accept", { quoteId }, authOf(salon)).status, 200);
     const confirmation = api.handle("POST", "/api/bookings/completion-confirmation",
-      { quoteId, serviceCompleted: true }, authOf(salon));
+      { quoteId, serviceCompleted: true, receiptArtefact: { fileName: "receipt.pdf",
+        contentType: "application/pdf",
+        dataBase64: Buffer.from(`%PDF-1.4\nMuhurat receipt ${quoteId}\n%%EOF\n`).toString("base64") } },
+      authOf(salon));
     assert.equal(confirmation.status, 201, JSON.stringify(confirmation.body));
     const done = api.handle("POST", "/api/admin/bookings/complete",
       { quoteId, serviceCompleted: true, evidenceId: confirmation.body.confirmation.id }, authOf(admin));
@@ -527,6 +530,7 @@ test("dynamodb-local PR30: concurrent Lambda commission same booking records exa
   assert.equal(state.foundingEntitlements[0].freeBookingsUsed, 1);
   assert.equal(state.completedBookings.length, 1);
   assert.equal(state.completionConfirmations.length, 1);
+  assert.equal(state.receiptArtefacts.length, 1);
 });
 
 test("dynamodb-local PR30: concurrent Lambda commission different bookings same quote records exactly once", { skip }, async (t) => {
@@ -542,11 +546,18 @@ test("dynamodb-local PR30: concurrent Lambda commission different bookings same 
   const duplicateConfirmation = { ...originalConfirmation,
     id: `${originalConfirmation.id}-duplicate`, bookingId: duplicateBooking.id,
     consumedByBookingId: duplicateBooking.id };
+  const originalArtefact = api.store.receiptArtefacts[0];
+  const duplicateArtefact = { ...originalArtefact, id: `${originalArtefact.id}-duplicate`,
+    bookingId: duplicateBooking.id };
+  duplicateConfirmation.receiptArtefactId = duplicateArtefact.id;
   duplicateConfirmation.receiptRef = completionReceiptRef(duplicateConfirmation);
+  api.store.receiptArtefacts.push(duplicateArtefact);
   duplicateBooking.completionEvidenceId = duplicateConfirmation.id;
   duplicateBooking.completionEvidenceRef = duplicateConfirmation.id;
   duplicateBooking.receiptRef = duplicateConfirmation.receiptRef;
   duplicateBooking.completionReceiptRef = duplicateConfirmation.receiptRef;
+  duplicateBooking.receiptArtefactId = duplicateArtefact.id;
+  duplicateBooking.receiptSha256 = duplicateArtefact.sha256;
   api.store.completionConfirmations.push(duplicateConfirmation);
   api.store.completedBookings.push(duplicateBooking);
   await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
@@ -567,6 +578,7 @@ test("dynamodb-local PR30: concurrent Lambda commission different bookings same 
   const state = await loadState(tableName);
   assert.equal(state.completedBookings.length, 2);
   assert.equal(state.completionConfirmations.length, 2);
+  assert.equal(state.receiptArtefacts.length, 2);
   assert.equal(state.commissionLedger.filter((x) => x.kind === "commission").length, 1);
   assert.equal(state.commissionLedger[0].quoteId, bookings[0].quoteId);
   assert.equal(state.foundingEntitlements[0].freeBookingsUsed, 1);
