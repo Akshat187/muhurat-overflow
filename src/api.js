@@ -16,6 +16,7 @@ import { validateWaitlist, publicWaitlistLead, adminWaitlistLead, WAITLIST_STATU
 import { REVEAL_PURPOSES, decryptContactKms, encryptContactKms } from "./contact-vault.js";
 import { RATE_LIMITS, checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { derivePaymentState, paymentReconciliation } from "./lifecycle.js";
+import { featureEnabled, legacyPilot, publicConfig } from "./config.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markManualRefundPaid, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
   automaticRouteTravelLegs, providerStatus, requestOtp, requestOtpAsync, reviewManualUpiProof, scheduledBackupRecord, setWhatsappOptIn, submitManualUpiProof, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
@@ -47,7 +48,11 @@ export function createApi(options = {}) {
   else if (options.store) store = options.store;
   else seed();
   ensureAuthStore(store); ensureProductionStore(store); ensureRateLimitStore(store);
-  const bedrockOn = options.bedrock ?? process.env.USE_BEDROCK === "1";
+  const envForConfig = () => ({ ...process.env, ...(options.env || {}) });
+  // Bedrock: legacy pilot keeps USE_BEDROCK; named staging/production also
+  // requires FEATURE_BEDROCK=1 (fail closed).
+  const bedrockOn = options.bedrock ?? (envForConfig().USE_BEDROCK === "1" &&
+    (legacyPilot(envForConfig()) || featureEnabled(envForConfig(), "bedrock")));
   // Injected env overrides process env key-by-key (Lambda passes its env
   // explicitly; tests inject mock provider keys). Never the reverse.
   const envOf = () => ({ ...process.env, ...(options.env || {}) });
@@ -94,7 +99,7 @@ export function createApi(options = {}) {
     backend: {
       mode: options.mode || "local",
       bedrock: bedrockOn, auth: true, payments: providerStatus(envOf()).razorpay.configured, paymentSimulation: true, providers: providerStatus(envOf()),
-      scope: options.scope || "production", services: ["Amplify", "API Gateway", "Lambda", "DynamoDB",
+      scope: options.scope || "production", config: publicConfig(envOf()), services: ["Amplify", "API Gateway", "Lambda", "DynamoDB",
         ...(bedrockOn ? ["Bedrock Nova Micro"] : []), "EventBridge Scheduler"],
     },
     production: actor?.role === "admin" ? monitoring(store, envOf()) : null,
@@ -217,7 +222,7 @@ export function createApi(options = {}) {
       };
       if (path === "/healthz" || path === "/api/health") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
-        return ok(200, { ok: true, service: "muhurat-overflow" });
+        return ok(200, { ok: true, service: "muhurat-overflow", ...publicConfig(envOf()) });
       }
       if (path === "/api/state") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);

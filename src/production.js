@@ -7,6 +7,7 @@ import { audit, createSession } from "./auth.js";
 import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, sendOtpEmail, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
 import { SNAPSHOT_MIGRATION_PLAN, snapshotSizeInfo } from "./persistence.js";
 import { derivePaymentState, stampPaymentState, paymentReconciliation } from "./lifecycle.js";
+import { featureEnabled, legacyPilot, publicConfig } from "./config.js";
 export { paymentReconciliation, derivePaymentState } from "./lifecycle.js";
 
 export function ensureProductionStore(store) {
@@ -33,6 +34,10 @@ export function manualUpiPaymentLink({ upiId, payeeName, amount, reference }) {
   return `upi://pay?${q.toString()}`;
 }
 export function manualUpiConfig(env = process.env) {
+  // Explicit staging/production requires FEATURE_MANUAL_UPI=1 as well as
+  // a valid UPI id; unset MUHURAT_ENV keeps supervised-pilot behaviour.
+  if (!legacyPilot(env) && !featureEnabled(env, "manualUpi"))
+    return { configured: false, upiId: null, payeeName: "Muhurat Overflow", mode: "manual_upi_proof_admin_verify_not_gateway" };
   const upiId = String(env.MANUAL_UPI_ID || env.UPI_VPA || "").trim();
   const valid = /^[\w.\-]{2,}@[a-zA-Z][\w.\-]{1,}$/.test(upiId);
   return { configured: valid, upiId: valid ? upiId : null,
@@ -40,13 +45,18 @@ export function manualUpiConfig(env = process.env) {
     mode: "manual_upi_proof_admin_verify_not_gateway" };
 }
 export function providerStatus(env = process.env) {
-  const smsConfigured = !!(env.OTP_PROVIDER && env.OTP_API_KEY && (String(env.OTP_PROVIDER).toLowerCase()!=="msg91" || env.OTP_TEMPLATE_ID) && (String(env.OTP_PROVIDER).toLowerCase()!=="twilio" || (env.OTP_ACCOUNT_SID && env.OTP_FROM)));
+  // Named staging/production: provider keys alone are not enough; the
+  // matching FEATURE_* flag must also be exactly "1" (fail closed).
+  // Unset MUHURAT_ENV = supervised-pilot compatibility, unchanged.
+  const gate = (flag) => legacyPilot(env) || featureEnabled(env, flag);
+  const smsConfigured = gate("sms") && !!(env.OTP_PROVIDER && env.OTP_API_KEY && (String(env.OTP_PROVIDER).toLowerCase()!=="msg91" || env.OTP_TEMPLATE_ID) && (String(env.OTP_PROVIDER).toLowerCase()!=="twilio" || (env.OTP_ACCOUNT_SID && env.OTP_FROM)));
   const emailCfg = emailOtpConfig(env);
   const otpConfigured = smsConfigured || emailCfg.configured;
-  const razorpayConfigured = !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
+  const razorpayConfigured = gate("livePayments") && !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
   const manualUpi = manualUpiConfig(env);
   const snsConfigured = env.ALERT_SNS_CONFIGURED === "1" || !!env.ALERT_SNS_TOPIC_ARN;
   return {
+    config: publicConfig(env),
     otp: { configured: otpConfigured, smsConfigured, emailConfigured: emailCfg.configured,
       provider: env.OTP_PROVIDER || null, emailProvider: emailCfg.provider,
       channel: smsConfigured && emailCfg.configured ? "sms+email" : smsConfigured ? "sms" : emailCfg.configured ? "email" : null,
@@ -73,9 +83,9 @@ export function providerStatus(env = process.env) {
     routing: { provider: env.OSRM_ENABLED === "0" ? "area-coordinates-fallback" : "osrm-road-no-traffic", fallback: "area-coordinates-fallback",
       provisionalFallback: true,
       label: "Travel is an estimate only, not live traffic; without an OSRM road route it is a provisional conservative estimate" },
-    bedrock: { configured: env.USE_BEDROCK === "1",
-      state: env.USE_BEDROCK === "1" ? "configured" : "off_labelled_local_parser",
-      label: env.USE_BEDROCK === "1" ? "Bedrock parsing configured (language only)"
+    bedrock: { configured: gate("bedrock") && env.USE_BEDROCK === "1",
+      state: gate("bedrock") && env.USE_BEDROCK === "1" ? "configured" : "off_labelled_local_parser",
+      label: gate("bedrock") && env.USE_BEDROCK === "1" ? "Bedrock parsing configured (language only)"
         : "Bedrock OFF — labelled local parser only; rules decide money" },
     mehndi: { configured: false, state: "off_waitlist_only",
       label: "Mehndi OFF — waitlist only until real artist profiles verified and owner enables" },

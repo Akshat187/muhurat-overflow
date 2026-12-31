@@ -1,0 +1,78 @@
+// Environment + feature-flag separation for the real-production migration.
+//
+// Safety contract:
+// - Every real-production flag defaults OFF. Only the exact string "1"
+//   enables a flag; missing/unknown/misspelled values fail closed.
+// - Provider credentials alone never enable a real-production feature.
+//   In an explicitly named staging/production environment, the matching
+//   flag AND provider configuration are both required (see production.js).
+// - MUHURAT_ENV unset keeps the current supervised-pilot compatibility
+//   behaviour (labelled demo + Party Makeup pilot). That mode is NOT real
+//   production and must not be used for real paid launch.
+// - This module never returns secret values, only names/booleans.
+
+export const ENVIRONMENTS = ["development", "staging", "production"];
+
+const FLAG_ENV = {
+  realBooking: "FEATURE_REAL_BOOKING",
+  realPooling: "FEATURE_REAL_POOLING",
+  mehndi: "FEATURE_MEHNDI",
+  otherCategories: "FEATURE_OTHER_CATEGORIES",
+  cityBooking: "FEATURE_CITY_BOOKING",
+  commission: "FEATURE_COMMISSION",
+  foundingOffer: "FEATURE_FOUNDING_OFFER",
+  manualUpi: "FEATURE_MANUAL_UPI",
+  livePayments: "FEATURE_LIVE_PAYMENTS",
+  sms: "FEATURE_SMS",
+  whatsapp: "FEATURE_WHATSAPP",
+  emailMarketing: "FEATURE_EMAIL_MARKETING",
+  bedrock: "FEATURE_BEDROCK",
+  reviews: "FEATURE_REVIEWS",
+};
+
+export const FEATURE_FLAG_ENV = Object.freeze({ ...FLAG_ENV });
+
+export function resolveEnvironment(env = process.env) {
+  const raw = String(env.MUHURAT_ENV || "").trim().toLowerCase();
+  if (!raw) return { name: "pilot-legacy", explicit: false, valid: true, realProduction: false };
+  const aliases = { dev: "development", development: "development", stage: "staging", staging: "staging", prod: "production", production: "production" };
+  const name = aliases[raw];
+  if (!name) return { name: "invalid", explicit: true, valid: false, realProduction: false };
+  return { name, explicit: true, valid: true, realProduction: name === "production" };
+}
+
+export function resolveFlags(env = process.env) {
+  return Object.freeze(Object.fromEntries(
+    Object.entries(FLAG_ENV).map(([flag, envName]) => [flag, env[envName] === "1"]),
+  ));
+}
+
+export function buildSha(env = process.env) {
+  const candidate = String(env.BUILD_SHA || env.GIT_COMMIT || env.AWS_COMMIT_ID || "").trim().toLowerCase();
+  return /^[0-9a-f]{7,40}$/.test(candidate) ? candidate : "unknown";
+}
+
+// Public-safe summary: environment, build identity and flag booleans only.
+export function publicConfig(env = process.env) {
+  const environment = resolveEnvironment(env);
+  return {
+    environment: environment.name,
+    environmentExplicit: environment.explicit,
+    environmentValid: environment.valid,
+    buildSha: buildSha(env),
+    flags: resolveFlags(env),
+  };
+}
+
+// True when a real-production feature may run: explicit valid environment,
+// flag ON. Provider/key checks stay with the provider code.
+export function featureEnabled(env, flag) {
+  const environment = resolveEnvironment(env);
+  return environment.valid && environment.explicit && resolveFlags(env)[flag] === true;
+}
+
+// Legacy pilot compatibility applies only when MUHURAT_ENV is unset.
+// Once staging/production is named, flags fail closed.
+export function legacyPilot(env = process.env) {
+  return !resolveEnvironment(env).explicit;
+}

@@ -7,3 +7,4 @@ node_modules/
 .DS_Store
 *.muse-github-snapshot-sync.json
 backups/
+!.env.example
