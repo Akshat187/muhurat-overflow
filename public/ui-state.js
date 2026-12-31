@@ -56,3 +56,41 @@ export function findServiceMessage(current = { text: "", kind: "" }, service = "
   // notice. Genuine errors/info from other actions are preserved.
   return current?.kind === "coming-next" ? { text: "", kind: "" } : { text: current?.text || "", kind: current?.kind || "" };
 }
+
+// An expired pool is history, not an invitation. Every inviting line
+// ("seats left", "more needed", "your salon — add bookings") must be
+// replaced by the expired/not-bookable state, never shown alongside it.
+export const isExpiredPool = (pool) => Boolean(pool?.expired || pool?.status === "expired" || pool?.displayStatus === "expired");
+
+export function poolInviteCopy(pool) {
+  if (!isExpiredPool(pool)) return { expired: false, stamp: null, headline: null, subline: null, slotInvite: true };
+  return {
+    expired: true,
+    stamp: "EXPIRED DEMO",
+    headline: "EXPIRED DEMO — date passed, not bookable",
+    subline: "Not bookable. Start a current demo or join the pilot.",
+    slotInvite: false,
+  };
+}
+
+// Pool activity is public. Provider/internal names must never reach it,
+// including entries saved before this wording existed, so the label is
+// derived from the event, not from the stored raw service string.
+export function publicActivityLabel(entry = {}) {
+  switch (entry.event) {
+    case "chat_parsed": return "Message understood — local parser, rules decide";
+    case "threshold_triggered_once": return "Pool locked once at 6/6";
+    case "vendor_approved_verified":
+    case "vendor_rejected": return "Admin verification";
+    case "pool_released_48h": return "48-hour cut-off";
+    case "route_reminder_24h": return "24-hour reminder";
+    default: return "Muhurat rules";
+  }
+}
+
+export function sanitizePublicCopy(text) {
+  return String(text ?? "")
+    .replace(/Bedrock(?: Nova Micro)?(?: \(language only\))?(?: \/ local parser fallback)?/gi, "local parser")
+    .replace(/Brevo/gi, "email service")
+    .replace(/Razorpay/gi, "online payment");
+}
