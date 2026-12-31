@@ -254,6 +254,16 @@ function stampPoolBookings(pool, to, options = {}) {
     stampBookingState(booking, to, { ...options, from });
   }
 }
+// Keep every pool booking row's explicit lifecycleState in step with the
+// pool/assignment state after any mutation (legacy rows without a stamp
+// are initialised here instead of relying on derivation at read time).
+export function syncPoolBookingLifecycle(pool, reason = "pool_mutation", options = {}) {
+  if (!pool) return pool;
+  const to = pool.status === "confirmed" && pool.assignment?.status === "accepted" ? "confirmed"
+    : ["cancelled", "released", "unfilled"].includes(pool.status) ? "cancelled" : "held";
+  stampPoolBookings(pool, to, { reason, ...options });
+  return pool;
+}
 
 
 // ---- Vendor verification (Level 2 hackathon build) ----
@@ -827,6 +837,7 @@ export function assignArtist(store, pool, previous = null) {
   }
   const routeFrom = deriveRouteState(pool);
   pool.status = "assigned";
+  syncPoolBookingLifecycle(pool, "artist_invited");
   pool.assignment = buildAssignment(pool, cfg, artist, previous);
   pool.assignment.rejectedBy = rejectedBy;
   stampRouteState(pool, rejectedBy.length || pool.assignment.feeApprovalRequired
@@ -844,6 +855,7 @@ export function cancellationFeePolicy(pool, now = new Date()) {
 }
 export function cancelPool(store, poolId, options = {}) {
   const pool = store.pools.get(poolId);
+  if (pool) assertPoolVersion(pool, options.expectedPoolVersion);
   if (!pool) throw new RuleError("NO_POOL", "Pool not found");
   const actor = options.actor || null;
   const now = options.now ? new Date(options.now) : new Date();
@@ -883,6 +895,7 @@ export function cancelPool(store, poolId, options = {}) {
 }
 export function recoverPool(store, poolId, today = new Date().toISOString().slice(0, 10), options = {}) {
   const pool = store.pools.get(poolId);
+  if (pool) assertPoolVersion(pool, options.expectedPoolVersion);
   if (!pool) throw new RuleError("NO_POOL", "Pool not found");
   if (!["cancelled", "released", "unfilled"].includes(pool.status))
     throw new RuleError("POOL_NOT_RECOVERABLE", `A ${pool.status} pool does not need recovery`);
@@ -967,6 +980,7 @@ export function buildAssignment(pool, cfg, artist, previous = null) {
 // action, not a payment — payment is not handled in this prototype.
 export function commitShare(store, poolId, vendorId, options = {}) {
   const pool = store.pools.get(poolId);
+  if (pool) assertPoolVersion(pool, options.expectedPoolVersion);
   if (!pool) throw new RuleError("NO_POOL", "Pool not found");
   if (pool.status !== "open") throw new RuleError("POOL_CLOSED", "Pool already locked — commitment is taken before lock");
   const mine = pool.bookings.filter((x) => (x.vendorId || x.vendor) === vendorId);
@@ -984,6 +998,7 @@ export function commitShare(store, poolId, vendorId, options = {}) {
       booking.customerConsentVersion = CUSTOMER_CONSENT_VERSION;
     }
   }
+  syncPoolBookingLifecycle(pool, "share_committed");
   pool.commitments = pool.commitments || [];
   if (!pool.commitments.includes(vendorId)) {
     pool.commitments.push(vendorId);
@@ -997,10 +1012,13 @@ export function commitShare(store, poolId, vendorId, options = {}) {
 // artist is assigned, leaving would break the route, so it is blocked.
 export function cancelBooking(store, poolId, vendorId, options = {}) {
   const pool = store.pools.get(poolId);
+  if (pool) assertPoolVersion(pool, options.expectedPoolVersion);
   if (!pool) throw new RuleError("NO_POOL", "Pool not found");
   if (pool.status !== "open") throw new RuleError("POOL_CLOSED", "Pool already reached 6/6 — bookings cannot be removed now");
   const idx = pool.bookings.findIndex((x) => x.vendorId === vendorId);
   if (idx < 0) throw new RuleError("NO_BOOKING", "No booking from this vendor in the pool");
+  for (const b of pool.bookings) if (b.vendorId === vendorId && (options.all || b === pool.bookings[idx]))
+    stampBookingState(b, "cancelled", { reason: "booking_cancelled_by_salon", from: deriveBookingState(b, pool) });
   let removedCount = 0;
   if (options.all) {
     const keep = [];
@@ -1025,8 +1043,9 @@ export function cancelBooking(store, poolId, vendorId, options = {}) {
 // Tries a backup artist first (preserving fee-approval gate when costlier);
 // if none is eligible, marks pool unfilled, blocks payouts, and flags
 // verified payments refund-pending to original payer.
-export function artistCancelAssignment(store, poolId, artistId, { reason = "artist_cancelled", now = new Date() } = {}) {
+export function artistCancelAssignment(store, poolId, artistId, { reason = "artist_cancelled", now = new Date(), expectedPoolVersion = null } = {}) {
   const pool = store.pools.get(poolId);
+  if (pool) assertPoolVersion(pool, expectedPoolVersion);
   if (!pool?.assignment) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
   if (!["assigned", "confirmed"].includes(pool.status)) {
     const e = new RuleError("POOL_NOT_ACTIVE", `Pool is ${pool.status} and cannot be cancelled by artist`);
@@ -1065,8 +1084,9 @@ export function artistCancelAssignment(store, poolId, artistId, { reason = "arti
 
 // INVITED -> ACCEPTED -> CONFIRMED. Invitation is never confirmation.
 // With a costlier backup, ACCEPTED waits for salon fee approval, then CONFIRMED.
-export function respondAssignment(store, poolId, artistId, accept) {
+export function respondAssignment(store, poolId, artistId, accept, options = {}) {
   const pool = store.pools.get(poolId);
+  if (pool) assertPoolVersion(pool, options.expectedPoolVersion);
   if (!pool?.assignment) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
   if (pool.assignment.artist?.id !== artistId) throw new RuleError("WRONG_ARTIST", "Only the assigned artist can respond");
   const a = pool.assignment;
@@ -1152,6 +1172,7 @@ export function revalidateAssignmentForFee(store, pool, { confirming = false } =
 }
 export function approveRevisedFee(store, poolId, vendorId = null, options = {}) {
   const pool = store.pools.get(poolId);
+  if (pool) assertPoolVersion(pool, options.expectedPoolVersion);
   if (!pool?.assignment) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
   const a = pool.assignment;
   if (!a.feeApprovalRequired) throw new RuleError("NO_FEE_APPROVAL", "No revised fee approval is needed for this assignment");
@@ -1160,6 +1181,7 @@ export function approveRevisedFee(store, poolId, vendorId = null, options = {}) 
     throw new RuleError("POOL_NOT_ACTIVE", `Pool is ${pool.status}; revised fee cannot be approved now`);
   if (!["awaiting_accept", "accepted_pending_fee_approval"].includes(a.status))
     throw new RuleError("ALREADY_DECIDED", "Assignment is no longer awaiting approval");
+  syncPoolBookingLifecycle(pool, "backup_fee_approval");
   const salonIds = [...new Set(pool.bookings.map((x) => x.vendorId || x.vendor))];
   if (vendorId && !salonIds.includes(vendorId))
     throw new RuleError("NOT_IN_POOL", "Only a salon in this pool can approve the revised fee");
@@ -1193,6 +1215,7 @@ export function approveRevisedFee(store, poolId, vendorId = null, options = {}) 
       pushTrace(store, "assignment_confirmed", { pool: poolId, artist: a.artist.id });
     }
   }
+  syncPoolBookingLifecycle(pool, "backup_fee_approval");
   touchPool(pool);
   return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
 }
@@ -1203,6 +1226,7 @@ export function approveRevisedFee(store, poolId, vendorId = null, options = {}) 
 // the split + simulation ledger rows; real payments are untouched.
 export function proposeBackupFee(store, poolId, amount, options = {}) {
   const pool = store.pools.get(poolId);
+  if (pool) assertPoolVersion(pool, options.expectedPoolVersion);
   if (!pool?.assignment?.artist) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
   if (!options.adminId) { const e = new RuleError("FORBIDDEN", "Only an admin can supply the backup fee amount"); e.status = 403; throw e; }
   const value = Number(amount);
@@ -1234,6 +1258,7 @@ export function proposeBackupFee(store, poolId, amount, options = {}) {
     pilotNote: "Pilot is free; no platform fee is fixed. Amount supplied by admin at runtime; every salon must approve.",
     previousSplit, approvedBy: [] };
   if (a.status === "accepted" ) { a.status = "accepted_pending_fee_approval"; a.phase = "ACCEPTED"; }
+  syncPoolBookingLifecycle(pool, "backup_fee_proposed");
   touchPool(pool);
   pushTrace(store, "backup_fee_proposed", { pool: poolId, artist: a.artist.id, amount: value });
   pushTrace(store, "fee_approval_required", { pool: poolId, artist: a.artist.id });
@@ -1280,8 +1305,9 @@ export function assertArtistCanAccept(store, pool, artistId) {
 }
 // TEST payment simulation: records a ledger entry only. No gateway, no real
 // money, no settlement. Idempotent per salon.
-export function payShareSimulation(store, poolId, vendorId) {
+export function payShareSimulation(store, poolId, vendorId, options = {}) {
   const pool = store.pools.get(poolId);
+  if (pool) assertPoolVersion(pool, options.expectedPoolVersion);
   if (!pool?.assignment) throw new RuleError("NO_ASSIGNMENT", "No assignment for this pool");
   if (pool.status !== "confirmed" || pool.assignment.phase !== "CONFIRMED")
     throw new RuleError("NOT_CONFIRMED", "Payment simulation opens only after assignment is CONFIRMED");

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import {
   CATEGORIES, RuleError, addBooking, artistCancelAssignment, cancelBooking, cancelPool, createStore, findVendors,
   approveRevisedFee, proposeBackupFee, commitShare, payShareSimulation, recoverPool, setAvailability, joinVendor, parseChat, publicPool, publicVendor, respondAssignment,
-  reviewVendor, runScheduledJobs, seedDemoVendors, demoDate, updateArtistDayRate, isPublicVendor, isDemoPool,
+  reviewVendor, runScheduledJobs, seedDemoVendors, demoDate, updateArtistDayRate, isPublicVendor, isDemoPool, assertPoolVersion,
 } from "./rules.js";
 import { audit, authenticate, completeMfaLogin, createSession, ensureAuthStore, loginUser, logoutUser, publicUser, recoverProductionAdmin, registerUser, requireOwnership, requireRole, requireUser, revokeUserSessions, setUserStatus } from "./auth.js";
 import { confirmMfaEnrolment, disableMfa, mfaEnabled, startMfaEnrolment } from "./mfa.js";
@@ -240,6 +240,17 @@ export function createApi(options = {}) {
   // recover) when FEATURE_REAL_BOOKING + FEATURE_CITY_BOOKING +
   // FEATURE_REAL_POOLING are all exactly "1". Safety exits (cancel,
   // reject, artist-cancel, refunds) stay available while OFF.
+  // expectedPoolVersion on ALL pool mutations (not only booking join):
+  // strict integer, stale view -> 409 before any mutation runs.
+  function assertExpectedPoolVersion(body, poolId) {
+    if (!body || body.expectedPoolVersion == null) return null;
+    if (!Number.isInteger(body.expectedPoolVersion))
+      throw new RuleError("BAD_POOL_VERSION", "expectedPoolVersion must be a whole number");
+    const pool = poolId ? store.pools.get(poolId) : null;
+    if (pool) assertPoolVersion(pool, body.expectedPoolVersion);
+    return pool;
+  }
+  const paymentPoolId = (body) => store.payments.find((x) => x.id === body?.paymentId)?.poolId || null;
   function assertRealPoolingForward(poolId) {
     const pool = store.pools.get(poolId);
     if (!pool || isDemoPool(pool) || realPoolingEnabled(envOf())) return pool;
@@ -373,11 +384,11 @@ export function createApi(options = {}) {
       }
       if (path === "/api/payments/order") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
-        assertRealPoolingForward(body.poolId);
+        assertRealPoolingForward(body.poolId); assertExpectedPoolVersion(body, body.poolId);
         return ok(201, { payment: createPaymentOrder(store, actor, body, envOf()), state: state(actor) });
       }
       if (path === "/api/payments/checkout-verify") {
-        requireUser(actor);
+        requireUser(actor); assertExpectedPoolVersion(body, paymentPoolId(body));
         return ok(200, { payment: verifyCheckoutPayment(store, actor, body, envOf()), state: state(actor) });
       }
       if (path === "/api/payments/webhook") {
@@ -385,31 +396,34 @@ export function createApi(options = {}) {
         return ok(200, { ok: true, payment });
       }
       if (path === "/api/payments/refund") {
-        requireRole(actor, ["admin"]);
+        requireRole(actor, ["admin"]); assertExpectedPoolVersion(body, paymentPoolId(body));
         return ok(201, { refund: createRefundRecord(store, actor, body, envOf()), state: state(actor) });
       }
       if (path === "/api/payments/manual-upi/submit") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
-        assertRealPoolingForward(body.poolId);
+        assertRealPoolingForward(body.poolId); assertExpectedPoolVersion(body, body.poolId);
         return ok(201, { payment: submitManualUpiProof(store, actor, body, envOf()), state: state(actor) });
       }
       if (path === "/api/payments/manual-upi/artist-confirm") {
         requireUser(actor);
         assertRealPoolingForward(store.payments.find((x) => x.id === body.paymentId)?.poolId);
+        assertExpectedPoolVersion(body, paymentPoolId(body));
         const payment = confirmManualUpiReceipt(store, actor, body);
         return ok(200, { payment: { ...payment, lifecycleState: derivePaymentState(payment) },
           state: state(actor) });
       }
       if (path === "/api/payments/manual-upi/review") {
-        requireRole(actor, ["admin"]);
+        requireRole(actor, ["admin"]); assertExpectedPoolVersion(body, paymentPoolId(body));
         return ok(200, { payment: reviewManualUpiProof(store, actor, body), state: state(actor) });
       }
       if (path === "/api/payouts/mark-paid") {
         requireRole(actor, ["admin"]);
+        assertExpectedPoolVersion(body, store.payouts.find((x) => x.id === body.payoutId)?.poolId);
         return ok(200, { payout: markPayoutPaid(store, actor, body), state: state(actor) });
       }
       if (path === "/api/refunds/mark-refunded") {
         requireRole(actor, ["admin"]);
+        assertExpectedPoolVersion(body, store.refunds.find((x) => x.id === body.refundId)?.poolId || paymentPoolId(body));
         return ok(200, { refund: markManualRefundPaid(store, actor, body), state: state(actor) });
       }
       if (path === "/api/notifications/mark-sent") {
@@ -513,14 +527,15 @@ export function createApi(options = {}) {
         return ok(200, { vendor: vendorFor(vendor, actor), verification: publicVerification(vendor, true), state: state(actor) });
       }
       if (path === "/api/bookings/cancel") {
-        assertPoolSalon(actor, body.poolId, body.vendorId);
-        const pool = cancelBooking(store, body.poolId, body.vendorId, { all: body.all === true });
+        assertPoolSalon(actor, body.poolId, body.vendorId); assertExpectedPoolVersion(body, body.poolId);
+        const pool = cancelBooking(store, body.poolId, body.vendorId, { all: body.all === true, expectedPoolVersion: body.expectedPoolVersion });
         audit(store, actor, "booking_cancelled", body.poolId, { vendorId: body.vendorId });
         return ok(200, { pool: poolFor(pool, actor), state: state(actor) });
       }
       if (path === "/api/pools/cancel") {
         assertPoolControl(actor, body.poolId, normalizedHeaders);
-        const pool = cancelPool(store, body.poolId, { reason: body.reason, actor });
+        assertExpectedPoolVersion(body, body.poolId);
+        const pool = cancelPool(store, body.poolId, { reason: body.reason, actor, expectedPoolVersion: body.expectedPoolVersion });
         audit(store, actor, "pool_cancelled", body.poolId, { reason: pool.cancellation?.reason, feePolicy: pool.cancellation?.feePolicy });
         for (const b of store.pools.get(body.poolId)?.bookings || []) { const owner = store.users.get(b.ownerUserId);
           if (owner) enqueueWhatsapp(store, { user: owner, template: "pool_cancelled",
@@ -530,13 +545,15 @@ export function createApi(options = {}) {
       if (path === "/api/pools/recover") {
         assertPoolControl(actor, body.poolId, normalizedHeaders);
         assertRealPoolingForward(body.poolId);
-        const pool = recoverPool(store, body.poolId, body._today, { allowWithPendingRefund: actor?.role === "admin" && body.allowWithPendingRefund === true });
+        assertExpectedPoolVersion(body, body.poolId);
+        const pool = recoverPool(store, body.poolId, body._today, { allowWithPendingRefund: actor?.role === "admin" && body.allowWithPendingRefund === true, expectedPoolVersion: body.expectedPoolVersion });
         audit(store, actor, "pool_recovered", body.poolId, { status: pool.status });
         return ok(200, { pool: poolFor(pool, actor), state: state(actor) });
       }
       if (path === "/api/assignments/artist-cancel") {
         assertArtistOwnership(actor, body.artistId, body.poolId);
-        const pool = artistCancelAssignment(store, body.poolId, body.artistId, { reason: body.reason });
+        assertExpectedPoolVersion(body, body.poolId);
+        const pool = artistCancelAssignment(store, body.poolId, body.artistId, { reason: body.reason, expectedPoolVersion: body.expectedPoolVersion });
         audit(store, actor, "artist_cancelled_post_accept", body.poolId, { artistId: body.artistId, status: pool.status });
         for (const b of store.pools.get(body.poolId)?.bookings || []) { const owner = store.users.get(b.ownerUserId);
           if (owner) enqueueWhatsapp(store, { user: owner, template: "assignment_update",
@@ -582,7 +599,7 @@ export function createApi(options = {}) {
             "Real pooling bookings require an idempotency key so retries cannot double-book."); e.status = 422; throw e;
         }
         const expectedPoolVersion = body.expectedPoolVersion == null
-          ? null : Number(body.expectedPoolVersion);
+          ? null : body.expectedPoolVersion;
         if (expectedPoolVersion !== null && !Number.isInteger(expectedPoolVersion))
           throw new RuleError("BAD_POOL_VERSION", "expectedPoolVersion must be a whole number");
         const result = addBooking(store, { ...body, expectedPoolVersion,
@@ -775,15 +792,17 @@ export function createApi(options = {}) {
       if (path === "/api/commit-share") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
         assertRealPoolingForward(body.poolId);
+        assertExpectedPoolVersion(body, body.poolId);
         const pool = commitShare(store, body.poolId, body.vendorId,
-          { customerConsent: body.customerConsent === true });
+          { customerConsent: body.customerConsent === true, expectedPoolVersion: body.expectedPoolVersion });
         audit(store, actor, "share_committed", body.poolId, { vendorId: body.vendorId });
         return ok(200, poolFor(pool, actor));
       }
       if (path === "/api/pay-simulation") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
         assertRealPoolingForward(body.poolId);
-        const pool = payShareSimulation(store, body.poolId, body.vendorId);
+        assertExpectedPoolVersion(body, body.poolId);
+        const pool = payShareSimulation(store, body.poolId, body.vendorId, { expectedPoolVersion: body.expectedPoolVersion });
         audit(store, actor, "payment_simulation", body.poolId, { vendorId: body.vendorId, simulation: true });
         return ok(200, poolFor(pool, actor));
       }
@@ -798,22 +817,25 @@ export function createApi(options = {}) {
         if (!body.vendorId && !(pool && isDemoPool(pool) && !actor)) requireRole(actor, ["admin"]);
         else if (body.vendorId) assertPoolSalon(actor, body.poolId, body.vendorId);
         assertRealPoolingForward(body.poolId);
+        assertExpectedPoolVersion(body, body.poolId);
         const result = approveRevisedFee(store, body.poolId, body.vendorId || null,
-          { adminId: actor?.role === "admin" && !body.vendorId ? actor.id : null });
+          { adminId: actor?.role === "admin" && !body.vendorId ? actor.id : null, expectedPoolVersion: body.expectedPoolVersion });
         audit(store, actor, "revised_fee_approved", body.poolId, { vendorId: body.vendorId || null });
         return ok(200, poolFor(result, actor));
       }
       if (path === "/api/admin/backup-fee/propose") {
         requireRole(actor, ["admin"]);
         assertRealPoolingForward(body.poolId);
-        const result = proposeBackupFee(store, body.poolId, body.amount, { adminId: actor.id });
+        assertExpectedPoolVersion(body, body.poolId);
+        const result = proposeBackupFee(store, body.poolId, body.amount, { adminId: actor.id, expectedPoolVersion: body.expectedPoolVersion });
         audit(store, actor, "backup_fee_proposed", body.poolId, { amount: Number(body.amount) });
         return ok(200, poolFor(result, actor));
       }
       if (path === "/api/accept" || path === "/api/reject") {
         assertArtistOwnership(actor, body.artistId, body.poolId);
         if (path === "/api/accept") assertRealPoolingForward(body.poolId);
-        const pool = respondAssignment(store, body.poolId, body.artistId, path === "/api/accept");
+        assertExpectedPoolVersion(body, body.poolId);
+        const pool = respondAssignment(store, body.poolId, body.artistId, path === "/api/accept", { expectedPoolVersion: body.expectedPoolVersion });
         audit(store, actor, path === "/api/accept" ? "artist_accepted" : "artist_rejected", body.poolId, { artistId: body.artistId, status: pool.status });
         for (const b of store.pools.get(body.poolId)?.bookings || []) { const owner = store.users.get(b.ownerUserId);
           if (owner) enqueueWhatsapp(store, { user: owner, template: "assignment_update",

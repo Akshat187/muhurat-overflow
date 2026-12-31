@@ -113,11 +113,13 @@ function seededState({ expired = false } = {}) {
   assert.equal(pool.status, "confirmed");
   // Real artist fixture with consented payout UPI: explicit-env manual UPI
   // is artist-direct and must resolve this artist, never a platform UPI.
-  const artistUser = api.handle("POST", "/api/auth/register", {
+  let artistUser = api.handle("POST", "/api/auth/register", {
     role: "artist", name: "Neha Artist", email: "ddb-local-artist@test.in", phone: "9811111142",
     area: "Sector 12", password: "password1234", shopName: "Neha Artist",
-    proofLink: "https://instagram.com/nehaartist", listingConsent: true,
-  }).body;
+    proofLink: "https://instagram.com/nehaartist", listingConsent: true, dayRate: 4800,
+  });
+  assert.equal(artistUser.status, 201, JSON.stringify(artistUser.body));
+  artistUser = artistUser.body;
   assert.ok(artistUser.token);
   const artistVendor = api.store.vendors.get(artistUser.user.vendorId);
   Object.assign(artistVendor, { demo: false, status: "approved",

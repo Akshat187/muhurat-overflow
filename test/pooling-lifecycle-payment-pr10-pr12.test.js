@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createApi, DEMO_DATE } from "../src/api.js";
 import { addBooking, cancelPool, createStore, respondAssignment, seedDemoVendors } from "../src/rules.js";
 import { BOOKING_TRANSITIONS, canBookingTransition, paymentReconciliation } from "../src/lifecycle.js";
-import { confirmManualUpiReceipt, manualUpiConfig, markPayoutPaid,
+import { confirmManualUpiReceipt, createPaymentOrder, manualUpiConfig, markPayoutPaid,
   reviewManualUpiProof, setArtistPayoutUpi, submitManualUpiProof } from "../src/production.js";
 import { serializeStore, restoreStore } from "../src/persistence.js";
 import { storeToEntityItems, entityItemsToStore } from "../src/entity-store.js";
@@ -292,12 +292,12 @@ test("PR10-12 persistence + entity round-trip; lambda mutating/scope; payout UPI
     { poolId: pool.id, vendorId: "salon-1", amount: 4500, amountPaise: 4500 * 100, utr: "UTR123456789",
       idempotencyKey: "pay-rt" }, explicitOn);
   const restored = restoreStore(serializeStore(store));
-  assert.equal(restored.pools.get(pool.id).version, 5);
+  assert.equal(restored.pools.get(pool.id).version, 6); // payment submit bumps pool version
   assert.equal(restored.pools.get(pool.id).bookings[0].lifecycleState, "confirmed");
   assert.equal(restored.vendors.get("artist-1").payoutUpiId, "artistone@okbank");
   assert.equal(restored.payments.find((x) => x.id === payment.id).recipientType, "artist_direct");
   const entityRestored = entityItemsToStore(storeToEntityItems(store).items);
-  assert.equal(entityRestored.pools.get(pool.id).version, 5);
+  assert.equal(entityRestored.pools.get(pool.id).version, 6);
   assert.equal(entityRestored.vendors.get("artist-1").payoutUpiId, "artistone@okbank");
   assert.equal(entityRestored.payments.find((x) => x.id === payment.id).expectedAmountPaise, 450000);
   for (const path of ["/api/bookings/lifecycle", "/api/profile/payout-upi",
@@ -422,4 +422,133 @@ test("PR10 pool version bumps on notice/simulation/reminder/unfilled mutations",
   assert.ok(pool.version > v); v = pool.version;
   markPoolUnfilled(store, pool, "test_unfilled");
   assert.ok(pool.version > v);
+});
+
+test("PR10 expectedPoolVersion honoured on ALL pool mutations, stale = 409 no mutation", () => {
+  const api = createApi({ env: { ...ON, FEATURE_MANUAL_UPI: "1" } });
+  const admin = register(api, "admin", "ver-admin@test.in", "9811111241");
+  const salon = register(api, "salon", "ver-salon@test.in", "9811111242");
+  const artist = register(api, "artist", "ver-artist@test.in", "9811111243");
+  const salonVid = salon.user.vendorId, artistVid = artist.user.vendorId;
+  api.store.vendors.get(salonVid).status = "approved";
+  Object.assign(api.store.vendors.get(artistVid), { status: "approved",
+    payoutUpiId: "verartist@okbank", payoutPayeeName: "Ver Artist",
+    payoutUpiConsentAt: new Date().toISOString() });
+  const poolId = "version-pool";
+  api.store.pools.set(poolId, { id: poolId, date: future(20), area: "Madhapur",
+    category: "party-makeup", status: "assigned", version: 7, triggerCount: 1,
+    commitments: [], ledger: [], notices: [],
+    bookings: [{ vendorId: salonVid, vendor: "Glow Studio", ownerUserId: salon.user.id,
+      slot: "10:00", count: 6, demo: false, pricePer: 5000 }],
+    assignment: { status: "awaiting_accept", phase: "INVITED",
+      artist: { id: artist.user.id, vendorId: artistVid, name: "Ver Artist", guaranteeFee: 4500 },
+      guaranteeFee: 4500, feeApprovalRequired: true,
+      feeApproval: { required: true, approved: false, approvedBy: [], adminApprovalRequired: true },
+      rejectedBy: [], split: [{ vendorId: salonVid, vendor: "Glow Studio", slot: "10:00",
+        count: 6, revenue: 30000, feeShare: 4500, keeps: 25500 }],
+      payments: [{ vendorId: salonVid, vendor: "Glow Studio", amount: 4500,
+        status: "PENDING_SIMULATION", simulation: true }], route: [] } });
+  api.store.payments.push({ id: "pay-ver", poolId, vendorId: salonVid, provider: "manual_upi",
+    amount: 4500, amountPaise: 450000, status: "manual_upi_pending_verification",
+    recipientType: "artist_direct", artistVendorId: artistVid, artistId: artist.user.id,
+    utr: "VERUTR123456", expectedAmountPaise: 450000,
+    verificationDeadlineAt: new Date(Date.now() + 86400e3).toISOString() });
+  api.store.payouts.push({ id: "payout-ver", poolId, paymentId: "pay-other",
+    artistId: artist.user.id, amount: 4500, status: "pending_manual_payout" });
+  api.store.refunds.push({ id: "refund-ver", poolId, paymentId: "pay-ver",
+    amount: 4500, status: "refund_pending", source: "manual_upi" });
+  const stale = 6; // pool version is 7
+  const mutations = [
+    ["/api/commit-share", { poolId, vendorId: salonVid, customerConsent: true }, salon.token],
+    ["/api/bookings/cancel", { poolId, vendorId: salonVid }, salon.token],
+    ["/api/pools/cancel", { poolId, reason: "x" }, admin.token],
+    ["/api/pools/recover", { poolId }, admin.token],
+    ["/api/assignments/artist-cancel", { poolId, artistId: artist.user.id }, artist.token],
+    ["/api/accept", { poolId, artistId: artist.user.id }, artist.token],
+    ["/api/reject", { poolId, artistId: artist.user.id }, artist.token],
+    ["/api/approve-fee", { poolId, vendorId: salonVid }, salon.token],
+    ["/api/admin/backup-fee/propose", { poolId, amount: 4800 }, admin.token],
+    ["/api/pay-simulation", { poolId, vendorId: salonVid }, salon.token],
+    ["/api/payments/order", { poolId, vendorId: salonVid }, salon.token],
+    ["/api/payments/manual-upi/submit", { poolId, vendorId: salonVid, amountPaise: 450000, utr: "VERUTR999999" }, salon.token],
+    ["/api/payments/manual-upi/artist-confirm", { paymentId: "pay-ver", utr: "VERUTR123456", amountPaise: 450000 }, artist.token],
+    ["/api/payments/manual-upi/review", { paymentId: "pay-ver", decision: "reject" }, admin.token],
+    ["/api/payments/checkout-verify", { paymentId: "pay-ver" }, admin.token],
+    ["/api/payments/refund", { paymentId: "pay-ver" }, admin.token],
+    ["/api/payouts/mark-paid", { payoutId: "payout-ver", utr: "VERPAY123456" }, admin.token],
+    ["/api/refunds/mark-refunded", { refundId: "refund-ver", utr: "VERREF123456", originalPayerConfirmed: true }, admin.token],
+  ];
+  for (const [path, body, token] of mutations) {
+    const r = api.handle("POST", path, { ...body, expectedPoolVersion: stale }, auth(token));
+    assert.equal(r.status, 409, `${path} ${JSON.stringify(r.body)}`);
+    assert.equal(r.body.error, "POOL_VERSION_CONFLICT", path);
+    assert.equal(api.store.pools.get(poolId).version, 7, `${path} must not mutate`);
+  }
+  for (const bad of ["7", 7.5, true]) {
+    const r = api.handle("POST", "/api/commit-share",
+      { poolId, vendorId: salonVid, customerConsent: true, expectedPoolVersion: bad }, auth(salon.token));
+    assert.equal(r.body.error, "BAD_POOL_VERSION", String(bad));
+  }
+  // Correct version passes the version gate (domain may still refuse for
+  // other reasons, but never POOL_VERSION_CONFLICT).
+  const okVersion = api.handle("POST", "/api/approve-fee",
+    { poolId, vendorId: salonVid, expectedPoolVersion: 7 }, auth(salon.token));
+  assert.notEqual(okVersion.body.error, "POOL_VERSION_CONFLICT", JSON.stringify(okVersion.body));
+  // Legacy booking row without a stamp got an explicit lifecycleState.
+  assert.equal(api.store.pools.get(poolId).bookings[0].lifecycleState, "held");
+});
+
+test("PR10 3-flag gate direct: every partial/non-1 combo OFF, all-1 ON", () => {
+  const flags = ["FEATURE_REAL_BOOKING", "FEATURE_CITY_BOOKING", "FEATURE_REAL_POOLING"];
+  for (let mask = 0; mask < 8; mask++) {
+    const env = { MUHURAT_ENV: "staging", ADMIN_BOOTSTRAP_SECRET: "test-secret" };
+    flags.forEach((f, i) => { if (mask & (1 << i)) env[f] = "1"; });
+    const api = createApi({ env });
+    const salon = register(api, "salon", `flag${mask}@test.in`, `981111125${mask}`);
+    api.store.vendors.get(salon.user.vendorId).status = "approved";
+    const r = api.handle("POST", "/api/bookings",
+      { vendorId: salon.user.vendorId, date: future(), area: "Madhapur",
+        category: "party-makeup", slot: "10:00", count: 2, pricePer: 5000,
+        customerConsent: true, idempotencyKey: `flag-${mask}` }, auth(salon.token));
+    if (mask === 7) assert.equal(r.status, 201, JSON.stringify(r.body));
+    else { assert.equal(r.status, 403, `mask ${mask}`); assert.equal(r.body.error, "REAL_POOLING_OFF"); }
+  }
+  for (const value of ["true", "0", "yes", " 1", ""]) {
+    const api = createApi({ env: { MUHURAT_ENV: "production", ADMIN_BOOTSTRAP_SECRET: "test-secret",
+      FEATURE_REAL_BOOKING: "1", FEATURE_CITY_BOOKING: "1", FEATURE_REAL_POOLING: value } });
+    const salon = register(api, "salon", `flagv${value.length}${value.charCodeAt(0) || 0}@test.in`,
+      `981111126${value.length}`);
+    api.store.vendors.get(salon.user.vendorId).status = "approved";
+    const r = api.handle("POST", "/api/bookings",
+      { vendorId: salon.user.vendorId, date: future(), area: "Madhapur",
+        category: "party-makeup", slot: "10:00", count: 2, pricePer: 5000,
+        customerConsent: true, idempotencyKey: "flag-value" }, auth(salon.token));
+    assert.equal(r.body.error, "REAL_POOLING_OFF", JSON.stringify(value));
+  }
+});
+
+test("PR11 lifecycle state sync: expired quote cancelled, stale duplicate conflicts, payment state mirrors status", () => {
+  const api = createApi({ env: ON });
+  const admin = register(api, "admin", "lc2-admin@test.in", "9811111271");
+  const { vid } = verifiedArtist(api, admin, "lc2-artist@test.in", "9811111272");
+  const salon = register(api, "salon", "lc2-salon@test.in", "9811111273");
+  const q = api.handle("POST", "/api/quotes",
+    { artistVendorId: vid, guests: 2, date: future(10), city: "Hyderabad" }, auth(salon.token));
+  const quote = api.store.quotes.find((x) => x.id === q.body.quote.id);
+  quote.expiresAt = new Date(Date.now() - 1000).toISOString();
+  const expired = api.handle("POST", "/api/quotes/accept", { quoteId: quote.id }, auth(salon.token));
+  assert.equal(expired.body.error, "QUOTE_EXPIRED");
+  assert.equal(quote.bookingLifecycle.state, "cancelled");
+  assert.equal(quote.bookingLifecycle.history.at(-1).reason, "quote_expired");
+  // Payment lifecycleState mirrors status on order creation (provider OFF).
+  const { store, pool } = artistDirectFixture();
+  const order = createPaymentOrder(store, salonActor,
+    { poolId: pool.id, vendorId: "salon-1", expectedPoolVersion: pool.version }, {});
+  assert.equal(order.status, "provider_disabled");
+  assert.equal(order.lifecycleState, "awaiting_proof");
+  assert.equal(pool.version, 6);
+  assert.throws(() => createPaymentOrder(store, salonActor,
+    { poolId: pool.id, vendorId: "salon-1", expectedPoolVersion: 5 }, {}),
+    (e) => e.code === "POOL_VERSION_CONFLICT");
+  assert.equal(pool.bookings[0].lifecycleState, "confirmed");
 });

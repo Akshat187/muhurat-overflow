@@ -25,8 +25,14 @@ and Akshat explicitly approves enabling them.
   manual-UPI submit/artist-confirm, pay-simulation, pool recover);
   safety exits (cancel, reject, artist-cancel, refunds) stay available
   while OFF.
-  Clients may send `expectedPoolVersion`; a stale view fails with
-  `409 POOL_VERSION_CONFLICT` instead of acting on old data.
+  Clients may send `expectedPoolVersion` on **every** pool mutation
+  (booking join/cancel, commit-share, artist accept/reject/cancel, fee
+  approve/propose, pool cancel/recover, pay-simulation, payment order,
+  manual-UPI submit/artist-confirm/review, checkout-verify, refund,
+  payout mark-paid, refund mark-refunded); it must be a strict integer
+  (`400`-style `BAD_POOL_VERSION` otherwise) and a stale view fails with
+  `409 POOL_VERSION_CONFLICT` before any mutation. Payment mutations also
+  bump `pool.version`.
 - Pool invariants are checked before and after a join: guest counts are
   positive integers, total ≤ threshold (6), salons ≤ 3, per-slot count ≤
   slot capacity, trigger count is 0 or 1. A corrupt/over-capacity stored
@@ -53,7 +59,11 @@ States: `held → confirmed → completed`, plus `cancelled`, `no_show`,
   accept with fee approved), back to `held` on backup reassignment,
   `cancelled` on pool cancel/release/unfilled, `held` again on recovery.
   Public pool output exposes state + version; history is full/admin/demo
-  detail only.
+  detail only. Legacy rows without a stamp are initialised/synced on the
+  next pool mutation; an expired quote's lifecycle moves `held →
+  cancelled` (`quote_expired`), and a stale `expectedVersion` conflicts
+  even on an idempotent duplicate lifecycle action. Payment
+  `lifecycleState` is re-synced to status on every payment mutation.
 - New route `POST /api/bookings/lifecycle`
   `{ quoteId, action: cancel|no_show|dispute|resolve_dispute, reason,
   expectedVersion?, idempotencyKey? }`. Only the quote creator, booked

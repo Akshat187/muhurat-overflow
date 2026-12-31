@@ -297,10 +297,14 @@ export function acceptQuote(store, quoteId, actor, env, RuleError, now = new Dat
   if (!quote) throw err(RuleError, "NO_QUOTE", "Quote not found", 404);
   if (actor?.role !== "admin" && quote.createdBy !== actor?.id)
     throw err(RuleError, "FORBIDDEN", "Only the quote creator or an admin can accept this quote", 403);
-  if (quote.status === "accepted") { ensureQuoteBookingLifecycle(quote, now); return quote; }
+  if (quote.status === "accepted") { const lc = ensureQuoteBookingLifecycle(quote, now);
+    if (lc.state === "held") transitionQuoteBooking(quote, "confirmed", { reason: "quote_accepted", actorId: actor?.id || null, now });
+    return quote; }
   if (quote.status !== "issued") throw err(RuleError, "QUOTE_NOT_ACCEPTABLE", `Quote is ${quote.status}`, 422);
   if (Date.parse(quote.expiresAt) <= now.getTime()) {
     quote.status = "expired";
+    if (ensureQuoteBookingLifecycle(quote, now).state === "held")
+      transitionQuoteBooking(quote, "cancelled", { reason: "quote_expired", actorId: actor?.id || null, now });
     throw err(RuleError, "QUOTE_EXPIRED", "Quote has expired; request a fresh quote at the artist's current price", 422);
   }
   const city = cityStatus(env, quote.cityId);
@@ -351,9 +355,7 @@ export function transitionBookingLifecycle(store, body = {}, actor, RuleError, n
   const reason = clean(body.reason, 200);
   if (action !== "resolve_dispute" && !reason)
     throw err(RuleError, "BOOKING_REASON_REQUIRED", "A reason is required for cancel, no-show and dispute", 422);
-  const expectedVersion = body.expectedVersion == null ? null : Number(body.expectedVersion);
-  if (expectedVersion !== null && !Number.isInteger(expectedVersion))
-    throw err(RuleError, "BAD_BOOKING_VERSION", "expectedVersion must be a whole number", 422);
+  const expectedVersion = body.expectedVersion == null ? null : body.expectedVersion;
   let result;
   try {
     result = transitionQuoteBooking(quote, to, { reason: reason || action,

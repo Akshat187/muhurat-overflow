@@ -2,7 +2,7 @@
 // travel matching, backup export and monitoring. Provider keys are read from
 // env only; absent keys mean honestly disabled, never fake sent/paid claims.
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, markPaymentsRefundPending, markPoolUnfilled, poolCutoffAt, provisionalTravelEstimate, routeLegs, touchPool } from "./rules.js";
+import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, markPaymentsRefundPending, markPoolUnfilled, poolCutoffAt, provisionalTravelEstimate, routeLegs, touchPool, assertPoolVersion } from "./rules.js";
 import { audit, beginMfaChallenge, createSession } from "./auth.js";
 import { mfaEnabled } from "./mfa.js";
 import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, sendOtpEmail, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
@@ -22,6 +22,33 @@ const id = (store, p) => `${p}-${++store.productionSeq}`;
 const sha = (v) => createHash("sha256").update(String(v)).digest("hex");
 const phoneOf = (v) => String(v || "").replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
 const err = (code, msg, status = 422) => { const e = new RuleError(code, msg); e.status = status; return e; };
+// expectedPoolVersion is honoured on every pool/payment mutation, not
+// only booking join. Strict integer: strings/booleans are not versions.
+export function assertExpectedPoolVersion(store, input, poolId) {
+  if (!input || input.expectedPoolVersion == null) return null;
+  if (!Number.isInteger(input.expectedPoolVersion))
+    throw err("BAD_POOL_VERSION", "expectedPoolVersion must be a whole number");
+  const pool = poolId ? store.pools.get(poolId) : null;
+  if (pool) assertPoolVersion(pool, input.expectedPoolVersion);
+  return pool;
+}
+const touchPaymentPool = (store, payment) => {
+  const pool = payment?.poolId ? store.pools.get(payment.poolId) : null;
+  if (pool) touchPool(pool);
+  return pool;
+};
+// Explicit payment lifecycleState always mirrors status after a mutation.
+export function syncPaymentLifecycle(payment, reason = "payment_mutation", now = new Date()) {
+  if (!payment) return payment;
+  const to = derivePaymentState({ status: payment.status });
+  const from = derivePaymentState(payment);
+  if (payment.lifecycleState !== to || from !== to) {
+    try { stampPaymentState(payment, to, { from, reason, now }); }
+    catch { payment.lifecycleState = to; payment.lifecycleHistory ||= [];
+      payment.lifecycleHistory.push({ from, to, reason, at: now.toISOString() }); }
+  }
+  return payment;
+}
 
 const referencePart = (v) => String(v || "").trim().toUpperCase()
   .replace(/[^A-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
@@ -302,6 +329,7 @@ export function loginWithOtp(store, input, now = new Date()) {
 export function createPaymentOrder(store, actor, input, env = process.env) {
   ensureProductionStore(store);
   const pool = store.pools.get(input?.poolId);
+  assertExpectedPoolVersion(store, input, input?.poolId);
   if (!pool?.assignment) throw err("NO_ASSIGNMENT", "No assignment for this pool");
   if (pool.status !== "confirmed") throw err("NOT_CONFIRMED", "Payment opens only after assignment is CONFIRMED");
   const share = pool.assignment.split.find((x) => x.vendorId === input.vendorId);
@@ -340,7 +368,8 @@ export function createPaymentOrder(store, actor, input, env = process.env) {
     keyId: configured ? env.RAZORPAY_KEY_ID : null,
     message: configured ? "Create this order with Razorpay checkout." : "Razorpay keys not configured — no payment was taken.",
     createdAt: new Date().toISOString(), createdBy: actor?.id || null };
-  store.payments.push(payment);
+  syncPaymentLifecycle(payment, "payment_order_created");
+  store.payments.push(payment); touchPool(pool);
   audit(store, actor, "payment_order_created", payment.id, { poolId: pool.id, amount: payment.amount, status: payment.status });
   return payment;
 }
@@ -365,6 +394,7 @@ export async function createPaymentOrderAsync(store, actor, input, env = process
     payment.status = "provider_error"; payment.message = "Razorpay order could not be created or validated. No payment was taken.";
     store.metrics.ordersFailed++;
   }
+  syncPaymentLifecycle(payment, "razorpay_order_api"); touchPaymentPool(store, payment);
   audit(store, actor, "razorpay_order_api", payment.id, { status: payment.status });
   return payment;
 }
@@ -372,6 +402,7 @@ export function verifyCheckoutPayment(store, actor, input, env = process.env) {
   ensureProductionStore(store);
   const payment = store.payments.find((p) => p.id === input?.paymentId);
   if (!payment) throw err("NO_PAYMENT", "Payment not found", 404);
+  assertExpectedPoolVersion(store, input, payment.poolId);
   if (actor && actor.role !== "admin" && payment.createdBy !== actor.id)
     throw err("FORBIDDEN", "You can only verify your own payment", 403);
   if (!verifyCheckoutSignature({ orderId: input.razorpay_order_id, paymentId: input.razorpay_payment_id,
@@ -394,6 +425,7 @@ export function verifyCheckoutPayment(store, actor, input, env = process.env) {
     store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
       artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
       amount: payment.amount, status: "pending_manual_payout", createdAt: payment.paidAt });
+  syncPaymentLifecycle(payment, "razorpay_checkout_verified"); touchPaymentPool(store, payment);
   audit(store, actor, "razorpay_checkout_verified", payment.id, { status: payment.status });
   return payment;
 }
@@ -500,6 +532,7 @@ export function handleRazorpayWebhook(store, body, signature, env = process.env,
       payment.status = fallback;
     } else if (payment.status === "paid") payment.status = "refund_pending";
   }
+  syncPaymentLifecycle(payment, "razorpay_webhook"); touchPaymentPool(store, payment);
   audit(store, null, "razorpay_webhook", payment.id, { event, status: payment.status });
   return payment;
 }
@@ -507,6 +540,7 @@ export function createRefundRecord(store, actor, input, env = process.env) {
   ensureProductionStore(store);
   const payment = store.payments.find((p) => p.id === input?.paymentId);
   if (!payment) throw err("NO_PAYMENT", "Payment not found", 404);
+  assertExpectedPoolVersion(store, input, payment.poolId);
   if (payment.provider === "manual_upi")
     throw err("USE_MANUAL_REFUND", "Manual UPI payments cannot be refunded via Razorpay. Refund manually and record the refund UTR via /api/refunds/mark-refunded.");
   if (!["paid", "partially_refunded", "refund_pending"].includes(payment.status))
@@ -528,7 +562,7 @@ export function createRefundRecord(store, actor, input, env = process.env) {
     message: configured ? "Refund requested from Razorpay." :
       "Razorpay keys not configured — refund was NOT sent to Razorpay.",
     reason: String(input.reason || "").slice(0, 200), createdAt: new Date().toISOString(), createdBy: actor.id };
-  store.refunds.push(refund);
+  store.refunds.push(refund); touchPaymentPool(store, payment);
   audit(store, actor, "refund_requested", refund.id, { paymentId: payment.id, amount, status: refund.status });
   return refund;
 }
@@ -539,6 +573,7 @@ export function markManualRefundPaid(store, actor, input, now = new Date()) {
   if (!refund) throw err("NO_REFUND", "Refund record not found", 404);
   const payment = store.payments.find((p) => p.id === refund.paymentId);
   if (!payment) throw err("NO_PAYMENT", "Payment not found for refund", 404);
+  assertExpectedPoolVersion(store, input, payment.poolId);
   if (payment.provider !== "manual_upi" && refund.source !== "manual_upi")
     throw err("NOT_MANUAL_UPI", "Only manual UPI refunds can be marked refunded with a manual UTR.");
   const utr = normalizeUtr(input?.utr || input?.reference);
@@ -585,6 +620,7 @@ export function markManualRefundPaid(store, actor, input, now = new Date()) {
       payout.blockedReason = "payment_refunded";
     }
   }
+  touchPaymentPool(store, payment);
   audit(store, actor, "manual_refund_paid", refund.id,
     { paymentId: payment.id, amount: refund.amount, utrLast4: utr.slice(-4) });
   return refund;
@@ -643,6 +679,7 @@ export function markPayoutPaid(store, actor, input) {
   ensureProductionStore(store);
   const payout = store.payouts.find((p) => p.id === input?.payoutId);
   if (!payout) throw err("NO_PAYOUT", "Payout not found", 404);
+  assertExpectedPoolVersion(store, input, payout.poolId);
   if (["blocked_refund_pending", "cancelled_artist_withdrew"].includes(payout.status))
     throw err("PAYOUT_BLOCKED_REFUND", `Payout is blocked (${payout.status}) and cannot be paid.`, 409);
   const linkedPayment = payout.paymentId ? store.payments.find((p) => p.id === payout.paymentId) : null;
@@ -670,6 +707,7 @@ export function markPayoutPaid(store, actor, input) {
     throw err("DUPLICATE_PAYOUT_UTR", "This payout UTR is already used for another payment, payout or refund.", 409);
   payout.status = "paid_manual"; payout.paidAt = new Date().toISOString();
   payout.reference = utr; payout.paidBy = actor?.id || null;
+  touchPaymentPool(store, { poolId: payout.poolId });
   audit(store, actor, "payout_paid_manual", payout.id, { amount: payout.amount, utrLast4: utr.slice(-4) });
   return payout;
 }
@@ -690,6 +728,7 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
   if (!cfg.configured) throw err("MANUAL_UPI_DISABLED",
     "Manual UPI is OFF (FEATURE_MANUAL_UPI). No payment was taken.", 503);
   const pool = store.pools.get(input?.poolId);
+  assertExpectedPoolVersion(store, input, input?.poolId);
   if (!pool?.assignment) throw err("NO_ASSIGNMENT", "No assignment for this pool");
   if (pool.status !== "confirmed") throw err("NOT_CONFIRMED", "Payment opens only after assignment is CONFIRMED");
   const share = pool.assignment.split.find((x) => x.vendorId === input.vendorId);
@@ -780,6 +819,7 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
       ? `Submitted — paid directly to the booked artist (Muhurat holds no money). Seat reserved pending artist receipt confirmation. Exact amount ₹${share.feeShare}; reference ${paymentReference}.`
       : `Submitted — seat reserved pending admin verification. Exact amount ₹${share.feeShare}; reference ${paymentReference}. Seat is held until admin decision or ${verificationDeadlineAt}; after that it is released and any payment becomes refund-pending. Manual verification, not a payment gateway.` });
   stampPaymentState(payment, "proof_pending_verification", { from: paymentFrom, reason: "manual_upi_proof_submitted", now });
+  touchPool(pool);
   store.metrics.manualUpiSubmitted++;
   audit(store, actor, "manual_upi_proof_submitted", payment.id,
     { poolId: pool.id, vendorId: input.vendorId, amount: payment.amount, utrLast4: utr.slice(-4) });
@@ -792,6 +832,7 @@ export function confirmManualUpiReceipt(store, actor, input, now = new Date()) {
   ensureProductionStore(store);
   const payment = store.payments.find((x) => x.id === input?.paymentId && x.provider === "manual_upi");
   if (!payment) throw err("NO_PAYMENT", "Manual UPI payment not found", 404);
+  assertExpectedPoolVersion(store, input, payment.poolId);
   if (payment.recipientType !== "artist_direct")
     throw err("NOT_ARTIST_DIRECT", "Only artist-direct payments are confirmed by the artist", 409);
   const artistVendor = payment.artistVendorId ? store.vendors.get(payment.artistVendorId) : null;
@@ -830,6 +871,7 @@ export function confirmManualUpiReceipt(store, actor, input, now = new Date()) {
   payment.reviewedBy = actor.id;
   payment.message = "Booked artist confirmed receipt of this direct UPI payment. Muhurat held no money and created no payout.";
   stampPaymentState(payment, "verified_paid", { from, reason: "artist_confirmed_direct_receipt", now });
+  touchPool(pool);
   store.metrics.manualUpiVerified++;
   audit(store, actor, "manual_upi_artist_receipt_confirmed", payment.id,
     { poolId: payment.poolId, vendorId: payment.vendorId, amount: payment.amount,
@@ -840,6 +882,7 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
   ensureProductionStore(store);
   const payment = store.payments.find((x) => x.id === input?.paymentId && x.provider === "manual_upi");
   if (!payment) throw err("NO_PAYMENT", "Manual UPI payment not found", 404);
+  assertExpectedPoolVersion(store, input, payment.poolId);
   if (payment.status !== "manual_upi_pending_verification")
     throw err("NOT_PENDING", `This proof is already ${payment.status}.`, 409);
   const approve = input?.approve === true || input?.decision === "verify";
@@ -941,6 +984,7 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
         }
       }
     }
+    for (const x of expired) syncPaymentLifecycle(x, "manual_upi_verification_expired", now);
     audit(store, actor, "manual_upi_verification_expired", payment.id,
       { poolId: payment.poolId, vendorId: payment.vendorId, deadlineAt: deadlineAt.toISOString() });
     throw err("VERIFICATION_DEADLINE_PASSED",
@@ -982,6 +1026,7 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
     stampPaymentState(payment, "proof_rejected", { from: reviewFrom, reason: "admin_rejected_proof", now });
     store.metrics.manualUpiRejected++;
   }
+  if (pool) touchPool(pool);
   audit(store, actor, approve ? "manual_upi_verified" : "manual_upi_rejected", payment.id,
     { amount: payment.amount, utrLast4: payment.utrLast4 || normalizeUtr(payment.utr).slice(-4) });
   return payment;
