@@ -159,7 +159,7 @@ test("artist day rate: own rate required, split uses it, profile update works", 
   const artist = register(api, "artist", 5, 7000);
   for (const r of [...salons, artist]) {
     assert.equal(api.handle("POST", `/api/vendors/${r.body.user.vendorId}/terms/accept`, { accept: true }, auth(r)).status, 200);
-    for (const [action, body] of [["request_identity", {}], ["verify_identity", { method: "video call", identityEvidenceRef: "id-check-test" }], ["verify_proof", { proofEvidenceRef: "https://instagram.com/testproof" }]])
+    for (const [action, body] of [["request_identity", {}], ["verify_identity", { method: "video call", identityEvidenceRef: "id-check-test" }], ["verify_proof", { proofEvidenceRef: api.store.vendors.get(r.body.user.vendorId).proofLink }]])
       assert.equal(api.handle("POST", `/api/admin/vendors/${r.body.user.vendorId}/verification`, { action, ...body }, auth(admin)).status, 200);
     assert.equal(api.handle("POST", `/api/vendors/${r.body.user.vendorId}/approve`, {}, auth(admin)).status, 200);
   }

@@ -90,8 +90,21 @@ test("PR6 verification workflow: no auto-approval, explicit steps to listing", (
   assert.equal(step("request_identity", {}, artist.token).status, 403);
   assert.equal(step("request_identity").status, 200);
   assert.equal(step("verify_identity").status, 422); // method required
-  assert.equal(step("verify_identity", { method: "video call, name matched" }).status, 200);
-  assert.equal(step("verify_proof").status, 200);
+  // Explicit identity evidence required: method alone must not fabricate a ref.
+  const noIdEvidence = step("verify_identity", { method: "video call, name matched" });
+  assert.equal(noIdEvidence.status, 422); assert.equal(noIdEvidence.body.error, "IDENTITY_EVIDENCE_REQUIRED");
+  assert.equal(vendor().verification.state, "identity_pending");
+  assert.equal(vendor().verification.identityVerifiedAt, null);
+  assert.equal(vendor().verification.identityEvidenceRef ?? null, null);
+  assert.equal(step("verify_identity", { method: "video call, name matched", identityEvidenceRef: "id-check-main" }).status, 200);
+  // Explicit proof evidence required and must match submitted proofLink.
+  const noProofEvidence = step("verify_proof");
+  assert.equal(noProofEvidence.status, 422); assert.equal(noProofEvidence.body.error, "PROOF_EVIDENCE_REQUIRED");
+  const wrongProof = step("verify_proof", { proofEvidenceRef: "https://instagram.com/someone-else" });
+  assert.equal(wrongProof.status, 422); assert.equal(wrongProof.body.error, "PROOF_EVIDENCE_MISMATCH");
+  assert.equal(vendor().verification.state, "proof_pending");
+  assert.equal(vendor().verification.proofVerifiedAt, null);
+  assert.equal(step("verify_proof", { proofEvidenceRef: "https://instagram.com/glowtest" }).status, 200);
   // Terms not accepted yet -> cannot verify
   assert.equal(step("verify").status, 422);
   const terms = api.handle("POST", `/api/vendors/${vid}/terms/accept`, { accept: true }, auth(artist.token));
@@ -117,7 +130,7 @@ test("PR6 approve_listing blocked without explicit listing consent", () => {
   const vid = artist.user.vendorId;
   const step = (action, body = {}) =>
     api.handle("POST", `/api/admin/vendors/${vid}/verification`, { action, ...body }, auth(admin.token));
-  step("request_identity"); step("verify_identity", { method: "call" }); step("verify_proof");
+  step("request_identity"); step("verify_identity", { method: "call", identityEvidenceRef: "id-check-nc" }); step("verify_proof", { proofEvidenceRef: "https://instagram.com/glowtest" });
   api.handle("POST", `/api/vendors/${vid}/terms/accept`, { accept: true }, auth(artist.token));
   assert.equal(step("verify").status, 200);
   const r = step("approve_listing");
@@ -244,6 +257,45 @@ test("PR29 legacy approve: no admin terms attestation, owner terms required", ()
   assert.equal(api.handle("POST", `/api/vendors/${nc.user.vendorId}/approve`, {}, auth(admin.token)).status, 200);
   assert.equal(api.store.vendors.get(nc.user.vendorId).verification.state, "verified");
   assert.ok(!api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === nc.user.vendorId));
+});
+
+test("PR29 staged evidence: missing/invalid evidence blocks legacy finalise + public", () => {
+  const api = createApi();
+  const admin = register(api, "admin", "evidence-admin@test.in", "9811111131");
+  const artist = register(api, "artist", "evidence-artist@test.in", "9811111132");
+  const vid = artist.user.vendorId;
+  const step = (action, body = {}) =>
+    api.handle("POST", `/api/admin/vendors/${vid}/verification`, { action, ...body }, auth(admin.token));
+  const legacy = () => api.handle("POST", `/api/vendors/${vid}/approve`, {}, auth(admin.token));
+  const hidden = () => !api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === vid);
+  api.handle("POST", `/api/vendors/${vid}/terms/accept`, { accept: true }, auth(artist.token));
+  step("request_identity");
+  // Missing identity evidence: staged step refused, legacy cannot finalise.
+  assert.equal(step("verify_identity", { method: "video call" }).status, 422);
+  assert.equal(legacy().status, 200);
+  assert.equal(api.store.vendors.get(vid).verification.state, "identity_pending");
+  assert.ok(hidden()); assert.equal(api.store.verificationEvidence[vid], undefined);
+  // Fabricated-style ref also refused.
+  assert.equal(step("verify_identity", { method: "video call", identityEvidenceRef: "admin-step:admin:now" }).status, 422);
+  assert.equal(step("verify_identity", { method: "video call", identityEvidenceRef: "id-check-evidence" }).status, 200);
+  // Missing / mismatched proof evidence: staged step refused, legacy blocked.
+  assert.equal(step("verify_proof").status, 422);
+  assert.equal(step("verify_proof", { proofEvidenceRef: "https://instagram.com/not-submitted" }).status, 422);
+  assert.equal(legacy().status, 200);
+  assert.equal(api.store.vendors.get(vid).verification.state, "proof_pending");
+  assert.equal(api.store.vendors.get(vid).verification.proofVerifiedAt, null);
+  assert.ok(hidden()); assert.equal(api.store.verificationEvidence[vid], undefined);
+  // Valid explicit evidence matching submitted proofLink: legacy finalises.
+  assert.equal(step("verify_proof", { proofEvidenceRef: "https://instagram.com/glowtest" }).status, 200);
+  assert.equal(legacy().status, 200);
+  assert.equal(api.store.vendors.get(vid).verification.state, "approved_for_listing");
+  assert.ok(!hidden());
+  // Tampered staged record (history evidence ref removed) is not valid:
+  // ensureVerification downgrades a claimed listing without validated steps.
+  const v = api.store.vendors.get(vid);
+  v.verification.history = v.verification.history.map((h) =>
+    h.action === "verify_proof" ? { ...h, evidenceRef: "https://instagram.com/other" } : h);
+  assert.ok(hidden(), "unvalidated proof history must unlist");
 });
 
 test("PR29 claim-production disabled in explicit production", async () => {

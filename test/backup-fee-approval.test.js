@@ -126,7 +126,7 @@ test("fourth salon blocked; existing salon cannot exceed slot; idempotent retry"
   const third = "demo-salon-c";
   const fourth = fourthAccount.user.vendorId;
   assert.equal(api.handle("POST", `/api/vendors/${fourth}/terms/accept`, { accept: true }, { authorization: `Bearer ${fourthAccount.token}` }).status, 200);
-  for (const [action, body] of [["request_identity", {}], ["verify_identity", { method: "video call", identityEvidenceRef: "id-check-test" }], ["verify_proof", { proofEvidenceRef: "https://instagram.com/testproof" }]])
+  for (const [action, body] of [["request_identity", {}], ["verify_identity", { method: "video call", identityEvidenceRef: "id-check-test" }], ["verify_proof", { proofEvidenceRef: "https://www.instagram.com/x" }]])
     assert.equal(api.handle("POST", `/api/admin/vendors/${fourth}/verification`, { action, ...body }, adminHeaders).status, 200);
   assert.equal(api.handle("POST", `/api/vendors/${fourth}/approve`, {}, adminHeaders).status, 200);
   const book = (vendorId, count, key, headers = {}) => api.handle("POST", "/api/bookings", {

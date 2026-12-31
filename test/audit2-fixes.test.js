@@ -27,7 +27,7 @@ function realPoolApi(options = {}) {
   // Approve salon vendor, add a real booking so the pool is non-demo.
   const vendorId = [...api.store.users.values()].find((u) => u.email === "salon@x.in").vendorId;
   api.handle("POST", `/api/vendors/${vendorId}/terms/accept`, { accept: true }, auth(salon.token));
-  for (const [action, body] of [["request_identity", {}], ["verify_identity", { method: "video call", identityEvidenceRef: "id-check-test" }], ["verify_proof", { proofEvidenceRef: "https://instagram.com/testproof" }]])
+  for (const [action, body] of [["request_identity", {}], ["verify_identity", { method: "video call", identityEvidenceRef: "id-check-test" }], ["verify_proof", { proofEvidenceRef: "https://maps.example.com/salon" }]])
     assert.equal(api.handle("POST", `/api/admin/vendors/${vendorId}/verification`, { action, ...body }, auth(admin.token)).status, 200);
   api.handle("POST", `/api/vendors/${vendorId}/approve`, {}, auth(admin.token));
   const pool = api.handle("GET", "/api/state").body.pools[0];
@@ -40,7 +40,7 @@ function realPoolApi(options = {}) {
   const salon2 = register(api, "salon", "salon2@x.in", "9811111104");
   const vendor2 = [...api.store.users.values()].find((u) => u.email === "salon2@x.in").vendorId;
   api.handle("POST", `/api/vendors/${vendor2}/terms/accept`, { accept: true }, auth(salon2.token));
-  for (const [action, body] of [["request_identity", {}], ["verify_identity", { method: "video call", identityEvidenceRef: "id-check-test" }], ["verify_proof", { proofEvidenceRef: "https://instagram.com/testproof" }]])
+  for (const [action, body] of [["request_identity", {}], ["verify_identity", { method: "video call", identityEvidenceRef: "id-check-test" }], ["verify_proof", { proofEvidenceRef: "https://maps.example.com/salon" }]])
     assert.equal(api.handle("POST", `/api/admin/vendors/${vendor2}/verification`, { action, ...body }, auth(admin.token)).status, 200);
   api.handle("POST", `/api/vendors/${vendor2}/approve`, {}, auth(admin.token));
   const booked2 = api.handle("POST", "/api/bookings",

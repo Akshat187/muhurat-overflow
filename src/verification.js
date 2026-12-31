@@ -29,13 +29,35 @@ export function initialVerification({ invited = false, now = new Date() } = {}) 
 }
 const hasAdminStep = (v, action) => Array.isArray(v?.history) &&
   v.history.some((h) => h?.action === action && h?.actorRole === "admin");
+// Explicit evidence only: a reference the admin supplied for a staged step,
+// recorded in that step's admin history entry. Server-fabricated references
+// (the old "admin-step:..." default) are never valid evidence.
+const cleanEvidenceRef = (ref) => {
+  const r = typeof ref === "string" ? ref.trim() : "";
+  return r && r.length <= 500 && !/\s/.test(r) && !r.startsWith("admin-step:") ? r : null;
+};
+const hasValidatedStep = (v, action, ref) => !!ref && Array.isArray(v?.history) &&
+  v.history.some((h) => h?.action === action && h?.actorRole === "admin" && h?.evidenceRef === ref);
+// Staged identity+proof complete only with validated evidence records:
+// explicit identity ref (method + ref in admin history) and explicit proof
+// ref exactly matching the vendor-submitted proofLink (ref in admin history).
+export function stagedVerificationComplete(vendor) {
+  const v = vendor?.verification;
+  if (!v) return false;
+  const identityRef = cleanEvidenceRef(v.identityEvidenceRef);
+  const proofRef = cleanEvidenceRef(v.proofEvidenceRef);
+  return !!v.identityVerifiedAt && !!v.identityMethod && !!identityRef &&
+    identityRef === v.identityEvidenceRef &&
+    !!v.proofVerifiedAt && !!proofRef && proofRef === v.proofEvidenceRef &&
+    !!vendor.proofLink && proofRef === String(vendor.proofLink).trim() &&
+    hasValidatedStep(v, "verify_identity", identityRef) &&
+    hasValidatedStep(v, "verify_proof", proofRef);
+}
 export function validVerificationRecord(vendor) {
   const v = vendor?.verification;
   return !!v && v.state === "approved_for_listing" &&
-    !!v.identityVerifiedAt && !!v.identityMethod && !!v.identityEvidenceRef &&
-    !!v.proofVerifiedAt && !!v.proofEvidenceRef &&
+    stagedVerificationComplete(vendor) &&
     !!v.termsAcceptedAt && !!v.decidedBy && !!v.decidedAt &&
-    hasAdminStep(v, "verify_identity") && hasAdminStep(v, "verify_proof") &&
     hasAdminStep(v, "approve_listing");
 }
 export function ensureVerification(vendor) {
@@ -50,9 +72,8 @@ export function ensureVerification(vendor) {
     if (vendor.status === "approved") vendor.status = "pending";
   } else if (["verified", "approved_for_listing"].includes(vendor.verification.state) &&
       !validVerificationRecord(vendor) &&
-      !(vendor.verification.state === "verified" && vendor.verification.identityVerifiedAt &&
-        vendor.verification.identityEvidenceRef && vendor.verification.proofVerifiedAt &&
-        vendor.verification.proofEvidenceRef && vendor.verification.termsAcceptedAt)) {
+      !(vendor.verification.state === "verified" && stagedVerificationComplete(vendor) &&
+        vendor.verification.termsAcceptedAt)) {
     // Claimed verified/listed without a complete independent record:
     // downgrade and clear unverifiable identity/proof claims.
     const v = vendor.verification;
@@ -86,21 +107,31 @@ export function transitionVerification(vendor, action, actor, input = {}, now = 
     fail("FORBIDDEN", "Only the vendor owner can perform this step", 403);
   if (!spec.from.includes(v.state))
     fail("BAD_VERIFICATION_TRANSITION", `Cannot ${action} from state ${v.state}`, 409);
+  let evidenceRef = null;
   if (action === "verify_identity") {
     const method = String(input.method || "").trim();
     if (!method) fail("IDENTITY_METHOD_REQUIRED", "Record how identity was checked (method only, no document numbers)");
-    v.identityVerifiedAt = now.toISOString(); v.identityMethod = method.slice(0, 80); v.identityEvidenceRef = String(input.identityEvidenceRef || input.evidenceRef || `admin-step:${actor?.id || "admin"}:${now.toISOString()}`).slice(0, 200);
+    // Explicit admin-supplied evidence reference required; never fabricated.
+    evidenceRef = cleanEvidenceRef(input.identityEvidenceRef);
+    if (!evidenceRef) fail("IDENTITY_EVIDENCE_REQUIRED", "Supply identityEvidenceRef: the explicit reference for the identity check performed (no document numbers)");
+    v.identityVerifiedAt = now.toISOString(); v.identityMethod = method.slice(0, 80); v.identityEvidenceRef = evidenceRef;
   }
   if (action === "verify_proof") {
     if (!vendor.proofLink) fail("PROOF_REQUIRED", "Proof of work is required. Certificate is not required, proof of work is required.");
-    v.proofVerifiedAt = now.toISOString(); v.proofEvidenceRef = String(input.proofEvidenceRef || input.evidenceRef || vendor.proofLink).slice(0, 500);
+    // Explicit proofEvidenceRef required and must be exactly the
+    // vendor-submitted proofLink the admin reviewed; no defaulting.
+    evidenceRef = cleanEvidenceRef(input.proofEvidenceRef);
+    if (!evidenceRef) fail("PROOF_EVIDENCE_REQUIRED", "Supply proofEvidenceRef: the vendor-submitted proof link you reviewed. Certificate is not required, proof of work is required.");
+    if (evidenceRef !== String(vendor.proofLink).trim())
+      fail("PROOF_EVIDENCE_MISMATCH", "proofEvidenceRef must exactly match the vendor-submitted proofLink");
+    v.proofVerifiedAt = now.toISOString(); v.proofEvidenceRef = evidenceRef;
   }
   if (action === "verify") {
-    if (!v.identityVerifiedAt) fail("IDENTITY_NOT_VERIFIED", "Identity must be verified first");
-    if (!v.proofVerifiedAt) fail("PROOF_NOT_VERIFIED", "Proof of work must be verified first");
+    if (!stagedVerificationComplete(vendor)) fail("STAGED_VERIFICATION_INCOMPLETE", "Staged identity and proof verification with validated evidence must be complete first");
     if (!v.termsAcceptedAt) fail("TERMS_NOT_ACCEPTED", "Vendor owner must explicitly accept terms first");
   }
   if (action === "approve_listing") {
+    if (!stagedVerificationComplete(vendor)) fail("STAGED_VERIFICATION_INCOMPLETE", "Staged identity and proof verification with validated evidence must be complete first");
     if (!v.termsAcceptedAt) fail("TERMS_NOT_ACCEPTED", "Vendor owner must explicitly accept terms before public listing");
     if (vendor.listingConsent !== true || !vendor.listingConsentAt)
       fail("LISTING_CONSENT_REQUIRED", "Explicit listing consent is required before public listing");
@@ -108,7 +139,8 @@ export function transitionVerification(vendor, action, actor, input = {}, now = 
   }
   v.state = spec.to; v.decidedBy = actor?.id || null; v.decidedAt = now.toISOString();
   v.history = [...(v.history || []), { state: spec.to, action, actorRole: actor?.role || "owner",
-    actorId: actor?.id || null, reason: String(input.reason || "").slice(0, 200) || null, at: now.toISOString() }].slice(-50);
+    actorId: actor?.id || null, ...(evidenceRef ? { evidenceRef } : {}),
+    reason: String(input.reason || "").slice(0, 200) || null, at: now.toISOString() }].slice(-50);
   vendor.status = spec.to === "approved_for_listing" ? "approved"
     : spec.to === "suspended" ? "suspended" : spec.to === "rejected" ? "rejected" : "pending";
   return v;
@@ -131,10 +163,6 @@ export function publicVerification(vendor, privileged = false) {
 // accepting terms unlocks verified/listing. Without owner terms the vendor
 // stops at "terms_pending"; without explicit listing consent it stops at
 // "verified", never approved_for_listing.
-const stagedVerificationComplete = (v) =>
-  !!v.identityVerifiedAt && !!v.identityMethod && !!v.identityEvidenceRef &&
-  !!v.proofVerifiedAt && !!v.proofEvidenceRef &&
-  hasAdminStep(v, "verify_identity") && hasAdminStep(v, "verify_proof");
 export function legacyReviewVerification(vendor, approve, actor, input = {}, now = new Date()) {
   const v = ensureVerification(vendor);
   if (!approve) {
@@ -149,7 +177,7 @@ export function legacyReviewVerification(vendor, approve, actor, input = {}, now
   // Evidence in this request is deliberately ignored for identity/proof:
   // staged verification must already be complete before finalising.
   if (v.state === "identity_pending" || v.state === "proof_pending" ||
-      ((v.state === "terms_pending" || v.state === "verified") && !stagedVerificationComplete(v))) {
+      ((v.state === "terms_pending" || v.state === "verified") && !stagedVerificationComplete(vendor))) {
     vendor.status = "pending"; return v;
   }
   if (v.state === "terms_pending") {

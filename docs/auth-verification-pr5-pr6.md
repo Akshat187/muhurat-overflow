@@ -24,10 +24,15 @@ Verification states: invited → application_received → identity_pending →
 proof_pending → terms_pending → verified → approved_for_listing, plus
 suspended/rejected/reopen. No auto-approval; each transition is an explicit
 admin action via `POST /api/admin/vendors/:id/verification`
-(request_identity, verify_identity with method note only — no document
-numbers stored, verify_proof, verify, approve_listing, suspend, reinstate,
+(request_identity, verify_identity with method note + explicit
+identityEvidenceRef — no document numbers stored, never fabricated,
+verify_proof with explicit proofEvidenceRef exactly matching the
+vendor-submitted proofLink, verify, approve_listing, suspend, reinstate,
 reject, reopen), audited as `vendor_verification_transition`.
 Owner accepts terms explicitly via `POST /api/vendors/:id/terms/accept`.
+Staged identity/proof evidence refs are recorded in the admin history;
+`verify`, `approve_listing` and legacy-approve finalisation all require
+that validated staged record (missing/mismatched evidence blocks listing).
 `verify` requires identity + proof + terms. `approve_listing` additionally
 requires explicit listing consent and proof of work.
 Certificate not required, proof of work is required.
