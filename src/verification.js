@@ -43,6 +43,7 @@ export function acceptTerms(vendor, { version = "vendor-terms-v1", now = new Dat
   const v = ensureVerification(vendor);
   vendor.termsAccepted = true;
   v.termsAcceptedAt = now.toISOString(); v.termsVersion = String(version).slice(0, 40);
+  delete v.termsAttestedByAdminAt; delete v.termsAttestedBy;
   v.history.push({ state: v.state, action: "accept_terms", actorRole: "owner", at: now.toISOString() });
   return v;
 }
@@ -69,9 +70,10 @@ export function transitionVerification(vendor, action, actor, input = {}, now = 
   if (action === "verify") {
     if (!v.identityVerifiedAt) fail("IDENTITY_NOT_VERIFIED", "Identity must be verified first");
     if (!v.proofVerifiedAt) fail("PROOF_NOT_VERIFIED", "Proof of work must be verified first");
-    if (!v.termsAcceptedAt && !v.termsAttestedByAdminAt) fail("TERMS_NOT_ACCEPTED", "Vendor must explicitly accept terms first");
+    if (!v.termsAcceptedAt) fail("TERMS_NOT_ACCEPTED", "Vendor owner must explicitly accept terms first");
   }
   if (action === "approve_listing") {
+    if (!v.termsAcceptedAt) fail("TERMS_NOT_ACCEPTED", "Vendor owner must explicitly accept terms before public listing");
     if (vendor.listingConsent !== true || !vendor.listingConsentAt)
       fail("LISTING_CONSENT_REQUIRED", "Explicit listing consent is required before public listing");
     if (!vendor.proofLink) fail("PROOF_REQUIRED", "Proof of work is required. Certificate is not required, proof of work is required.");
@@ -93,10 +95,10 @@ export function publicVerification(vendor, privileged = false) {
 
 // Legacy approve/reject endpoint delegates to this workflow — it must not
 // bypass identity/proof/terms/consent. Admin approve attests identity+proof
-// review (recorded in history); terms must already be accepted or be
-// attested by admin as confirmed offline. Without explicit listing consent
-// the vendor stops at "verified" (status approved for booking, never
-// public listing) instead of approved_for_listing.
+// review (recorded in history). Admin can never attest vendor terms:
+// only the vendor owner accepting terms unlocks verified/listing. Without
+// owner terms the vendor stops at "terms_pending"; without explicit listing
+// consent it stops at "verified", never approved_for_listing.
 export function legacyReviewVerification(vendor, approve, actor, input = {}, now = new Date()) {
   const v = ensureVerification(vendor);
   if (!approve) {
@@ -113,10 +115,8 @@ export function legacyReviewVerification(vendor, approve, actor, input = {}, now
       { ...input, method: input.identityMethod || input.method || "admin legacy review attestation" }, now);
   if (v.state === "proof_pending") transitionVerification(vendor, "verify_proof", actor, input, now);
   if (v.state === "terms_pending") {
-    if (!v.termsAcceptedAt) {
-      v.termsAttestedByAdminAt = now.toISOString(); v.termsAttestedBy = actor?.id || null;
-      v.history.push({ state: v.state, action: "legacy_terms_attested", actorRole: "admin", actorId: actor?.id || null, at: now.toISOString() });
-    }
+    delete v.termsAttestedByAdminAt; delete v.termsAttestedBy;
+    if (!v.termsAcceptedAt) { vendor.status = "pending"; return v; }
     transitionVerification(vendor, "verify", actor, input, now);
   }
   if (v.state === "verified" && vendor.listingConsent === true && vendor.listingConsentAt)

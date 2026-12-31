@@ -125,6 +125,7 @@ test("fourth salon blocked; existing salon cannot exceed slot; idempotent retry"
   }).body;
   const third = "demo-salon-c";
   const fourth = fourthAccount.user.vendorId;
+  assert.equal(api.handle("POST", `/api/vendors/${fourth}/terms/accept`, { accept: true }, { authorization: `Bearer ${fourthAccount.token}` }).status, 200);
   assert.equal(api.handle("POST", `/api/vendors/${fourth}/approve`, {}, adminHeaders).status, 200);
   const book = (vendorId, count, key, headers = {}) => api.handle("POST", "/api/bookings", {
     vendorId, date: DEMO_DATE, area: "Sector 12", category: "party-makeup",

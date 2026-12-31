@@ -73,7 +73,8 @@ export function createApi(options = {}) {
     // Evidence is valid only with BOTH explicit vendor listing consent
     // (separate from appliedAt) and admin approval. No consent = hidden,
     // even if stored/legacy evidence exists.
-    if (!vendor || vendor.demo || !vendor.proofLink || vendor.listingConsent !== true || !vendor.listingConsentAt) return null;
+    if (!vendor || vendor.demo || !vendor.proofLink || vendor.listingConsent !== true || !vendor.listingConsentAt ||
+        !vendor.verification?.termsAcceptedAt) return null;
     const stored = store.verificationEvidence[subjectId];
     if (stored) return stored.consentAt === vendor.listingConsentAt ? stored : null;
 
@@ -572,13 +573,13 @@ export function createApi(options = {}) {
         const vendor = publicVendor(rawVendor, store, actor);
         audit(store, actor, vendorReview[2] === "approve" ? "vendor_approved" : "vendor_rejected", vendorId,
           { verificationState: verification.state, via: "legacy_delegate" });
-        if (vendorReview[2] === "approve") {
+        if (vendorReview[2] === "approve" && verification.state === "approved_for_listing") {
           const raw = store.vendors.get(vendorId);
-          // Server-written evidence only; incomplete proof/consent stays
-          // REAL_UNVERIFIED and hidden publicly (fail closed).
+          // Server-written evidence only after owner terms + explicit
+          // consent + admin listing approval (fail closed otherwise).
           store.verificationEvidence[vendorId] = { status: "approved", vendorId, artistId: vendorId,
             reviewerId: actor.id, proofRefs: raw?.proofLink ? [raw.proofLink] : [],
-            consentAt: raw?.listingConsent === true ? (raw.listingConsentAt || null) : null,
+            consentAt: raw.listingConsentAt,
             decidedAt: new Date().toISOString() };
         } else delete store.verificationEvidence[vendorId];
         const owner = [...store.users.values()].find((u) => u.vendorId === vendorId);

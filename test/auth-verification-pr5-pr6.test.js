@@ -145,15 +145,24 @@ test("PR29 MFA challenge persists snapshot+entity, secret encrypted at rest", as
   const login = api.handle("POST", "/api/auth/login", { email: "mfa-persist@test.in", password: "password-1234" });
   assert.equal(login.body.mfaRequired, true);
   assert.ok(!api.snapshot().includes(login.body.mfaChallenge), "challenge token hashed");
-  const restored = restoreStore(serializeStore(api.store));
+  const snapshot = serializeStore(api.store);
+  const restored = restoreStore(snapshot);
   assert.equal(restored.mfaChallenges.size, 1);
+  // Snapshot restoreStore into a NEW API instance must still verify MFA.
+  const snapshotApi = createApi({ snapshot });
+  const snapshotGood = snapshotApi.handle("POST", "/api/auth/mfa/verify",
+    { mfaChallenge: login.body.mfaChallenge, code: totpCode(enrol.body.secret) });
+  assert.equal(snapshotGood.status, 200, JSON.stringify(snapshotGood.body));
+  assert.ok(snapshotGood.body.token);
+  // Entity-store restore likewise, with a fresh challenge.
+  const login2 = api.handle("POST", "/api/auth/login", { email: "mfa-persist@test.in", password: "password-1234" });
   const entity = storeToEntityItems(api.store, { scope: "production" });
   assert.ok(!JSON.stringify(entity.items).includes(enrol.body.secret));
   const back = entityItemsToStore(entity.items);
-  assert.equal(back.mfaChallenges.size, 1);
+  assert.equal(back.mfaChallenges.size, 2); // first challenge still in source store
   const api2 = createApi({ store: back });
   const good = api2.handle("POST", "/api/auth/mfa/verify",
-    { mfaChallenge: login.body.mfaChallenge, code: totpCode(enrol.body.secret) });
+    { mfaChallenge: login2.body.mfaChallenge, code: totpCode(enrol.body.secret) });
   assert.equal(good.status, 200, JSON.stringify(good.body));
 });
 
@@ -173,19 +182,33 @@ test("PR29 OTP login enforces MFA", () => {
   assert.equal(good.status, 200); assert.ok(good.body.token);
 });
 
-test("PR29 legacy approve delegates verification workflow", () => {
+test("PR29 legacy approve: no admin terms attestation, owner terms required", () => {
   const api = createApi();
   const admin = register(api, "admin", "legacy-admin@test.in", "9811111123");
   const artist = register(api, "artist", "legacy-artist@test.in", "9811111124");
   const vid = artist.user.vendorId;
-  const r = api.handle("POST", `/api/vendors/${vid}/approve`, {}, auth(admin.token));
+  // Negative: admin legacy approve alone cannot attest owner terms.
+  const r = api.handle("POST", `/api/vendors/${vid}/approve`, { termsAttested: true }, auth(admin.token));
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  const v = api.store.vendors.get(vid);
+  let v = api.store.vendors.get(vid);
+  assert.equal(v.verification.state, "terms_pending");
+  assert.equal(v.status, "pending");
+  assert.equal(v.verification.termsAcceptedAt, null);
+  assert.equal(v.verification.termsAttestedByAdminAt, undefined);
+  assert.ok(!v.verification.history.some((h) => h.action === "legacy_terms_attested"));
+  assert.equal(api.store.verificationEvidence[vid], undefined);
+  assert.ok(!api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === vid));
+  assert.ok(!api.handle("POST", "/api/vendors/find", { budget: 10000, area: "Madhapur" }).body.vendors.some((x) => x.id === vid));
+  // Owner accepts terms, then admin approve reaches approved_for_listing.
+  assert.equal(api.handle("POST", `/api/vendors/${vid}/terms/accept`, { accept: true }, auth(artist.token)).status, 200);
+  assert.equal(api.handle("POST", `/api/vendors/${vid}/approve`, {}, auth(admin.token)).status, 200);
+  v = api.store.vendors.get(vid);
   assert.equal(v.verification.state, "approved_for_listing");
-  assert.ok(v.verification.identityVerifiedAt && v.verification.proofVerifiedAt);
-  assert.ok(v.verification.history.some((h) => h.action === "legacy_terms_attested"));
-  // No-consent vendor stops at verified, not listed
+  assert.ok(v.verification.identityVerifiedAt && v.verification.proofVerifiedAt && v.verification.termsAcceptedAt);
+  assert.ok(api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === vid));
+  // No-consent vendor: owner terms accepted, stops at verified, not listed.
   const nc = register(api, "artist", "legacy-nc@test.in", "9811111125", { listingConsent: false });
+  api.handle("POST", `/api/vendors/${nc.user.vendorId}/terms/accept`, { accept: true }, auth(nc.token));
   assert.equal(api.handle("POST", `/api/vendors/${nc.user.vendorId}/approve`, {}, auth(admin.token)).status, 200);
   assert.equal(api.store.vendors.get(nc.user.vendorId).verification.state, "verified");
   assert.ok(!api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === nc.user.vendorId));

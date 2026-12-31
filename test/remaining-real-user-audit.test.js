@@ -157,8 +157,10 @@ test("artist day rate: own rate required, split uses it, profile update works", 
   const admin = register(api, "admin", 1);
   const salons = [register(api, "salon", 2), register(api, "salon", 3), register(api, "salon", 4)];
   const artist = register(api, "artist", 5, 7000);
-  for (const r of [...salons, artist])
+  for (const r of [...salons, artist]) {
+    assert.equal(api.handle("POST", `/api/vendors/${r.body.user.vendorId}/terms/accept`, { accept: true }, auth(r)).status, 200);
     assert.equal(api.handle("POST", `/api/vendors/${r.body.user.vendorId}/approve`, {}, auth(admin)).status, 200);
+  }
   assert.equal(api.handle("POST", "/api/availability",
     { artistId: artist.body.user.id, date: DEMO_DATE, slots: ["10:00", "13:00", "16:00"] },
     auth(artist)).status, 200);
