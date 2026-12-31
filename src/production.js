@@ -2,7 +2,7 @@
 // travel matching, backup export and monitoring. Provider keys are read from
 // env only; absent keys mean honestly disabled, never fake sent/paid claims.
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, markPaymentsRefundPending, markPoolUnfilled, poolCutoffAt, provisionalTravelEstimate, routeLegs } from "./rules.js";
+import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, markPaymentsRefundPending, markPoolUnfilled, poolCutoffAt, provisionalTravelEstimate, routeLegs, touchPool } from "./rules.js";
 import { audit, beginMfaChallenge, createSession } from "./auth.js";
 import { mfaEnabled } from "./mfa.js";
 import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, sendOtpEmail, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
@@ -694,9 +694,15 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
   if (pool.status !== "confirmed") throw err("NOT_CONFIRMED", "Payment opens only after assignment is CONFIRMED");
   const share = pool.assignment.split.find((x) => x.vendorId === input.vendorId);
   if (!share) throw err("NOT_IN_POOL", "Only a salon in this pool can pay its share");
-  const amount = Number(input.amount ?? share.feeShare);
-  if (amount !== share.feeShare)
-    throw err("AMOUNT_MISMATCH", `Pay the exact share ${share.feeShare}. Amount entered does not match.`);
+  // Exact paise is required from the caller: never default it from the
+  // frozen share, or a stale/wrong client amount would silently pass.
+  if (!Number.isInteger(input.amountPaise))
+    throw err("AMOUNT_PAISE_REQUIRED",
+      "amountPaise is required and must be the exact share in whole paise.");
+  const amount = share.feeShare;
+  if (input.amountPaise !== share.feeShare * 100 ||
+      (input.amount != null && Number(input.amount) !== share.feeShare))
+    throw err("AMOUNT_MISMATCH", `Pay the exact share ${share.feeShare} (${share.feeShare * 100} paise). Amount entered does not match.`);
   const utr = normalizeUtr(input.utr || input.reference);
   if (!/^[A-Z0-9]{8,24}$/.test(utr))
     throw err("BAD_UTR", "Enter the UPI UTR/reference number from your payment app (8-24 letters/numbers).");
@@ -723,7 +729,7 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
   }
   const idempotencyKey = String(input.idempotencyKey || "").trim().slice(0, 160) || null;
   const idempotencyFingerprint = idempotencyKey ? sha(JSON.stringify({
-    poolId: pool.id, vendorId: input.vendorId, amount, utr, payeeUpiId })) : null;
+    poolId: pool.id, vendorId: input.vendorId, amount, amountPaise: input.amountPaise, utr, payeeUpiId })) : null;
   if (idempotencyKey) {
     const prior = store.payments.find((x) => x.provider === "manual_upi" &&
       x.idempotencyKeyHash === sha(idempotencyKey));
@@ -795,10 +801,13 @@ export function confirmManualUpiReceipt(store, actor, input, now = new Date()) {
   const utr = normalizeUtr(input?.utr || input?.reference);
   if (!utrMatches(payment, utr))
     throw err("UTR_MISMATCH", "UTR does not match the salon's submitted payment", 422);
-  const amountPaise = input?.amountPaise != null ? Number(input.amountPaise)
-    : input?.amount != null ? Math.round(Number(input.amount) * 100) : payment.amountPaise;
-  if (!Number.isInteger(amountPaise) || amountPaise !== payment.amountPaise ||
-      amountPaise !== (payment.expectedAmountPaise ?? payment.amount * 100))
+  if (!Number.isInteger(input?.amountPaise))
+    throw err("AMOUNT_PAISE_REQUIRED",
+      "amountPaise is required and must exactly match the frozen share in whole paise.");
+  const amountPaise = input.amountPaise;
+  if (amountPaise !== payment.amountPaise ||
+      amountPaise !== (payment.expectedAmountPaise ?? payment.amount * 100) ||
+      (input.amount != null && Math.round(Number(input.amount) * 100) !== amountPaise))
     throw err("AMOUNT_MISMATCH", "Confirmed amount must exactly match the frozen share in paise", 422);
   if (payment.status === "paid_manual_upi" && payment.artistConfirmedAt) return payment;
   if (payment.status !== "manual_upi_pending_verification")
@@ -864,6 +873,7 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
       if (affectedVerifiedPaymentIds.length)
         addPoolNotice(store, pool, "verified_payments_priority_refund",
           `${affectedVerifiedPaymentIds.length} already-verified salon payment(s) require priority manual refund to the original payer; payouts are blocked.`, now);
+      touchPool(pool);
     } else if (!pool || ["cancelled", "unfilled", "released"].includes(pool.status)) {
       // Pool already gone/terminal: close EVERY pending proof for the pool
       // (not only the reviewed one) and refund-pend verified co-payments,

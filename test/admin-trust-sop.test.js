@@ -21,7 +21,7 @@ function apiWithPayout() {
     category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000, _today: "2026-12-17" });
   api.handle("POST", "/api/accept", { poolId: pool.id, artistId: "priya" });
   api.handle("POST", "/api/payments/manual-upi/submit",
-    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, utr: "UTR123456789" }, auth(a.token));
+    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, amountPaise: 1500 * 100, utr: "UTR123456789" }, auth(a.token));
   const payment = api.store.payments.find((x) => x.provider === "manual_upi");
   api.handle("POST", "/api/payments/manual-upi/review",
     { paymentId: payment.id, decision: "verify" }, auth(a.token));
@@ -56,7 +56,7 @@ test("payout with UTR: paid, audit last-4 only, idempotent, no UTR reuse/edit", 
     { payoutId: payout.id, utr: "UTR111122223333" }, auth(a.token));
   assert.equal(edit.status, 409);
   // same UTR on another payout = duplicate block
-  api.store.payouts.push({ id: "payout-99", amount: 1500, status: "pending_manual_payout" });
+  api.store.payouts.push({ id: "payout-99", amount: 1500, amountPaise: 1500 * 100, status: "pending_manual_payout" });
   assert.throws(() => markPayoutPaid(api.store, { id: a.user.id },
     { payoutId: "payout-99", utr: "UTR9876543210" }), /already used/);
 });

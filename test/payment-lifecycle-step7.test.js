@@ -21,7 +21,7 @@ function confirmedWithProof() {
   assert.equal(pool.status, "confirmed");
   const share = pool.assignment.split.find((x) => x.vendorId === "demo-salon-a");
   const payment = submitManualUpiProof(api.store, admin,
-    { poolId, vendorId: "demo-salon-a", amount: share.feeShare, utr: "STEP7UTR123456" }, env, submitAt);
+    { poolId, vendorId: "demo-salon-a", amount: share.feeShare, amountPaise: share.feeShare * 100, utr: "STEP7UTR123456" }, env, submitAt);
   return { api, pool, poolId, payment };
 }
 

@@ -210,30 +210,30 @@ test("PR12 manual UPI OFF explicit; artist-direct payee only; artist confirms; n
   assert.equal(manualUpiConfig({ MUHURAT_ENV: "production", MANUAL_UPI_ID: "x@upi" }).configured, false);
   assert.equal(manualUpiConfig(explicitOn).upiId, null);
   assert.throws(() => submitManualUpiProof(store, salonActor,
-    { poolId: pool.id, vendorId: "salon-1", amount: 4500, utr: "UTR123456789" },
+    { poolId: pool.id, vendorId: "salon-1", amount: 4500, amountPaise: 4500 * 100, utr: "UTR123456789" },
     { MUHURAT_ENV: "production", MANUAL_UPI_ID: "platform@upi" }),
     (e) => e.code === "MANUAL_UPI_DISABLED");
   // Artist has not set payout UPI: fail closed, never fall back to platform.
   assert.throws(() => submitManualUpiProof(store, salonActor,
-    { poolId: pool.id, vendorId: "salon-1", amount: 4500, utr: "UTR123456789" }, explicitOn),
+    { poolId: pool.id, vendorId: "salon-1", amount: 4500, amountPaise: 4500 * 100, utr: "UTR123456789" }, explicitOn),
     (e) => e.code === "ARTIST_PAYOUT_UPI_MISSING");
   assert.throws(() => setArtistPayoutUpi(store.vendors.get("artist-1"),
     { upiId: "artistone@okbank" }), (e) => e.code === "PAYOUT_UPI_CONSENT_REQUIRED");
   setArtistPayoutUpi(store.vendors.get("artist-1"),
     { upiId: "artistone@okbank", payeeName: "Artist One", consent: true });
   const payment = submitManualUpiProof(store, salonActor,
-    { poolId: pool.id, vendorId: "salon-1", amount: 4500, utr: "UTR123456789",
+    { poolId: pool.id, vendorId: "salon-1", amount: 4500, amountPaise: 4500 * 100, utr: "UTR123456789",
       idempotencyKey: "pay-1" }, explicitOn);
   assert.equal(payment.payeeUpiId, "artistone@okbank");
   assert.equal(payment.recipientType, "artist_direct");
   assert.equal(payment.platformHeld, false);
   assert.equal(payment.expectedAmountPaise, 450000);
   const dup = submitManualUpiProof(store, salonActor,
-    { poolId: pool.id, vendorId: "salon-1", amount: 4500, utr: "UTR123456789",
+    { poolId: pool.id, vendorId: "salon-1", amount: 4500, amountPaise: 4500 * 100, utr: "UTR123456789",
       idempotencyKey: "pay-1" }, explicitOn);
   assert.equal(dup.id, payment.id);
   assert.throws(() => submitManualUpiProof(store, salonActor,
-    { poolId: pool.id, vendorId: "salon-1", amount: 4500, utr: "UTR999999999",
+    { poolId: pool.id, vendorId: "salon-1", amount: 4500, amountPaise: 4500 * 100, utr: "UTR999999999",
       idempotencyKey: "pay-1" }, explicitOn), (e) => e.code === "IDEMPOTENCY_CONFLICT");
   // Admin cannot verify money Muhurat never held.
   assert.throws(() => reviewManualUpiProof(store, adminActor,
@@ -254,7 +254,7 @@ test("PR12 manual UPI OFF explicit; artist-direct payee only; artist confirms; n
   assert.equal(store.payouts.filter((x) => x.paymentId === payment.id).length, 0);
   // Even a manually-created linked payout cannot be marked paid.
   store.payouts.push({ id: "payout-x", paymentId: payment.id, poolId: pool.id,
-    artistId: "artist-user", amount: 4500, status: "payout_pending" });
+    artistId: "artist-user", amount: 4500, amountPaise: 4500 * 100, status: "payout_pending" });
   assert.throws(() => markPayoutPaid(store, adminActor,
     { payoutId: "payout-x", payoutReference: "REF123" }),
     (e) => e.code === "ARTIST_DIRECT_NO_PAYOUT");
@@ -263,11 +263,11 @@ test("PR12 manual UPI OFF explicit; artist-direct payee only; artist confirms; n
 test("PR12 reconciliation: expected vs received, outstanding, unmatched, mismatch, duplicate UTR", () => {
   const { pool } = artistDirectFixture();
   const payments = [
-    { id: "p1", provider: "manual_upi", poolId: pool.id, vendorId: "salon-1", amount: 4500,
+    { id: "p1", provider: "manual_upi", poolId: pool.id, vendorId: "salon-1", amount: 4500, amountPaise: 4500 * 100,
       status: "paid_manual_upi", recipientType: "artist_direct", utr: "UTR111111111" },
-    { id: "p2", provider: "manual_upi", poolId: "unknown-pool", vendorId: "salon-9", amount: 100,
+    { id: "p2", provider: "manual_upi", poolId: "unknown-pool", vendorId: "salon-9", amount: 100, amountPaise: 100 * 100,
       status: "manual_upi_pending_verification", recipientType: "platform_pilot", utr: "UTR111111111" },
-    { id: "p3", provider: "manual_upi", poolId: pool.id, vendorId: "salon-1", amount: 4000,
+    { id: "p3", provider: "manual_upi", poolId: pool.id, vendorId: "salon-1", amount: 4000, amountPaise: 4000 * 100,
       status: "manual_upi_pending_verification", recipientType: "artist_direct", utr: "UTR222222222" },
   ];
   const r = paymentReconciliation({ payments, refunds: [], payouts: [], pools: [pool] });
@@ -289,7 +289,7 @@ test("PR10-12 persistence + entity round-trip; lambda mutating/scope; payout UPI
   setArtistPayoutUpi(store.vendors.get("artist-1"),
     { upiId: "artistone@okbank", payeeName: "Artist One", consent: true });
   const payment = submitManualUpiProof(store, salonActor,
-    { poolId: pool.id, vendorId: "salon-1", amount: 4500, utr: "UTR123456789",
+    { poolId: pool.id, vendorId: "salon-1", amount: 4500, amountPaise: 4500 * 100, utr: "UTR123456789",
       idempotencyKey: "pay-rt" }, explicitOn);
   const restored = restoreStore(serializeStore(store));
   assert.equal(restored.pools.get(pool.id).version, 5);
@@ -315,4 +315,111 @@ test("PR10-12 persistence + entity round-trip; lambda mutating/scope; payout UPI
   const anonState = api.handle("GET", "/api/state").body;
   assert.ok(!JSON.stringify(anonState).includes("artistone@okbank"));
   assert.equal(api.store.vendors.get(vid).payoutUpiId, "artistone@okbank");
+});
+
+test("PR12 exact amountPaise required on submit and artist-confirm", () => {
+  const { store, pool } = artistDirectFixture();
+  setArtistPayoutUpi(store.vendors.get("artist-1"),
+    { upiId: "artistone@okbank", payeeName: "Artist One", consent: true });
+  for (const bad of [undefined, null, "450000", 450000.5, 449999]) {
+    assert.throws(() => submitManualUpiProof(store, salonActor,
+      { poolId: pool.id, vendorId: "salon-1", amount: 4500, amountPaise: bad,
+        utr: "UTR123456789" }, explicitOn),
+      (e) => ["AMOUNT_PAISE_REQUIRED", "AMOUNT_MISMATCH"].includes(e.code), String(bad));
+  }
+  assert.equal(store.payments.length, 0);
+  const payment = submitManualUpiProof(store, salonActor,
+    { poolId: pool.id, vendorId: "salon-1", amountPaise: 450000,
+      utr: "UTR123456789" }, explicitOn);
+  for (const bad of [undefined, null, "450000", 450000.5]) {
+    assert.throws(() => confirmManualUpiReceipt(store, artistActor,
+      { paymentId: payment.id, utr: "UTR123456789", amountPaise: bad }),
+      (e) => e.code === "AMOUNT_PAISE_REQUIRED", String(bad));
+  }
+  assert.throws(() => confirmManualUpiReceipt(store, artistActor,
+    { paymentId: payment.id, utr: "UTR123456789", amount: 4500 }),
+    (e) => e.code === "AMOUNT_PAISE_REQUIRED");
+  assert.equal(payment.status, "manual_upi_pending_verification");
+});
+
+test("PR10 3-flag gate blocks forward pool ops OFF/partial, exits stay open", () => {
+  const api = createApi({ env: ON });
+  const admin = register(api, "admin", "gate-admin@test.in", "9811111231");
+  const salon = register(api, "salon", "gate-salon@test.in", "9811111232");
+  const artist = register(api, "artist", "gate-artist@test.in", "9811111233");
+  const salonVid = salon.user.vendorId, artistVid = artist.user.vendorId;
+  api.store.vendors.get(salonVid).status = "approved";
+  Object.assign(api.store.vendors.get(artistVid), { status: "approved",
+    payoutUpiId: "gateartist@okbank", payoutPayeeName: "Gate Artist",
+    payoutUpiConsentAt: new Date().toISOString() });
+  const poolId = "gate-pool";
+  api.store.pools.set(poolId, { id: poolId, date: future(20), area: "Madhapur",
+    category: "party-makeup", status: "assigned", version: 7, triggerCount: 1,
+    commitments: [], ledger: [], notices: [],
+    bookings: [{ vendorId: salonVid, vendor: "Glow Studio", ownerUserId: salon.user.id,
+      slot: "10:00", count: 6, demo: false, pricePer: 5000, lifecycleState: "held",
+      lifecycleVersion: 1, lifecycleHistory: [] }],
+    assignment: { status: "awaiting_accept", phase: "INVITED",
+      artist: { id: artist.user.id, vendorId: artistVid, name: "Gate Artist", guaranteeFee: 4500 },
+      guaranteeFee: 4500, feeApprovalRequired: true,
+      feeApproval: { required: true, approved: false, approvedBy: [], adminApprovalRequired: true },
+      rejectedBy: [],
+      split: [{ vendorId: salonVid, vendor: "Glow Studio", slot: "10:00", count: 6,
+        revenue: 30000, feeShare: 4500, keeps: 25500 }],
+      payments: [{ vendorId: salonVid, vendor: "Glow Studio", amount: 4500,
+        status: "PENDING_SIMULATION", simulation: true }], route: [] } });
+  const forward = [
+    ["/api/commit-share", { poolId, vendorId: salonVid, customerConsent: true }, salon.token],
+    ["/api/accept", { poolId, artistId: artist.user.id }, artist.token],
+    ["/api/approve-fee", { poolId, vendorId: salonVid }, salon.token],
+    ["/api/admin/backup-fee/propose", { poolId, amount: 4800 }, admin.token],
+    ["/api/pay-simulation", { poolId, vendorId: salonVid }, salon.token],
+    ["/api/payments/manual-upi/submit", { poolId, vendorId: salonVid,
+      amountPaise: 450000, utr: "GATEUTR12345" }, salon.token],
+    ["/api/payments/order", { poolId, vendorId: salonVid }, salon.token],
+  ];
+  for (const env of [
+    { MUHURAT_ENV: "production", FEATURE_MANUAL_UPI: "1", ADMIN_BOOTSTRAP_SECRET: "test-secret" },
+    { MUHURAT_ENV: "staging", FEATURE_REAL_BOOKING: "1", FEATURE_CITY_BOOKING: "1",
+      FEATURE_MANUAL_UPI: "1", ADMIN_BOOTSTRAP_SECRET: "test-secret" },
+    { MUHURAT_ENV: "staging", FEATURE_REAL_BOOKING: "1", FEATURE_REAL_POOLING: "1",
+      FEATURE_MANUAL_UPI: "1", ADMIN_BOOTSTRAP_SECRET: "test-secret" },
+    { MUHURAT_ENV: "staging", FEATURE_CITY_BOOKING: "1", FEATURE_REAL_POOLING: "1",
+      FEATURE_MANUAL_UPI: "1", ADMIN_BOOTSTRAP_SECRET: "test-secret" },
+  ]) {
+    const off = createApi({ env, store: api.store });
+    for (const [path, body, token] of forward) {
+      const r = off.handle("POST", path, body, auth(token));
+      assert.equal(r.status, 403, `${path} ${JSON.stringify(r.body)}`);
+      assert.equal(r.body.error, "REAL_POOLING_OFF", path);
+    }
+    assert.equal(api.store.pools.get(poolId).version, 7, "forward ops must not mutate");
+  }
+  // Safety exit still works while OFF: artist reject is not gated.
+  const off = createApi({ env: { MUHURAT_ENV: "production",
+    ADMIN_BOOTSTRAP_SECRET: "test-secret" }, store: api.store });
+  const rejected = off.handle("POST", "/api/reject",
+    { poolId, artistId: artist.user.id }, auth(artist.token));
+  assert.notEqual(rejected.body.error, "REAL_POOLING_OFF", JSON.stringify(rejected.body));
+});
+
+test("PR10 pool version bumps on notice/simulation/reminder/unfilled mutations", async () => {
+  const { addPoolNotice, markPoolUnfilled, payShareSimulation, runScheduledJobs } =
+    await import("../src/rules.js");
+  const { store, pool } = artistDirectFixture();
+  pool.assignment.payments = [{ vendorId: "salon-1", vendor: "Salon One",
+    amount: 4500, status: "PENDING_SIMULATION", simulation: true }];
+  let v = pool.version;
+  addPoolNotice(store, pool, "test_notice", "hello");
+  assert.ok(pool.version > v); v = pool.version;
+  addPoolNotice(store, pool, "test_notice", "hello");
+  assert.equal(pool.version, v, "duplicate notice is not a mutation");
+  payShareSimulation(store, pool.id, "salon-1");
+  assert.ok(pool.version > v); v = pool.version;
+  pool.date = new Date(Date.now() + 12 * 3600e3).toISOString().slice(0, 10);
+  runScheduledJobs(store, new Date());
+  assert.ok(pool.reminderSentAt);
+  assert.ok(pool.version > v); v = pool.version;
+  markPoolUnfilled(store, pool, "test_unfilled");
+  assert.ok(pool.version > v);
 });

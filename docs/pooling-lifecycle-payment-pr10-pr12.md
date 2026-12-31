@@ -16,9 +16,15 @@ and Akshat explicitly approves enabling them.
 - Explicit-environment real bookings require an idempotency key
   (`422 IDEMPOTENCY_KEY_REQUIRED`); retries with the same key return the
   original result instead of double-booking.
-- Every pool carries a monotonic `version`, bumped once per accepted
-  mutation (join, commit-share, cancel booking/pool, recover, artist
-  accept/reject/cancel, fee approval/proposal, release/unfilled).
+- Every pool carries a monotonic `version`, bumped on every accepted
+  pool mutation (join, commit-share, cancel booking/pool, recover, artist
+  accept/reject/cancel, fee approval/proposal, release/unfilled, notices,
+  payment simulation, route reminder, refund-pending payment changes).
+  The 3-flag gate also covers forward pool operations on real pools
+  (commit-share, artist accept, fee approve/propose, payment order,
+  manual-UPI submit/artist-confirm, pay-simulation, pool recover);
+  safety exits (cancel, reject, artist-cancel, refunds) stay available
+  while OFF.
   Clients may send `expectedPoolVersion`; a stale view fails with
   `409 POOL_VERSION_CONFLICT` instead of acting on old data.
 - Pool invariants are checked before and after a join: guest counts are
@@ -76,7 +82,10 @@ States: `held → confirmed → completed`, plus `cancelled`, `no_show`,
 - Missing/unconsented artist payout UPI fails closed
   (`ARTIST_PAYOUT_UPI_MISSING`) — never a fallback to a platform account.
   A caller-supplied payee that differs from the artist's is rejected.
-- Submission keeps the existing exact-amount/UTR/deadline rules and adds
+- Submission requires caller-supplied exact integer `amountPaise`
+  (`AMOUNT_PAISE_REQUIRED` if missing/non-integer; never defaulted from
+  the frozen share), as does artist receipt confirmation. Submission
+  keeps the existing exact-amount/UTR/deadline rules and adds
   idempotency-key support (same key + same payment = original record;
   same key + different payment = `409 IDEMPOTENCY_CONFLICT`),
   `recipientType`, `platformHeld: false`, `expectedAmountPaise`.

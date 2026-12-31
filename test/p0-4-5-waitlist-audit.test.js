@@ -36,7 +36,7 @@ test("P0-4 local backup restore drill: populated store passes, tampered/count-mi
   approveRevisedFee(api.store, poolId, "demo-salon-c");
   respondAssignment(api.store, poolId, "neha", true);
   const pay = submitManualUpiProof(api.store, admin.body.user, {
-    poolId, vendorId: "demo-salon-a", amount: 1600, utr: "TESTUTR99887766",
+    poolId, vendorId: "demo-salon-a", amount: 1600, amountPaise: 1600 * 100, utr: "TESTUTR99887766",
   }, env, new Date("2026-12-20T00:00:00Z"));
   reviewManualUpiProof(api.store, admin.body.user, { paymentId: pay.id, decision: "verify" });
 

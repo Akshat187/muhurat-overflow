@@ -55,7 +55,7 @@ test("C2: createPaymentOrder does not overwrite paid_manual_upi or refunded reco
   const pool = fillDemoPool(api);
   respondAssignment(api.store, pool.id, pool.assignment.artist.id, true);
   const env = { MANUAL_UPI_ID: "owner@upi", MANUAL_UPI_PAYEE: "Muhurat", RAZORPAY_KEY_ID: "rzp_test_1", RAZORPAY_KEY_SECRET: "sec_1" };
-  const upi = submitManualUpiProof(api.store, { id: "u1", role: "salon" }, { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, utr: "UTR12345678" }, env);
+  const upi = submitManualUpiProof(api.store, { id: "u1", role: "salon" }, { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, amountPaise: 1500 * 100, utr: "UTR12345678" }, env);
   reviewManualUpiProof(api.store, { id: "adm", role: "admin" }, { paymentId: upi.id, decision: "verify" });
   assert.throws(() => createPaymentOrder(api.store, null, { poolId: pool.id, vendorId: "demo-salon-a" }, env), /already recorded|paid_manual_upi/i);
 });
@@ -125,8 +125,8 @@ test("H12, H14, M3, M4, M5: backup payout creation, baselineFee approval, unfill
   const first = pool.assignment.artist.id;
   respondAssignment(api.store, pool.id, first, true);
   // Seed verified payment + payout for primary artist
-  api.store.payments.push({ id: "pay-1", poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, provider: "manual_upi", status: "paid_manual_upi" });
-  api.store.payouts.push({ id: "payout-1", paymentId: "pay-1", poolId: pool.id, artistId: first, amount: 1500, status: "pending_manual_payout" });
+  api.store.payments.push({ id: "pay-1", poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, amountPaise: 1500 * 100, provider: "manual_upi", status: "paid_manual_upi" });
+  api.store.payouts.push({ id: "payout-1", paymentId: "pay-1", poolId: pool.id, artistId: first, amount: 1500, amountPaise: 1500 * 100, status: "pending_manual_payout" });
   artistCancelAssignment(api.store, pool.id, first, { reason: "illness" });
   // Backup artist accepts; approve revised fee if required -> backup must get a payout row
   const backup = pool.assignment.artist.id;

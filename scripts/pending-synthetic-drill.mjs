@@ -35,18 +35,18 @@ respondAssignment(api.store, poolId, "neha", true);
 
 // UPI synthetic: disabled, amount mismatch, valid, duplicate, verify.
 let code = "";
-try { submitManualUpiProof(api.store, admin.body.user, { poolId, vendorId: "demo-salon-a", amount: 1600, utr: "TESTUTR11223344" }, {}, new Date()); }
+try { submitManualUpiProof(api.store, admin.body.user, { poolId, vendorId: "demo-salon-a", amount: 1600, amountPaise: 1600 * 100, utr: "TESTUTR11223344" }, {}, new Date()); }
 catch (e) { code = e.code || e.message; }
 check("U-01-manual-upi-disabled", /DISABLED/.test(code), code);
 code = "";
-try { submitManualUpiProof(api.store, admin.body.user, { poolId, vendorId: "demo-salon-a", amount: 1, utr: "TESTUTR11223344" }, env, new Date()); }
+try { submitManualUpiProof(api.store, admin.body.user, { poolId, vendorId: "demo-salon-a", amount: 1, amountPaise: 1 * 100, utr: "TESTUTR11223344" }, env, new Date()); }
 catch (e) { code = e.code || e.message; }
 check("U-04-amount-mismatch", /AMOUNT/.test(code), code);
 const pay = submitManualUpiProof(api.store, admin.body.user,
-  { poolId, vendorId: "demo-salon-a", amount: 1600, utr: "TESTUTR11223344" }, env, new Date("2026-12-20T00:00:00Z"));
+  { poolId, vendorId: "demo-salon-a", amount: 1600, amountPaise: 1600 * 100, utr: "TESTUTR11223344" }, env, new Date("2026-12-20T00:00:00Z"));
 check("U-08-valid-pending", pay.status === "manual_upi_pending_verification", pay.status);
 code = "";
-try { submitManualUpiProof(api.store, admin.body.user, { poolId, vendorId: "demo-salon-a", amount: 1600, utr: "TESTUTR11223344" }, env, new Date()); }
+try { submitManualUpiProof(api.store, admin.body.user, { poolId, vendorId: "demo-salon-a", amount: 1600, amountPaise: 1600 * 100, utr: "TESTUTR11223344" }, env, new Date()); }
 catch (e) { code = e.code || e.message; }
 check("U-09-double-submit-blocked", /PENDING|DUPLICATE/.test(code), code);
 const verified = reviewManualUpiProof(api.store, admin.body.user, { paymentId: pay.id, decision: "verify" });

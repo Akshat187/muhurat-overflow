@@ -42,7 +42,7 @@ function seededState({ expired = false } = {}) {
   assert.equal(pool.status, "confirmed");
   const share = pool.assignment.split.find((x) => x.vendorId === "demo-salon-a");
   const payment = submitManualUpiProof(api.store, admin, {
-    poolId, vendorId: "demo-salon-a", amount: share.feeShare, utr: "ATOMICUTR123456",
+    poolId, vendorId: "demo-salon-a", amount: share.feeShare, amountPaise: share.feeShare * 100, utr: "ATOMICUTR123456",
   }, env, submitAt);
   if (expired) payment.verificationDeadlineAt = new Date(Date.now() - 3600e3).toISOString();
   const adminUser = api.handle("POST", "/api/auth/register", {

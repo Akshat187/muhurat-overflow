@@ -235,6 +235,17 @@ export function createApi(options = {}) {
     throw forbidden("Only an admin or a participating salon can cancel or recover this pool");
   }
 
+  // PR10 forward-operation gate: in an explicit environment a real
+  // (non-demo) pool may only move forward (commit/accept/fee/payment/
+  // recover) when FEATURE_REAL_BOOKING + FEATURE_CITY_BOOKING +
+  // FEATURE_REAL_POOLING are all exactly "1". Safety exits (cancel,
+  // reject, artist-cancel, refunds) stay available while OFF.
+  function assertRealPoolingForward(poolId) {
+    const pool = store.pools.get(poolId);
+    if (!pool || isDemoPool(pool) || realPoolingEnabled(envOf())) return pool;
+    const e = new RuleError("REAL_POOLING_OFF",
+      "Real pooling is OFF in this environment; this forward pool operation was refused."); e.status = 403; throw e;
+  }
   function assertTravelAccess(actor, body, headers) {
     if (body?.poolId) {
       const pool = store.pools.get(body.poolId);
@@ -362,6 +373,7 @@ export function createApi(options = {}) {
       }
       if (path === "/api/payments/order") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
+        assertRealPoolingForward(body.poolId);
         return ok(201, { payment: createPaymentOrder(store, actor, body, envOf()), state: state(actor) });
       }
       if (path === "/api/payments/checkout-verify") {
@@ -378,10 +390,12 @@ export function createApi(options = {}) {
       }
       if (path === "/api/payments/manual-upi/submit") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
+        assertRealPoolingForward(body.poolId);
         return ok(201, { payment: submitManualUpiProof(store, actor, body, envOf()), state: state(actor) });
       }
       if (path === "/api/payments/manual-upi/artist-confirm") {
         requireUser(actor);
+        assertRealPoolingForward(store.payments.find((x) => x.id === body.paymentId)?.poolId);
         const payment = confirmManualUpiReceipt(store, actor, body);
         return ok(200, { payment: { ...payment, lifecycleState: derivePaymentState(payment) },
           state: state(actor) });
@@ -515,6 +529,7 @@ export function createApi(options = {}) {
       }
       if (path === "/api/pools/recover") {
         assertPoolControl(actor, body.poolId, normalizedHeaders);
+        assertRealPoolingForward(body.poolId);
         const pool = recoverPool(store, body.poolId, body._today, { allowWithPendingRefund: actor?.role === "admin" && body.allowWithPendingRefund === true });
         audit(store, actor, "pool_recovered", body.poolId, { status: pool.status });
         return ok(200, { pool: poolFor(pool, actor), state: state(actor) });
@@ -759,6 +774,7 @@ export function createApi(options = {}) {
       }
       if (path === "/api/commit-share") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
+        assertRealPoolingForward(body.poolId);
         const pool = commitShare(store, body.poolId, body.vendorId,
           { customerConsent: body.customerConsent === true });
         audit(store, actor, "share_committed", body.poolId, { vendorId: body.vendorId });
@@ -766,6 +782,7 @@ export function createApi(options = {}) {
       }
       if (path === "/api/pay-simulation") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
+        assertRealPoolingForward(body.poolId);
         const pool = payShareSimulation(store, body.poolId, body.vendorId);
         audit(store, actor, "payment_simulation", body.poolId, { vendorId: body.vendorId, simulation: true });
         return ok(200, poolFor(pool, actor));
@@ -780,6 +797,7 @@ export function createApi(options = {}) {
         const pool = store.pools.get(body.poolId);
         if (!body.vendorId && !(pool && isDemoPool(pool) && !actor)) requireRole(actor, ["admin"]);
         else if (body.vendorId) assertPoolSalon(actor, body.poolId, body.vendorId);
+        assertRealPoolingForward(body.poolId);
         const result = approveRevisedFee(store, body.poolId, body.vendorId || null,
           { adminId: actor?.role === "admin" && !body.vendorId ? actor.id : null });
         audit(store, actor, "revised_fee_approved", body.poolId, { vendorId: body.vendorId || null });
@@ -787,12 +805,14 @@ export function createApi(options = {}) {
       }
       if (path === "/api/admin/backup-fee/propose") {
         requireRole(actor, ["admin"]);
+        assertRealPoolingForward(body.poolId);
         const result = proposeBackupFee(store, body.poolId, body.amount, { adminId: actor.id });
         audit(store, actor, "backup_fee_proposed", body.poolId, { amount: Number(body.amount) });
         return ok(200, poolFor(result, actor));
       }
       if (path === "/api/accept" || path === "/api/reject") {
         assertArtistOwnership(actor, body.artistId, body.poolId);
+        if (path === "/api/accept") assertRealPoolingForward(body.poolId);
         const pool = respondAssignment(store, body.poolId, body.artistId, path === "/api/accept");
         audit(store, actor, path === "/api/accept" ? "artist_accepted" : "artist_rejected", body.poolId, { artistId: body.artistId, status: pool.status });
         for (const b of store.pools.get(body.poolId)?.bookings || []) { const owner = store.users.get(b.ownerUserId);

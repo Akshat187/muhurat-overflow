@@ -28,7 +28,7 @@ function confirmedPoolWithProof() {
   assert.equal(pool.status, "confirmed");
   const share = pool.assignment.split.find((x) => x.vendorId === "demo-salon-a");
   const payment = submitManualUpiProof(api.store, admin, {
-    poolId, vendorId: "demo-salon-a", amount: share.feeShare, utr: "STEP2UTR123456",
+    poolId, vendorId: "demo-salon-a", amount: share.feeShare, amountPaise: share.feeShare * 100, utr: "STEP2UTR123456",
   }, env, submitAt);
   assert.equal(payment.status, "manual_upi_pending_verification");
   return { api, pool, payment };
@@ -134,7 +134,7 @@ test("edge: late review expires all overdue proofs; gone pool closes proof", () 
   const { api, pool, payment } = confirmedPoolWithProof();
   const shareB = pool.assignment.split.find((x) => x.vendorId === "demo-salon-b");
   const other = submitManualUpiProof(api.store, admin, {
-    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, utr: "STEP2UTR654321",
+    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, amountPaise: shareB.feeShare * 100, utr: "STEP2UTR654321",
   }, env, submitAt);
   const after = new Date(new Date(payment.verificationDeadlineAt).getTime() + 3600e3);
   assert.throws(
@@ -163,7 +163,7 @@ test("refund lifecycle: gone pool closes all proofs, refund records completable,
   // Verified co-payment with a pending payout, plus a second pending proof.
   const shareB = pool.assignment.split.find((x) => x.vendorId === "demo-salon-b");
   const verified = submitManualUpiProof(api.store, admin, {
-    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, utr: "STEP2UTR111222",
+    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, amountPaise: shareB.feeShare * 100, utr: "STEP2UTR111222",
   }, env, submitAt);
   reviewManualUpiProof(api.store, admin, { paymentId: verified.id, decision: "verify" }, submitAt);
   assert.equal(verified.status, "paid_manual_upi");
@@ -171,7 +171,7 @@ test("refund lifecycle: gone pool closes all proofs, refund records completable,
     x.status === "pending_manual_payout").length, 1);
   const shareC = pool.assignment.split.find((x) => x.vendorId === "demo-salon-c");
   const otherPending = submitManualUpiProof(api.store, admin, {
-    poolId: pool.id, vendorId: "demo-salon-c", amount: shareC.feeShare, utr: "STEP2UTR333444",
+    poolId: pool.id, vendorId: "demo-salon-c", amount: shareC.feeShare, amountPaise: shareC.feeShare * 100, utr: "STEP2UTR333444",
   }, env, submitAt);
 
   pool.status = "cancelled";
@@ -228,7 +228,7 @@ test("refund lifecycle: non-terminal pool closes only overdue proofs, verified u
   const { api, pool, payment } = confirmedPoolWithProof();
   const shareB = pool.assignment.split.find((x) => x.vendorId === "demo-salon-b");
   const verified = submitManualUpiProof(api.store, admin, {
-    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, utr: "STEP2UTR555666",
+    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, amountPaise: shareB.feeShare * 100, utr: "STEP2UTR555666",
   }, env, submitAt);
   reviewManualUpiProof(api.store, admin, { paymentId: verified.id, decision: "verify" }, submitAt);
   pool.status = "assigned"; // backup artist pending, outcome not known yet
@@ -249,12 +249,12 @@ test("confirmed pool expiry: verified co-payment priority refund, audit exactly 
   const { api, pool, payment } = confirmedPoolWithProof();
   const shareB = pool.assignment.split.find((x) => x.vendorId === "demo-salon-b");
   const verified = submitManualUpiProof(api.store, admin, {
-    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, utr: "STEP2UTR777888",
+    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, amountPaise: shareB.feeShare * 100, utr: "STEP2UTR777888",
   }, env, submitAt);
   reviewManualUpiProof(api.store, admin, { paymentId: verified.id, decision: "verify" }, submitAt);
   const shareC = pool.assignment.split.find((x) => x.vendorId === "demo-salon-c");
   const otherPending = submitManualUpiProof(api.store, admin, {
-    poolId: pool.id, vendorId: "demo-salon-c", amount: shareC.feeShare, utr: "STEP2UTR999000",
+    poolId: pool.id, vendorId: "demo-salon-c", amount: shareC.feeShare, amountPaise: shareC.feeShare * 100, utr: "STEP2UTR999000",
   }, env, submitAt);
 
   const late = new Date(new Date(payment.verificationDeadlineAt).getTime() + 3600e3);
@@ -340,12 +340,12 @@ test("non-terminal pool: all overdue proofs close, verified untouched, idempoten
   const { api, pool, payment } = confirmedPoolWithProof();
   const shareB = pool.assignment.split.find((x) => x.vendorId === "demo-salon-b");
   const verified = submitManualUpiProof(api.store, admin, {
-    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, utr: "STEP2UTR121212",
+    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, amountPaise: shareB.feeShare * 100, utr: "STEP2UTR121212",
   }, env, submitAt);
   reviewManualUpiProof(api.store, admin, { paymentId: verified.id, decision: "verify" }, submitAt);
   const shareC = pool.assignment.split.find((x) => x.vendorId === "demo-salon-c");
   const otherPending = submitManualUpiProof(api.store, admin, {
-    poolId: pool.id, vendorId: "demo-salon-c", amount: shareC.feeShare, utr: "STEP2UTR343434",
+    poolId: pool.id, vendorId: "demo-salon-c", amount: shareC.feeShare, amountPaise: shareC.feeShare * 100, utr: "STEP2UTR343434",
   }, env, submitAt);
   pool.status = "assigned"; // backup artist pending
   const late = new Date(new Date(payment.verificationDeadlineAt).getTime() + 3600e3);
@@ -382,7 +382,7 @@ test("API review: client cannot override server time, deadline, status or amount
     paymentId: payment.id, decision: "verify",
     now: new Date(Date.now() - 86400e3).toISOString(),
     verificationDeadlineAt: new Date(Date.now() + 86400e3).toISOString(),
-    status: "paid_manual_upi", amount: 1, seatStatus: "verified",
+    status: "paid_manual_upi", amount: 1, amountPaise: 1 * 100, seatStatus: "verified",
   }, { authorization: `Bearer ${adminUser.token}` });
   assert.equal(res.status, 409);
   assert.equal(res.body.error, "VERIFICATION_DEADLINE_PASSED");
@@ -405,7 +405,7 @@ test("regression: partial refund already processed is not re-pended at full amou
       { id: "refund-pay-partial-part1", paymentId: "pay-partial", poolId: "pool-x",
         vendorId: "salon-a", amount: 600, status: "processed" },
       { id: "refund-pay-full", paymentId: "pay-full", poolId: "pool-x",
-        vendorId: "salon-b", amount: 1500, status: "refunded_manual" },
+        vendorId: "salon-b", amount: 1500, amountPaise: 1500 * 100, status: "refunded_manual" },
     ],
     payouts: [],
   };
@@ -557,7 +557,7 @@ test("concurrency: two late reviews of two overdue proofs expire pool once", asy
   const { api, pool, payment } = confirmedPoolWithProof();
   const shareB = pool.assignment.split.find((x) => x.vendorId === "demo-salon-b");
   const other = submitManualUpiProof(api.store, admin, {
-    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, utr: "STEP2UTR202020",
+    poolId: pool.id, vendorId: "demo-salon-b", amount: shareB.feeShare, amountPaise: shareB.feeShare * 100, utr: "STEP2UTR202020",
   }, env, submitAt);
   const late = new Date(new Date(payment.verificationDeadlineAt).getTime() + 3600e3);
   const results = await race(

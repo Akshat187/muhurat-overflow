@@ -33,22 +33,30 @@ export function addPoolNotice(store, pool, type, message, now = new Date()) {
   pool.notices ||= [];
   const notice = { id: `${pool.id}:${type}:${pool.notices.length + 1}`, type, message,
     at: now.toISOString(), poolId: pool.id, channel: "in_app" };
-  if (!pool.notices.some((x) => x.type === type && x.message === message)) pool.notices.push(notice);
+  let changed = false;
+  if (!pool.notices.some((x) => x.type === type && x.message === message)) { pool.notices.push(notice); changed = true; }
   // Real salon owners also get an in-app notification record. This is not
   // WhatsApp/SMS and needs no opt-in because it stays inside their account.
   store.notifications ||= [];
   for (const booking of pool.bookings || []) {
     if (!booking.ownerUserId) continue;
     const id = `inapp-${pool.id}-${type}-${booking.ownerUserId}`;
-    if (!store.notifications.some((x) => x.id === id))
+    if (!store.notifications.some((x) => x.id === id)) {
+      changed = true;
       store.notifications.push({ id, userId: booking.ownerUserId, role: "salon",
         channel: "in_app", template: type, message, target: pool.id,
         status: "in_app_unread", attempts: 0, maxAttempts: 0,
         createdAt: now.toISOString(), sentAt: null });
+    }
   }
+  if (changed) touchPool(pool);
   return notice;
 }
 export function markPaymentsRefundPending(store, pool, reason, now = new Date()) {
+  const before = JSON.stringify([pool.assignment?.payments || [],
+    (store.payments || []).filter((x) => x.poolId === pool.id),
+    (store.refunds || []).filter((x) => x.poolId === pool.id),
+    (store.payouts || []).filter((x) => x.poolId === pool.id)]);
   const at = now.toISOString();
   const refundPaymentIds = new Set();
   for (const payment of pool.assignment?.payments || []) {
@@ -145,9 +153,13 @@ export function markPaymentsRefundPending(store, pool, reason, now = new Date())
       payout.blockedReason = reason;
     }
   }
+  const after = JSON.stringify([pool.assignment?.payments || [],
+    (store.payments || []).filter((x) => x.poolId === pool.id),
+    (store.refunds || []).filter((x) => x.poolId === pool.id),
+    (store.payouts || []).filter((x) => x.poolId === pool.id)]);
+  if (after !== before) touchPool(pool);
 }
 export function markPoolUnfilled(store, pool, reason, now = new Date()) {
-  const wasUnfilled = pool.status === "unfilled";
   const routeFrom = deriveRouteState(pool);
   const previous = pool.assignment || {};
   pool.status = "unfilled";
@@ -166,10 +178,10 @@ export function markPoolUnfilled(store, pool, reason, now = new Date()) {
     unfilledReason: reason, unfilledAt: now.toISOString() };
   stampRouteState(pool, "unfilled", { from: routeFrom, reason, now });
   stampPoolBookings(pool, "cancelled", { reason, now });
-  if (!wasUnfilled) touchPool(pool);
   markPaymentsRefundPending(store, pool, reason, now);
   addPoolNotice(store, pool, "pool_unfilled",
     "No artist could take this pool. The pool is unfilled/released, not confirmed. Any submitted payment is refund-pending; arrange customer cover or join another pool.", now);
+  touchPool(pool);
   pushTrace(store, "pool_unfilled", { pool: pool.id, reason });
   return pool.assignment;
 }
@@ -865,6 +877,7 @@ export function cancelPool(store, poolId, options = {}) {
   markPaymentsRefundPending(store, pool, reason, now);
   addPoolNotice(store, pool, "pool_cancelled",
     `This pool was cancelled (${reason}). Policy: ${feePolicy}. Any verified payment is refund-pending (manual UPI refund with UTR to original payer); linked payouts are blocked.`, now);
+  touchPool(pool);
   pushTrace(store, "pool_cancelled", { pool: poolId, feePolicy, previousStatus: pool.previousStatus });
   return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
 }
@@ -1037,13 +1050,13 @@ export function artistCancelAssignment(store, poolId, artistId, { reason = "arti
   if (backup) {
     stampPoolBookings(pool, "held", { reason: cleanReason, now });
     assignArtist(store, pool, a);
-    touchPool(pool);
     pool.assignment.cancelledBy = a.cancelledBy;
     pushTrace(store, "backup_reassigned", { pool: poolId, artist: backup.id });
     if (pool.assignment.feeApprovalRequired)
       pushTrace(store, "fee_approval_required", { pool: poolId, artist: backup.id });
     addPoolNotice(store, pool, "artist_cancelled_backup_invited",
       `The assigned artist cancelled (${cleanReason}). Backup artist ${backup.name} has been invited — not confirmed until accepted${pool.assignment.feeApprovalRequired ? " and revised fee is approved" : ""}.`, now);
+    touchPool(pool);
   } else {
     markPoolUnfilled(store, pool, "artist_cancelled_no_backup", now);
   }
@@ -1281,6 +1294,7 @@ export function payShareSimulation(store, poolId, vendorId) {
   pool.ledger = pool.ledger || [];
   pool.ledger.push({ id: `sim-${pool.ledger.length + 1}`, type: "payment_simulation", simulation: true,
     vendorId, vendor: payment.vendor, amount: payment.amount, status: "PAID_SIMULATION", at: payment.paidAt });
+  touchPool(pool);
   pushTrace(store, "payment_simulation_paid", { pool: poolId, vendor: vendorId });
   return publicPool(pool, CATEGORIES[pool.category], INTERNAL_VIEWER);
 }
@@ -1358,6 +1372,7 @@ export function runScheduledJobs(store, now = new Date()) {
         addPoolNotice(store, pool, "verified_payments_priority_refund",
           `${affectedVerifiedPaymentIds.length} already-verified salon payment(s) require priority manual refund to the original payer; payouts are blocked.`, now);
       }
+      touchPool(pool);
       const job = { type: "manual_upi_verification_expired", pool: pool.id, at: now.toISOString(),
         payments: expiredPayments.map((x) => x.id),
         affectedVerifiedPaymentIds };
@@ -1387,13 +1402,13 @@ export function runScheduledJobs(store, now = new Date()) {
       const backup = eligibleArtists(store, pool, a.rejectedBy)[0];
       if (backup) {
         assignArtist(store, pool, a);
-        touchPool(pool);
         pool.assignment.timedOutBy = a.timedOutBy;
         pushTrace(store, "backup_reassigned", { pool: pool.id, artist: backup.id });
         if (pool.assignment.feeApprovalRequired)
           pushTrace(store, "fee_approval_required", { pool: pool.id, artist: backup.id });
         addPoolNotice(store, pool, "artist_invite_timeout",
           "The invited artist did not respond in time, so the next backup artist was invited. The pool is not confirmed until an artist accepts.", now);
+        touchPool(pool);
         jobs.push({ type: "artist_invite_timeout_backup", pool: pool.id,
           artist: timedOutArtist, backup: backup.id, at: now.toISOString() });
       } else {
@@ -1406,6 +1421,7 @@ export function runScheduledJobs(store, now = new Date()) {
 
     if ((pool.status === "assigned" || pool.status === "confirmed") && now >= reminderAt && !pool.reminderSentAt) {
       pool.reminderSentAt = now.toISOString();
+      touchPool(pool);
       const job = { type: "route_reminder_24h", pool: pool.id, artist: pool.assignment?.artist?.id || null, at: now.toISOString() };
       jobs.push(job); pushTrace(store, job.type, { pool: job.pool, ...(job.artist ? { artist: job.artist } : {}) });
     }
