@@ -55,6 +55,7 @@ export function ensureCityPricingStore(store) {
   store.quotes = Array.isArray(store.quotes) ? store.quotes : [];
   store.commissionLedger = Array.isArray(store.commissionLedger) ? store.commissionLedger : [];
   store.foundingEntitlements = Array.isArray(store.foundingEntitlements) ? store.foundingEntitlements : [];
+  store.completedBookings = Array.isArray(store.completedBookings) ? store.completedBookings : [];
   return store;
 }
 
@@ -293,47 +294,144 @@ export function assignFounding(store, body = {}, env, RuleError, now = new Date(
   return { entitlement, duplicate: false };
 }
 
+// Founding window is half-open: assignedAt <= completedAt < expiresAt.
+// Usage is derived from the ledger (authoritative), never trusted from the
+// mutable counter, so a tampered/reset counter cannot mint extra free slots.
+const foundingUsedFromLedger = (store, entitlementId) => store.commissionLedger
+  .filter((x) => x.kind === "commission" && x.foundingApplied && x.foundingEntitlementId === entitlementId).length;
 const foundingActive = (store, artistVendorId, at) => {
   const e = store.foundingEntitlements.find((x) => x.artistVendorId === artistVendorId);
   if (!e || e.status !== "active") return null;
-  if (e.freeBookingsUsed >= e.freeBookingsTotal) return null;
-  if (Date.parse(e.expiresAt) <= at.getTime()) return null;
+  const assignedAt = Date.parse(e.assignedAt), expiresAt = Date.parse(e.expiresAt);
+  if (!Number.isFinite(assignedAt) || !Number.isFinite(expiresAt)) return null;
+  if (!(assignedAt <= at.getTime() && at.getTime() < expiresAt)) return null;
+  if (foundingUsedFromLedger(store, e.id) >= (e.freeBookingsTotal ?? FOUNDING_FREE_BOOKINGS)) return null;
   return e;
 };
 
-// Record commission for one completed booking. Amounts derive only from
-// the accepted quote snapshot; bookingRef is the idempotency key, so a
-// retry returns the same entry and never double-charges or double-counts
-// a founding free booking.
+// Authoritative completed booking: a pre-existing server-side record only.
+// The commission request can never create one — an invented bookingRef,
+// caller-supplied completedAt, or a merely accepted quote is not a booking.
+// Sources: store.completedBookings / store.bookings (booking lifecycle,
+// PR11) and completed pools with an assigned artist.
+function findAuthoritativeBooking(store, bookingRef) {
+  const rows = [...(store.completedBookings || []),
+    ...(Array.isArray(store.bookings) ? store.bookings : store.bookings instanceof Map ? [...store.bookings.values()] : [])];
+  for (const b of rows) {
+    const id = clean(b?.id || b?.bookingId || b?.bookingRef, 120);
+    if (id && id === bookingRef) return { id, status: clean(b.status, 40).toLowerCase(),
+      quoteId: clean(b.quoteId, 80) || null,
+      artistVendorId: clean(b.artistVendorId || b.artistId, 80) || null,
+      completedAt: b.completedAt || null, cityId: b.cityId ? cityIdOf(b.cityId) : null,
+      guests: Number.isInteger(b.guests) ? b.guests : Number.isInteger(b.guestCount) ? b.guestCount : null,
+      demo: !!b.demo };
+  }
+  for (const pool of store.pools?.values?.() || []) {
+    if (pool.id === bookingRef) return { id: pool.id, status: clean(pool.status, 40).toLowerCase(),
+      quoteId: clean(pool.quoteId || pool.assignment?.quoteId, 80) || null,
+      artistVendorId: clean(pool.assignment?.artist?.id, 80) || null,
+      completedAt: pool.completedAt || pool.assignment?.completedAt || null,
+      cityId: pool.cityId ? cityIdOf(pool.cityId) : null,
+      guests: (pool.bookings || []).reduce((n, b) => n + (b.count || 0), 0) || null,
+      demo: (pool.bookings || []).length > 0 && pool.bookings.every((b) => b.demo) };
+    for (const b of pool.bookings || []) {
+      const id = clean(b.bookingId || b.id, 120);
+      if (id && id === bookingRef) return { id, status: clean(b.status || pool.status, 40).toLowerCase(),
+        quoteId: clean(b.quoteId || pool.quoteId, 80) || null,
+        artistVendorId: clean(b.artistVendorId || pool.assignment?.artist?.id, 80) || null,
+        completedAt: b.completedAt || pool.completedAt || null,
+        cityId: pool.cityId ? cityIdOf(pool.cityId) : null,
+        guests: Number.isInteger(b.count) ? b.count : null, demo: !!b.demo };
+    }
+  }
+  return null;
+}
+
+// Record commission for one authoritative completed booking. Booking,
+// quote, artist, guests, city and completedAt must all match server-side
+// records; amounts derive only from the accepted quote snapshot. One
+// commission per booking and one booking per quote: an exact retry returns
+// the same entry, any different pairing is a conflict. Founding claim +
+// ledger append happen in one synchronous critical section (Lambda saves
+// the snapshot with a conditional write), so free slots cannot double-spend.
 export function recordCommission(store, body = {}, env, RuleError, now = new Date()) {
   ensureCityPricingStore(store);
   if (!featureEnabled(env, "commission"))
     throw err(RuleError, "COMMISSION_OFF", "Commission is OFF; no ledger entry created", 403);
-  const bookingRef = clean(body.bookingRef, 120);
+  const bookingRef = clean(body.bookingRef || body.bookingId, 120);
   if (!bookingRef) throw err(RuleError, "BAD_BOOKING_REF", "bookingRef required");
+  const requestedQuoteId = clean(body.quoteId, 80) || null;
   const existing = store.commissionLedger.find((x) => x.kind === "commission" && x.bookingRef === bookingRef);
-  if (existing) return { entry: existing, duplicate: true };
-  const quote = store.quotes.find((q) => q.id === clean(body.quoteId, 80));
+  if (existing) {
+    if (requestedQuoteId && requestedQuoteId !== existing.quoteId)
+      throw err(RuleError, "COMMISSION_BOOKING_CONFLICT", "This booking already has commission from a different quote", 409);
+    return { entry: existing, duplicate: true };
+  }
+  const booking = findAuthoritativeBooking(store, bookingRef);
+  if (!booking)
+    throw err(RuleError, "BOOKING_NOT_FOUND", "No authoritative booking record exists for this bookingRef; commission cannot be recorded for an invented reference", 404);
+  if (booking.demo || booking.status !== "completed")
+    throw err(RuleError, "BOOKING_NOT_COMPLETED", "Commission needs a completed, non-demo booking", 422);
+  if (!booking.quoteId)
+    throw err(RuleError, "BOOKING_QUOTE_MISSING", "Completed booking has no linked quote snapshot", 422);
+  if (requestedQuoteId && requestedQuoteId !== booking.quoteId)
+    throw err(RuleError, "QUOTE_BOOKING_MISMATCH", "Quote does not match the completed booking", 422);
+  const quote = store.quotes.find((q) => q.id === booking.quoteId);
   if (!quote || quote.status !== "accepted")
-    throw err(RuleError, "QUOTE_NOT_ACCEPTED", "Commission needs an accepted quote snapshot", 422);
+    throw err(RuleError, "QUOTE_NOT_ACCEPTED", "Commission needs the booking's accepted quote snapshot", 422);
+  if (store.commissionLedger.some((x) => x.kind === "commission" && x.quoteId === quote.id))
+    throw err(RuleError, "QUOTE_ALREADY_USED", "This quote already funded commission for another booking; quotes cannot be reused", 409);
+  if (!booking.artistVendorId || booking.artistVendorId !== quote.artistVendorId)
+    throw err(RuleError, "QUOTE_ARTIST_MISMATCH", "Booking artist does not match the quote artist", 422);
+  if (booking.cityId && booking.cityId !== quote.cityId)
+    throw err(RuleError, "QUOTE_CITY_MISMATCH", "Booking city does not match the quote city", 422);
+  if (booking.guests !== null && booking.guests !== quote.guests)
+    throw err(RuleError, "QUOTE_GUESTS_MISMATCH", "Booking guest count does not match the quote", 422);
+  const completedMs = Date.parse(booking.completedAt || "");
+  if (!Number.isFinite(completedMs))
+    throw err(RuleError, "BOOKING_COMPLETED_AT_MISSING", "Completed booking has no valid server completedAt", 422);
+  if (body.completedAt && Date.parse(body.completedAt) !== completedMs)
+    throw err(RuleError, "COMPLETED_AT_MISMATCH", "completedAt is taken from the booking record, not the request", 422);
+  const completedAt = new Date(completedMs);
+  if (completedMs > now.getTime())
+    throw err(RuleError, "BOOKING_COMPLETED_IN_FUTURE", "Booking completion time is in the future", 422);
+  if (quote.acceptedAt && Date.parse(quote.acceptedAt) > completedMs)
+    throw err(RuleError, "QUOTE_ACCEPTED_AFTER_COMPLETION", "Quote was accepted after booking completion", 422);
   const vendor = store.vendors.get(quote.artistVendorId);
-  if (!vendor || vendor.commissionTerms?.version !== COMMISSION_TERMS_VERSION)
-    throw err(RuleError, "COMMISSION_TERMS_REQUIRED", "Artist has not accepted commission terms", 422);
-  const completedAt = body.completedAt && !Number.isNaN(Date.parse(body.completedAt))
-    ? new Date(body.completedAt) : now;
+  if (!vendor || vendor.demo || vendor.commissionTerms?.version !== COMMISSION_TERMS_VERSION ||
+      !vendor.commissionTerms?.acceptedAt || Date.parse(vendor.commissionTerms.acceptedAt) > completedMs)
+    throw err(RuleError, "COMMISSION_TERMS_REQUIRED", "Artist had not accepted commission terms before completion", 422);
+  // Atomic founding claim: eligibility re-check, counter sync and ledger
+  // append with no await/yield between them; roll back on any failure.
   const entitlement = featureEnabled(env, "foundingOffer")
     ? foundingActive(store, vendor.id, completedAt) : null;
   const rateBps = entitlement ? 0 : COMMISSION_RATE_BPS;
   const serviceSubtotalPaise = quote.serviceSubtotalPaise;
   const commissionPaise = bpsOf(serviceSubtotalPaise, rateBps);
-  const entry = { id: randomUUID(), kind: "commission", bookingRef, quoteId: quote.id,
+  const entry = { id: randomUUID(), kind: "commission", bookingRef, bookingId: booking.id, quoteId: quote.id,
     artistVendorId: vendor.id, cityId: quote.cityId, currency: "INR",
     serviceSubtotalPaise, excludedPaise: quote.addonsPaise + quote.travelPaise + quote.taxPaise,
     rateBps, commissionPaise, artistNetServicePaise: serviceSubtotalPaise - commissionPaise,
     foundingApplied: !!entitlement, foundingEntitlementId: entitlement?.id || null,
     status: "accrued", completedAt: completedAt.toISOString(), createdAt: now.toISOString() };
-  if (entitlement) entitlement.freeBookingsUsed += 1;
-  store.commissionLedger.push(entry);
+  const priorUsed = entitlement?.freeBookingsUsed;
+  try {
+    if (entitlement) {
+      const used = foundingUsedFromLedger(store, entitlement.id);
+      if (used >= (entitlement.freeBookingsTotal ?? FOUNDING_FREE_BOOKINGS))
+        throw err(RuleError, "FOUNDING_EXHAUSTED", "Founding free bookings are exhausted", 422);
+      entitlement.freeBookingsUsed = used + 1;
+      entitlement.version = (entitlement.version || 0) + 1;
+    }
+    store.commissionLedger.push(entry);
+    quote.commissionEntryId = entry.id;
+    quote.commissionBookingRef = bookingRef;
+  } catch (e) {
+    if (entitlement) entitlement.freeBookingsUsed = priorUsed;
+    const i = store.commissionLedger.indexOf(entry);
+    if (i >= 0) store.commissionLedger.splice(i, 1);
+    throw e;
+  }
   return { entry, duplicate: false };
 }
 

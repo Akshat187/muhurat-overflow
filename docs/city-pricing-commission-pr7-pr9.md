@@ -44,5 +44,5 @@ commission or collecting money.
 - Ledger/entitlements visible to admin and the owning artist only.
 
 Persistence: snapshot fields + entity-store rows
-(ENQUIRY/QUOTE/COMMISSION_LEDGER/FOUNDING_ENTITLEMENT); demo seed/reset
+(ENQUIRY/QUOTE/COMMISSION_LEDGER/FOUNDING_ENTITLEMENT/COMPLETED_BOOKING); demo seed/reset
 preserve them. Rollback: revert PR; no migration/provider/cloud change.

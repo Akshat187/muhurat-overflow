@@ -43,7 +43,7 @@ export function createApi(options = {}) {
   function seed() {
     const prior = store ? ensureAuthStore(store) : null;
     const users = prior?.users, sessions = prior?.sessions, challenges = prior?.mfaChallenges, auditLog = prior?.audit, userSeq = prior?.userSeq, evidence = prior?.verificationEvidence;
-    const prod = prior ? { enquiries: prior.enquiries, quotes: prior.quotes, commissionLedger: prior.commissionLedger, foundingEntitlements: prior.foundingEntitlements, rateLimits: prior.rateLimits, otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
+    const prod = prior ? { enquiries: prior.enquiries, quotes: prior.quotes, commissionLedger: prior.commissionLedger, foundingEntitlements: prior.foundingEntitlements, completedBookings: prior.completedBookings, rateLimits: prior.rateLimits, otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
     store = seedDemoVendors(createStore());
     if (users) { store.users = users; store.sessions = sessions; store.mfaChallenges = challenges || new Map(); store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod); }
     const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", pricePer: 5000 };
@@ -517,7 +517,7 @@ export function createApi(options = {}) {
         if (!normalizedHeaders["x-demo-session"] || actor) requireRole(actor, ["admin"]);
         if (path === "/api/seed") seed();
         else {
-          const users = store.users, sessions = store.sessions, challenges = store.mfaChallenges, auditLog = store.audit, userSeq = store.userSeq, evidence = store.verificationEvidence, prod = { enquiries: store.enquiries, quotes: store.quotes, commissionLedger: store.commissionLedger, foundingEntitlements: store.foundingEntitlements, otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
+          const users = store.users, sessions = store.sessions, challenges = store.mfaChallenges, auditLog = store.audit, userSeq = store.userSeq, evidence = store.verificationEvidence, prod = { enquiries: store.enquiries, quotes: store.quotes, commissionLedger: store.commissionLedger, foundingEntitlements: store.foundingEntitlements, completedBookings: store.completedBookings, otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
           store = seedDemoVendors(createStore());
           store.users = users; store.sessions = sessions; store.mfaChallenges = challenges || new Map(); store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod);
         }

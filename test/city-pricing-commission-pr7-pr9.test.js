@@ -157,9 +157,14 @@ test("PR9 commission OFF by default; founding 0% x3 then 10%, idempotent, adjust
     assert.equal(a.status, 200, JSON.stringify(a.body));
     return q.body.quote.id;
   };
+  const complete = (bookingRef, quoteId, completedAt = new Date()) => {
+    api.store.completedBookings.push({ id: bookingRef, status: "completed", quoteId,
+      artistVendorId: vid, cityId: "hyderabad", guests: 4, completedAt: completedAt.toISOString() });
+    return quoteId;
+  };
   for (let i = 1; i <= 3; i++) {
     const r = api.handle("POST", "/api/admin/commission/record",
-      { bookingRef: `booking-${i}`, quoteId: mkQuote(), serviceSubtotalPaise: 1, rateBps: 1000 },
+      { bookingRef: `booking-${i}`, quoteId: complete(`booking-${i}`, mkQuote()), serviceSubtotalPaise: 1, rateBps: 1000 },
       auth(admin.token));
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.entry.rateBps, 0);
@@ -168,14 +173,15 @@ test("PR9 commission OFF by default; founding 0% x3 then 10%, idempotent, adjust
     assert.equal(r.body.entry.excludedPaise, 80000); // addons+travel excluded
   }
   assert.equal(api.store.foundingEntitlements[0].freeBookingsUsed, 3);
+  const fourthQuote = complete("booking-4", mkQuote());
   const fourth = api.handle("POST", "/api/admin/commission/record",
-    { bookingRef: "booking-4", quoteId: mkQuote() }, auth(admin.token));
+    { bookingRef: "booking-4", quoteId: fourthQuote }, auth(admin.token));
   assert.equal(fourth.body.entry.rateBps, 1000);
   assert.equal(fourth.body.entry.commissionPaise, 60000);
   assert.equal(fourth.body.entry.artistNetServicePaise, 540000);
   // Idempotent retry: same bookingRef, no double entry / founding count.
   const retry = api.handle("POST", "/api/admin/commission/record",
-    { bookingRef: "booking-4", quoteId: mkQuote() }, auth(admin.token));
+    { bookingRef: "booking-4", quoteId: fourthQuote }, auth(admin.token));
   assert.equal(retry.body.duplicate, true);
   assert.equal(api.store.commissionLedger.filter((x) => x.kind === "commission").length, 4);
   // Partial refund adjustment reduces commission proportionally, capped.
@@ -208,19 +214,92 @@ test("PR9 founding: 10-slot cap, Hyderabad/verified/terms eligibility", () => {
   assert.equal(full.status, 422); assert.equal(full.body.error, "FOUNDING_FULL");
 });
 
+test("PR9 commission: authoritative completed booking only, quote match, no reuse, founding window/atomic", () => {
+  const api = createApi({ env: ON });
+  const admin = register(api, "admin", "admin9b@test.in", "9811111131");
+  const { vid } = pricedArtist(api, admin, "artist9b@test.in", "9811111132");
+  const salon = register(api, "salon", "salon9b@test.in", "9811111133");
+  assert.equal(api.handle("POST", "/api/admin/founding/assign", { artistVendorId: vid }, auth(admin.token)).status, 201);
+  const ent = api.store.foundingEntitlements[0];
+  const vendor = api.store.vendors.get(vid);
+  const now = Date.now();
+  vendor.commissionTerms.acceptedAt = new Date(now - 100 * 86400e3).toISOString();
+  const mkQuote = () => {
+    const q = api.handle("POST", "/api/quotes",
+      { artistVendorId: vid, guests: 4, date: "2027-02-14", city: "Hyderabad" }, auth(salon.token));
+    assert.equal(api.handle("POST", "/api/quotes/accept", { quoteId: q.body.quote.id }, auth(salon.token)).status, 200);
+    api.store.quotes.find((x) => x.id === q.body.quote.id).acceptedAt = new Date(now - 100 * 86400e3).toISOString();
+    return q.body.quote.id;
+  };
+  const book = (id, quoteId, over = {}) => api.store.completedBookings.push(
+    { id, status: "completed", quoteId, artistVendorId: vid, cityId: "hyderabad", guests: 4,
+      completedAt: new Date(now - 3600e3).toISOString(), ...over });
+  const record = (bookingRef, quoteId, over = {}) => api.handle("POST", "/api/admin/commission/record",
+    { bookingRef, quoteId, ...over }, auth(admin.token));
+  // Invented reference / accepted quote alone is not a booking.
+  let q = mkQuote();
+  let r = record("invented-1", q);
+  assert.equal(r.status, 404); assert.equal(r.body.error, "BOOKING_NOT_FOUND");
+  // Not completed, cancelled, demo.
+  for (const [id, over] of [["b-held", { status: "confirmed" }], ["b-cancelled", { status: "cancelled" }], ["b-demo", { demo: true }]]) {
+    book(id, mkQuote(), over); r = record(id, api.store.completedBookings.at(-1).quoteId);
+    assert.equal(r.status, 422, id); assert.equal(r.body.error, "BOOKING_NOT_COMPLETED");
+  }
+  // Quote / artist / guests / city mismatch, caller completedAt, future.
+  q = mkQuote(); book("b-mismatch", q);
+  r = record("b-mismatch", mkQuote()); assert.equal(r.body.error, "QUOTE_BOOKING_MISMATCH");
+  r = record("b-mismatch", q, { completedAt: new Date(now).toISOString() }); assert.equal(r.body.error, "COMPLETED_AT_MISMATCH");
+  let q2 = mkQuote(); book("b-artist", q2, { artistVendorId: "someone-else" });
+  assert.equal(record("b-artist", q2).body.error, "QUOTE_ARTIST_MISMATCH");
+  q2 = mkQuote(); book("b-guests", q2, { guests: 2 });
+  assert.equal(record("b-guests", q2).body.error, "QUOTE_GUESTS_MISMATCH");
+  q2 = mkQuote(); book("b-city", q2, { cityId: "pune" });
+  assert.equal(record("b-city", q2).body.error, "QUOTE_CITY_MISMATCH");
+  q2 = mkQuote(); book("b-future", q2, { completedAt: new Date(now + 86400e3).toISOString() });
+  assert.equal(record("b-future", q2).body.error, "BOOKING_COMPLETED_IN_FUTURE");
+  assert.equal(api.store.commissionLedger.length, 0);
+  // Founding window assignedAt <= completedAt < expiresAt.
+  const assigned = now - 10 * 86400e3;
+  ent.assignedAt = new Date(assigned).toISOString();
+  ent.expiresAt = new Date(now + 80 * 86400e3).toISOString();
+  const at = (id, ms) => { const qq = mkQuote(); book(id, qq, { completedAt: new Date(ms).toISOString() }); return record(id, qq); };
+  assert.equal(at("b-before-founding", assigned - 1).body.entry.rateBps, 1000); // before assignment: no retroactive free
+  assert.equal(at("b-at-assigned", assigned).body.entry.rateBps, 0); // inclusive start
+  ent.expiresAt = new Date(now - 86400e3).toISOString();
+  assert.equal(at("b-at-expiry", now - 86400e3).body.entry.rateBps, 1000); // exclusive end
+  assert.equal(at("b-before-expiry", now - 86400e3 - 1).body.entry.rateBps, 0);
+  // Atomic/derived usage: tampering counter cannot mint more free bookings.
+  ent.expiresAt = new Date(now + 80 * 86400e3).toISOString();
+  ent.freeBookingsUsed = 0;
+  assert.equal(at("b-third-free", now - 3600e3).body.entry.rateBps, 0);
+  assert.equal(ent.freeBookingsUsed, 3);
+  ent.freeBookingsUsed = 0;
+  assert.equal(at("b-fourth", now - 3600e3).body.entry.rateBps, 1000);
+  // One per booking, quote never reused, conflicting pairing refused.
+  const usedQuote = api.store.commissionLedger.find((x) => x.bookingRef === "b-fourth").quoteId;
+  book("b-reuse", usedQuote);
+  r = record("b-reuse", usedQuote); assert.equal(r.status, 409); assert.equal(r.body.error, "QUOTE_ALREADY_USED");
+  r = record("b-fourth", mkQuote()); assert.equal(r.status, 409); assert.equal(r.body.error, "COMMISSION_BOOKING_CONFLICT");
+  r = record("b-fourth", usedQuote); assert.equal(r.body.duplicate, true);
+  assert.equal(api.store.commissionLedger.filter((x) => x.foundingApplied).length, 3);
+});
+
 test("PR7-9 persistence: snapshot + entity round-trip, lambda scope/mutating", () => {
   const api = createApi({ env: ON });
   const admin = register(api, "admin", "adminp@test.in", "9811111127");
   const { vid } = pricedArtist(api, admin, "artistp@test.in", "9811111128");
   api.handle("POST", "/api/enquiries", { city: "Kochi", email: "e@test.in", consent: true });
   api.handle("POST", "/api/admin/founding/assign", { artistVendorId: vid }, auth(admin.token));
+  api.store.completedBookings.push({ id: "done-1", status: "completed", quoteId: "q1", artistVendorId: vid, completedAt: new Date().toISOString() });
   const restored = restoreStore(serializeStore(api.store));
   assert.equal(restored.enquiries.length, 1);
   assert.equal(restored.foundingEntitlements.length, 1);
+  assert.equal(restored.completedBookings.length, 1);
   const { items } = storeToEntityItems(api.store, { scope: "production" });
   const entityStore = entityItemsToStore(items);
   assert.equal(entityStore.enquiries.length, 1);
   assert.equal(entityStore.foundingEntitlements.length, 1);
+  assert.equal(entityStore.completedBookings.length, 1);
   assert.equal(entityStore.vendors.get(vid).pricing.perGuestPricePaise, 150000);
   for (const p of ["/api/enquiries", "/api/city-waitlist", "/api/quotes", "/api/quotes/accept",
       "/api/profile/pricing", "/api/admin/commission/record", "/api/admin/founding/assign"])
