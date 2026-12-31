@@ -122,7 +122,7 @@ test("API boundary: public artist listing only with server evidence", async () =
   const mkArtist = (id, extra = {}) => ({ id, shopName: `Artist ${id}`, ownerName: "Owner", area: "Madhapur",
     type: "artist", workType: "party-makeup", dayRate: 6000, proofLink: "https://instagram.com/x",
     status: "approved", demo: false, ownerUserId: `u-${id}`, phone: "9811111111",
-    appliedAt: "2026-11-30T00:00:00Z", listingConsent: true, listingConsentAt: "2026-12-01T00:00:00Z", listingConsentVersion: "listing-consent-v1", verification: { state: "approved_for_listing", termsAcceptedAt: "2026-12-01T00:00:00Z", termsVersion: "vendor-terms-v1", history: [] }, ...extra });
+    appliedAt: "2026-11-30T00:00:00Z", listingConsent: true, listingConsentAt: "2026-12-01T00:00:00Z", listingConsentVersion: "listing-consent-v1", verification: { state: "approved_for_listing", identityVerifiedAt: "2026-12-01T00:00:00Z", identityMethod: "video call", identityEvidenceRef: "identity-check-1", proofVerifiedAt: "2026-12-01T00:00:00Z", proofEvidenceRef: "https://instagram.com/x", termsAcceptedAt: "2026-12-01T00:00:00Z", termsVersion: "vendor-terms-v1", decidedBy: "admin-1", decidedAt: "2026-12-01T00:00:00Z", history: [{action:"verify_identity",actorRole:"admin"},{action:"verify_proof",actorRole:"admin"},{action:"approve_listing",actorRole:"admin"}] }, ...extra });
   const api = createApi({ env: { MUHURAT_ENV: "production", NODE_ENV: "production" }, now: "2027-01-01T00:00:00Z" });
   const now = "2026-12-20T00:00:00Z";
   // Forged: caller/vendor fields only, no server evidence/audit.
@@ -175,7 +175,8 @@ test("API boundary: admin approval writes server evidence, then public", async (
   let state = await api.handle("GET", "/api/state", {}, {});
   assert.ok(!state.body.artists.some((a) => a.vendorId === vendorId), "pending hidden");
   assert.equal((await api.handle("POST", `/api/vendors/${vendorId}/terms/accept`, { accept: true }, { authorization: `Bearer ${artist.token}` })).status, 200);
-  const approved = await api.handle("POST", `/api/vendors/${vendorId}/approve`, {},
+  const approved = await api.handle("POST", `/api/vendors/${vendorId}/approve`,
+    { identityMethod: "video call", identityEvidenceRef: "identity-check-1", proofEvidenceRef: "https://instagram.com/trust" },
     { authorization: `Bearer ${admin.token}` });
   assert.equal(approved.status, 200);
   assert.equal(api.store.verificationEvidence[vendorId].reviewerId, admin.user?.id || api.store.verificationEvidence[vendorId].reviewerId);

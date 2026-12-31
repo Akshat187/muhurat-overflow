@@ -159,7 +159,7 @@ test("artist day rate: own rate required, split uses it, profile update works", 
   const artist = register(api, "artist", 5, 7000);
   for (const r of [...salons, artist]) {
     assert.equal(api.handle("POST", `/api/vendors/${r.body.user.vendorId}/terms/accept`, { accept: true }, auth(r)).status, 200);
-    assert.equal(api.handle("POST", `/api/vendors/${r.body.user.vendorId}/approve`, {}, auth(admin)).status, 200);
+    assert.equal(api.handle("POST", `/api/vendors/${r.body.user.vendorId}/approve`, { identityMethod: "video call", identityEvidenceRef: "id-check-test", proofEvidenceRef: "https://instagram.com/testproof" }, auth(admin)).status, 200);
   }
   assert.equal(api.handle("POST", "/api/availability",
     { artistId: artist.body.user.id, date: DEMO_DATE, slots: ["10:00", "13:00", "16:00"] },

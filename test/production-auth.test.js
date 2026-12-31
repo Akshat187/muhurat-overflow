@@ -17,7 +17,7 @@ function register(api, body) {
 function approve(api, admin, owner) {
   const vendorId = owner.user.vendorId;
   assert.equal(api.handle("POST", `/api/vendors/${vendorId}/terms/accept`, { accept: true }, auth(owner)).status, 200);
-  const r = api.handle("POST", `/api/vendors/${vendorId}/approve`, {}, auth(admin));
+  const r = api.handle("POST", `/api/vendors/${vendorId}/approve`, { identityMethod: "video call", identityEvidenceRef: "id-check-test", proofEvidenceRef: "https://instagram.com/testproof" }, auth(admin));
   assert.equal(r.status, 200, JSON.stringify(r.body));
 }
 
@@ -57,7 +57,7 @@ test("admin bootstrap closes; only admin approves vendors and reads audit", () =
   assert.equal(salon.user.vendorStatus, "pending");
   assert.equal(api.handle("POST", "/api/auth/register", { ...adminBody, email: "second@pilot.in", phone: "9800000008" }).body.error, "ADMIN_BOOTSTRAP_CLOSED");
   assert.equal(api.handle("POST", `/api/vendors/${salon.user.vendorId}/approve`, {}).status, 401);
-  assert.equal(api.handle("POST", `/api/vendors/${salon.user.vendorId}/approve`, {}, auth(salon)).status, 403);
+  assert.equal(api.handle("POST", `/api/vendors/${salon.user.vendorId}/approve`, { identityMethod: "video call", identityEvidenceRef: "id-check-test", proofEvidenceRef: "https://instagram.com/testproof" }, auth(salon)).status, 403);
   approve(api, admin, salon);
   assert.equal(api.handle("GET", "/api/admin/audit", {}, auth(salon)).status, 403);
   const audit = api.handle("GET", "/api/admin/audit", {}, auth(admin));

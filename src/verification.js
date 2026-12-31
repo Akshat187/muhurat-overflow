@@ -27,13 +27,41 @@ export function initialVerification({ invited = false, now = new Date() } = {}) 
     termsAcceptedAt: null, termsVersion: null, decidedBy: null, decidedAt: null,
     history: [{ state, action: invited ? "invite" : "submit_application", actorRole: invited ? "admin" : "owner", at: now.toISOString() }] };
 }
+const hasAdminStep = (v, action) => Array.isArray(v?.history) &&
+  v.history.some((h) => h?.action === action && h?.actorRole === "admin");
+export function validVerificationRecord(vendor) {
+  const v = vendor?.verification;
+  return !!v && v.state === "approved_for_listing" &&
+    !!v.identityVerifiedAt && !!v.identityMethod && !!v.identityEvidenceRef &&
+    !!v.proofVerifiedAt && !!v.proofEvidenceRef &&
+    !!v.termsAcceptedAt && !!v.decidedBy && !!v.decidedAt &&
+    hasAdminStep(v, "verify_identity") && hasAdminStep(v, "verify_proof") &&
+    hasAdminStep(v, "approve_listing");
+}
 export function ensureVerification(vendor) {
   if (!vendor.verification || !VERIFICATION_STATES.includes(vendor.verification.state)) {
-    const state = vendor.status === "approved" ? "approved_for_listing"
-      : vendor.status === "rejected" ? "rejected" : "application_received";
+    // Old approved status alone is NOT verification evidence: never infer
+    // approved_for_listing. Fail closed, unlisted, pending re-verification.
+    const state = vendor.status === "rejected" ? "rejected" : "application_received";
     vendor.verification = { state, identityVerifiedAt: null, identityMethod: null,
-      proofVerifiedAt: null, termsAcceptedAt: null, termsVersion: null,
+      identityEvidenceRef: null, proofVerifiedAt: null, proofEvidenceRef: null,
+      termsAcceptedAt: null, termsVersion: null,
       decidedBy: null, decidedAt: null, legacy: true, history: [] };
+    if (vendor.status === "approved") vendor.status = "pending";
+  } else if (["verified", "approved_for_listing"].includes(vendor.verification.state) &&
+      !validVerificationRecord(vendor) &&
+      !(vendor.verification.state === "verified" && vendor.verification.identityVerifiedAt &&
+        vendor.verification.identityEvidenceRef && vendor.verification.proofVerifiedAt &&
+        vendor.verification.proofEvidenceRef && vendor.verification.termsAcceptedAt)) {
+    // Claimed verified/listed without a complete independent record:
+    // downgrade and clear unverifiable identity/proof claims.
+    const v = vendor.verification;
+    v.state = "application_received"; v.identityVerifiedAt = null; v.identityMethod = null;
+    v.identityEvidenceRef = null; v.proofVerifiedAt = null; v.proofEvidenceRef = null;
+    v.decidedBy = null; v.decidedAt = null; v.legacy = true;
+    v.history = [...(v.history || []), { state: v.state, action: "invalid_verification_record_downgraded",
+      actorRole: "system", at: new Date().toISOString() }].slice(-50);
+    if (vendor.status === "approved") vendor.status = "pending";
   }
   return vendor.verification;
 }
@@ -61,11 +89,11 @@ export function transitionVerification(vendor, action, actor, input = {}, now = 
   if (action === "verify_identity") {
     const method = String(input.method || "").trim();
     if (!method) fail("IDENTITY_METHOD_REQUIRED", "Record how identity was checked (method only, no document numbers)");
-    v.identityVerifiedAt = now.toISOString(); v.identityMethod = method.slice(0, 80);
+    v.identityVerifiedAt = now.toISOString(); v.identityMethod = method.slice(0, 80); v.identityEvidenceRef = String(input.identityEvidenceRef || input.evidenceRef || `admin-step:${actor?.id || "admin"}:${now.toISOString()}`).slice(0, 200);
   }
   if (action === "verify_proof") {
     if (!vendor.proofLink) fail("PROOF_REQUIRED", "Proof of work is required. Certificate is not required, proof of work is required.");
-    v.proofVerifiedAt = now.toISOString();
+    v.proofVerifiedAt = now.toISOString(); v.proofEvidenceRef = String(input.proofEvidenceRef || input.evidenceRef || vendor.proofLink).slice(0, 500);
   }
   if (action === "verify") {
     if (!v.identityVerifiedAt) fail("IDENTITY_NOT_VERIFIED", "Identity must be verified first");
@@ -94,8 +122,10 @@ export function publicVerification(vendor, privileged = false) {
 }
 
 // Legacy approve/reject endpoint delegates to this workflow — it must not
-// bypass identity/proof/terms/consent. Admin approve attests identity+proof
-// review (recorded in history). Admin can never attest vendor terms:
+// bypass identity/proof/terms/consent. Legacy approve alone NEVER attests
+// identity or proof: independent evidence refs are required
+// (identityMethod + identityEvidenceRef + proofEvidenceRef). Admin can
+// never attest vendor terms:
 // only the vendor owner accepting terms unlocks verified/listing. Without
 // owner terms the vendor stops at "terms_pending"; without explicit listing
 // consent it stops at "verified", never approved_for_listing.
@@ -110,10 +140,18 @@ export function legacyReviewVerification(vendor, approve, actor, input = {}, now
   if (v.state === "suspended") transitionVerification(vendor, "reinstate", actor, input, now);
   if (v.state === "invited") fail("BAD_VERIFICATION_TRANSITION", "Vendor has not submitted an application yet", 409);
   if (v.state === "application_received") transitionVerification(vendor, "request_identity", actor, input, now);
-  if (v.state === "identity_pending")
+  if (v.state === "identity_pending") {
+    const method = String(input.identityMethod || input.method || "").trim();
+    const identityEvidenceRef = String(input.identityEvidenceRef || "").trim();
+    if (!method || !identityEvidenceRef) { vendor.status = "pending"; return v; }
     transitionVerification(vendor, "verify_identity", actor,
-      { ...input, method: input.identityMethod || input.method || "admin legacy review attestation" }, now);
-  if (v.state === "proof_pending") transitionVerification(vendor, "verify_proof", actor, input, now);
+      { ...input, method, identityEvidenceRef }, now);
+  }
+  if (v.state === "proof_pending") {
+    const proofEvidenceRef = String(input.proofEvidenceRef || "").trim();
+    if (!proofEvidenceRef) { vendor.status = "pending"; return v; }
+    transitionVerification(vendor, "verify_proof", actor, { ...input, proofEvidenceRef }, now);
+  }
   if (v.state === "terms_pending") {
     delete v.termsAttestedByAdminAt; delete v.termsAttestedBy;
     if (!v.termsAcceptedAt) { vendor.status = "pending"; return v; }

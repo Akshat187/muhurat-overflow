@@ -58,7 +58,7 @@ test("cross-session: salon in browser A is visible and approvable by admin in br
   const adminState = await call("GET", "/api/state", null, { "x-demo-session": B, authorization: `Bearer ${admin.body.token}` });
   assert.ok(adminState.body.vendors.some((v) => v.id === vendorId && v.status === "pending"));
   assert.equal((await call("POST", `/api/vendors/${vendorId}/terms/accept`, { accept: true }, { authorization: `Bearer ${salon.body.token}` })).status, 200);
-  const approved = await call("POST", `/api/vendors/${vendorId}/approve`, {}, { "x-demo-session": B, authorization: `Bearer ${admin.body.token}` });
+  const approved = await call("POST", `/api/vendors/${vendorId}/approve`, { identityMethod: "video call", identityEvidenceRef: "id-check-test", proofEvidenceRef: "https://instagram.com/testproof" }, { "x-demo-session": B, authorization: `Bearer ${admin.body.token}` });
   assert.equal(approved.status, 200);
   assert.equal(approved.body.vendor.status, "approved");
   const salonMe = await call("GET", "/api/auth/me", null, { "x-demo-session": A, authorization: `Bearer ${salon.body.token}` });

@@ -187,11 +187,13 @@ test("PR29 legacy approve: no admin terms attestation, owner terms required", ()
   const admin = register(api, "admin", "legacy-admin@test.in", "9811111123");
   const artist = register(api, "artist", "legacy-artist@test.in", "9811111124");
   const vid = artist.user.vendorId;
-  // Negative: admin legacy approve alone cannot attest owner terms.
+  // Negative: legacy approve alone cannot auto identity/proof or terms.
   const r = api.handle("POST", `/api/vendors/${vid}/approve`, { termsAttested: true }, auth(admin.token));
   assert.equal(r.status, 200, JSON.stringify(r.body));
   let v = api.store.vendors.get(vid);
-  assert.equal(v.verification.state, "terms_pending");
+  assert.equal(v.verification.state, "identity_pending");
+  assert.equal(v.verification.identityVerifiedAt, null);
+  assert.equal(v.verification.proofVerifiedAt, null);
   assert.equal(v.status, "pending");
   assert.equal(v.verification.termsAcceptedAt, null);
   assert.equal(v.verification.termsAttestedByAdminAt, undefined);
@@ -199,9 +201,15 @@ test("PR29 legacy approve: no admin terms attestation, owner terms required", ()
   assert.equal(api.store.verificationEvidence[vid], undefined);
   assert.ok(!api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === vid));
   assert.ok(!api.handle("POST", "/api/vendors/find", { budget: 10000, area: "Madhapur" }).body.vendors.some((x) => x.id === vid));
-  // Owner accepts terms, then admin approve reaches approved_for_listing.
+  // Identity evidence only: stops at proof_pending, proof not auto-verified.
+  assert.equal(api.handle("POST", `/api/vendors/${vid}/approve`,
+    { identityMethod: "video call", identityEvidenceRef: "id-check-1" }, auth(admin.token)).status, 200);
+  assert.equal(api.store.vendors.get(vid).verification.state, "proof_pending");
+  assert.equal(api.store.vendors.get(vid).verification.proofVerifiedAt, null);
+  // Owner terms + independent proof evidence reaches approved_for_listing.
   assert.equal(api.handle("POST", `/api/vendors/${vid}/terms/accept`, { accept: true }, auth(artist.token)).status, 200);
-  assert.equal(api.handle("POST", `/api/vendors/${vid}/approve`, {}, auth(admin.token)).status, 200);
+  assert.equal(api.handle("POST", `/api/vendors/${vid}/approve`,
+    { proofEvidenceRef: "https://instagram.com/glowtest" }, auth(admin.token)).status, 200);
   v = api.store.vendors.get(vid);
   assert.equal(v.verification.state, "approved_for_listing");
   assert.ok(v.verification.identityVerifiedAt && v.verification.proofVerifiedAt && v.verification.termsAcceptedAt);
@@ -209,7 +217,8 @@ test("PR29 legacy approve: no admin terms attestation, owner terms required", ()
   // No-consent vendor: owner terms accepted, stops at verified, not listed.
   const nc = register(api, "artist", "legacy-nc@test.in", "9811111125", { listingConsent: false });
   api.handle("POST", `/api/vendors/${nc.user.vendorId}/terms/accept`, { accept: true }, auth(nc.token));
-  assert.equal(api.handle("POST", `/api/vendors/${nc.user.vendorId}/approve`, {}, auth(admin.token)).status, 200);
+  assert.equal(api.handle("POST", `/api/vendors/${nc.user.vendorId}/approve`,
+    { identityMethod: "call", identityEvidenceRef: "id-check-2", proofEvidenceRef: "https://instagram.com/glowtest" }, auth(admin.token)).status, 200);
   assert.equal(api.store.vendors.get(nc.user.vendorId).verification.state, "verified");
   assert.ok(!api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === nc.user.vendorId));
 });
@@ -221,4 +230,28 @@ test("PR29 claim-production disabled in explicit production", async () => {
     rawPath: "/api/admin/claim-production", headers: {}, body: JSON.stringify({ bootstrapSecret: "x" }) });
   assert.equal(res.statusCode, 403);
   assert.match(res.body, /ADMIN_BOOTSTRAP_DISABLED/);
+});
+
+test("PR29 ensureVerification: old approved without valid record unlisted", async () => {
+  const { ensureVerification } = await import("../src/verification.js");
+  const api = createApi();
+  // No verification record at all, old approved status + stored evidence.
+  api.store.vendors.set("old-approved", { id: "old-approved", shopName: "Old Artist", area: "Madhapur",
+    type: "artist", workType: "party-makeup", dayRate: 6000, proofLink: "https://instagram.com/old",
+    status: "approved", demo: false, ownerUserId: "u-old", phone: "9811111111",
+    listingConsent: true, listingConsentAt: "2026-12-01T00:00:00Z", listingConsentVersion: "listing-consent-v1" });
+  api.store.verificationEvidence["old-approved"] = { status: "approved", vendorId: "old-approved",
+    artistId: "old-approved", reviewerId: "admin-1", proofRefs: ["https://instagram.com/old"],
+    consentAt: "2026-12-01T00:00:00Z", decidedAt: new Date().toISOString() };
+  const v = ensureVerification(api.store.vendors.get("old-approved"));
+  assert.notEqual(v.state, "approved_for_listing");
+  assert.equal(api.store.vendors.get("old-approved").status, "pending");
+  assert.ok(!api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === "old-approved"));
+  assert.ok(!api.handle("GET", "/api/state").body.vendors.some((x) => x.id === "old-approved"));
+  assert.ok(!api.handle("POST", "/api/vendors/find", { budget: 10000, area: "Madhapur" }).body.vendors.some((x) => x.id === "old-approved"));
+  // Claimed approved_for_listing but incomplete record: downgraded.
+  const claimed = { id: "claimed", status: "approved",
+    verification: { state: "approved_for_listing", termsAcceptedAt: "2026-12-01T00:00:00Z", history: [] } };
+  assert.notEqual(ensureVerification(claimed).state, "approved_for_listing");
+  assert.equal(claimed.status, "pending");
 });

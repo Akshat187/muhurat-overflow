@@ -9,7 +9,7 @@ import {
 } from "./rules.js";
 import { audit, authenticate, completeMfaLogin, createSession, ensureAuthStore, loginUser, logoutUser, publicUser, recoverProductionAdmin, registerUser, requireOwnership, requireRole, requireUser, revokeUserSessions, setUserStatus } from "./auth.js";
 import { confirmMfaEnrolment, disableMfa, mfaEnabled, startMfaEnrolment } from "./mfa.js";
-import { acceptTerms, ensureVerification, legacyReviewVerification, publicVerification, transitionVerification } from "./verification.js";
+import { acceptTerms, ensureVerification, legacyReviewVerification, publicVerification, transitionVerification, validVerificationRecord } from "./verification.js";
 import { parseWithFallback } from "./aws-plan.js";
 import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
@@ -74,7 +74,7 @@ export function createApi(options = {}) {
     // (separate from appliedAt) and admin approval. No consent = hidden,
     // even if stored/legacy evidence exists.
     if (!vendor || vendor.demo || !vendor.proofLink || vendor.listingConsent !== true || !vendor.listingConsentAt ||
-        !vendor.verification?.termsAcceptedAt) return null;
+        !validVerificationRecord(vendor)) return null;
     const stored = store.verificationEvidence[subjectId];
     if (stored) return stored.consentAt === vendor.listingConsentAt ? stored : null;
 
