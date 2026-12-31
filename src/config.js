@@ -87,3 +87,12 @@ export function demoEnabled(env = process.env) {
   if (!e.explicit && env.NODE_ENV === "test") return true;
   return false;
 }
+
+// PR10: real (non-demo) pooling in an explicit environment needs all
+// three gates. Legacy pilot (MUHURAT_ENV unset) keeps supervised-pilot
+// behaviour; demo pools are isolated and labelled separately.
+export function realPoolingEnabled(env = process.env) {
+  if (legacyPilot(env)) return true;
+  return featureEnabled(env, "realBooking") &&
+    featureEnabled(env, "cityBooking") && featureEnabled(env, "realPooling");
+}

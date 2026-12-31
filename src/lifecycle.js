@@ -69,6 +69,92 @@ export function stampRouteState(pool, to, { reason = null, now = new Date(), fro
   return to;
 }
 
+
+// ---- Booking lifecycle (PR11) ----
+// One explicit state machine for quote bookings and pool booking rows.
+// held = reserved in an open/invited pool or issued quote; confirmed =
+// accepted quote / confirmed pool. Terminal states cannot be silently
+// rewritten; pool recovery is the only cancelled -> held path and must
+// be requested explicitly by the recovery code.
+export const BOOKING_STATES = ["held", "confirmed", "completed", "cancelled", "no_show", "disputed"];
+export const BOOKING_TRANSITIONS = {
+  held: ["held", "confirmed", "cancelled", "disputed"],
+  confirmed: ["confirmed", "held", "completed", "cancelled", "no_show", "disputed"],
+  disputed: ["disputed", "confirmed", "completed", "cancelled", "no_show"],
+  completed: ["completed"],
+  cancelled: ["cancelled"],
+  no_show: ["no_show"],
+};
+export function canBookingTransition(from, to, { allowRecovery = false } = {}) {
+  if (allowRecovery && from === "cancelled" && to === "held") return true;
+  return Boolean(BOOKING_TRANSITIONS[from]?.includes(to));
+}
+export function assertBookingTransition(from, to, options = {}) {
+  if (!canBookingTransition(from, to, options))
+    throw new LifecycleError("INVALID_BOOKING_TRANSITION",
+      `Booking cannot move from ${from} to ${to}.`);
+  return to;
+}
+export function deriveBookingState(record, pool = null) {
+  const explicit = record?.bookingLifecycle?.state || record?.lifecycleState;
+  if (BOOKING_STATES.includes(explicit)) return explicit;
+  const status = String(record?.status || "").toLowerCase();
+  if (BOOKING_STATES.includes(status)) return status;
+  if (status === "accepted") return "confirmed";
+  if (["cancelled", "released", "unfilled"].includes(status)) return "cancelled";
+  if (pool?.status === "confirmed") return "confirmed";
+  if (["cancelled", "released", "unfilled"].includes(pool?.status)) return "cancelled";
+  return "held";
+}
+// Stamp a booking row (pool booking or completed-booking record).
+// Idempotent for a repeated same-state stamp; version only moves on a
+// real transition, which is what optimistic-concurrency checks compare.
+export function stampBookingState(record, to, { reason = null, now = new Date(),
+  actorId = null, expectedVersion = null, allowRecovery = false, from: fromOverride = null } = {}) {
+  const from = fromOverride || deriveBookingState(record);
+  const version = Number.isInteger(record.lifecycleVersion) ? record.lifecycleVersion : 1;
+  if (expectedVersion != null && expectedVersion !== version) {
+    const e = new LifecycleError("BOOKING_VERSION_CONFLICT",
+      `Booking version is ${version}, not ${expectedVersion}. Reload and retry.`);
+    throw e;
+  }
+  assertBookingTransition(from, to, { allowRecovery });
+  record.lifecycleState = to;
+  record.lifecycleVersion = from === to ? version : version + 1;
+  record.lifecycleHistory ||= [];
+  if (from !== to || !record.lifecycleHistory.length)
+    record.lifecycleHistory.push({ from, to, reason, actorId, at: now.toISOString(),
+      version: record.lifecycleVersion });
+  return to;
+}
+// Quote bookings carry the lifecycle in a nested record so quote status
+// (issued/accepted/expired/...) stays the pricing snapshot's own field.
+export function ensureQuoteBookingLifecycle(quote, now = new Date()) {
+  if (!quote.bookingLifecycle || !BOOKING_STATES.includes(quote.bookingLifecycle.state)) {
+    const state = quote.status === "completed" ? "completed"
+      : quote.status === "accepted" ? "confirmed" : "held";
+    quote.bookingLifecycle = { state, version: 1,
+      history: [{ from: null, to: state, reason: "lifecycle_initialised",
+        actorId: null, at: now.toISOString(), version: 1 }] };
+  }
+  return quote.bookingLifecycle;
+}
+export function transitionQuoteBooking(quote, to, { reason = null, now = new Date(),
+  actorId = null, expectedVersion = null, idempotencyKey = null } = {}) {
+  const lifecycle = ensureQuoteBookingLifecycle(quote, now);
+  const from = lifecycle.state;
+  if (expectedVersion != null && expectedVersion !== lifecycle.version)
+    throw new LifecycleError("BOOKING_VERSION_CONFLICT",
+      `Booking version is ${lifecycle.version}, not ${expectedVersion}. Reload and retry.`);
+  if (from === to) return { lifecycle, duplicate: true };
+  assertBookingTransition(from, to);
+  lifecycle.state = to;
+  lifecycle.version += 1;
+  lifecycle.history.push({ from, to, reason, actorId,
+    idempotencyKey: idempotencyKey || null, at: now.toISOString(), version: lifecycle.version });
+  return { lifecycle, duplicate: false };
+}
+
 // ---- Payment lifecycle (Step 7) ----
 // Canonical states over the existing record statuses. Manual UPI is the
 // pilot path; Razorpay stays OFF unless configured; simulation is labelled
@@ -149,7 +235,7 @@ export function stampPaymentState(payment, to, { reason = null, now = new Date()
 // Reconciliation visibility: totals per canonical state plus what still
 // needs admin action. Simulation money is reported separately and never
 // added to verified/refund totals.
-export function paymentReconciliation({ payments = [], refunds = [], payouts = [], poolId = null } = {}) {
+export function paymentReconciliation({ payments = [], refunds = [], payouts = [], pools = [], poolId = null } = {}) {
   const inPool = (x) => !poolId || x.poolId === poolId;
   const rows = payments.filter(inPool);
   const byState = {};
@@ -175,8 +261,62 @@ export function paymentReconciliation({ payments = [], refunds = [], payouts = [
     needsAttention.push(`₹${payoutPendingAmount} artist payout pending manual payment`);
   if (payoutBlockedAmount > 0)
     needsAttention.push(`₹${payoutBlockedAmount} payout blocked (refund/cancel) — do not pay`);
+  // PR12 manual reconciliation: expected shares (frozen split) vs the
+  // payments actually recorded, per pool/salon. Artist-direct verified
+  // money never sat with the platform; platform-pilot verified money did
+  // and still needs payout/refund reconciliation.
+  const poolRows = (pools || []).filter((p) => !poolId || p.id === poolId);
+  const expectedShares = poolRows.flatMap((p) => (p.assignment?.split || []).map((share) => ({
+    poolId: p.id, vendorId: share.vendorId || null, expectedAmount: Number(share.feeShare) || 0,
+    expectedAmountPaise: (Number(share.feeShare) || 0) * 100 })));
+  const shareKey = (poolIdValue, vendorId) => `${poolIdValue}|${vendorId || ""}`;
+  const expectedKeys = new Set(expectedShares.map((x) => shareKey(x.poolId, x.vendorId)));
+  const manualRows = rows.filter((p) => p.provider === "manual_upi");
+  const unmatchedPayments = manualRows
+    .filter((p) => expectedShares.length && !expectedKeys.has(shareKey(p.poolId, p.vendorId)))
+    .map((p) => ({ paymentId: p.id, poolId: p.poolId, vendorId: p.vendorId, amount: Number(p.amount) || 0, status: p.status }));
+  const amountMismatches = manualRows.flatMap((p) => {
+    const share = expectedShares.find((x) => x.poolId === p.poolId && x.vendorId === p.vendorId);
+    return share && Number(p.amount) !== share.expectedAmount
+      ? [{ paymentId: p.id, poolId: p.poolId, vendorId: p.vendorId,
+          expectedAmount: share.expectedAmount, actualAmount: Number(p.amount) || 0 }] : [];
+  });
+  const utrGroups = new Map();
+  for (const p of manualRows) {
+    if (p.status === "manual_upi_rejected") continue;
+    const key = p.utrHash || (p.utr ? `plain:${String(p.utr).replace(/[\s-]/g, "").toUpperCase()}` : null);
+    if (!key) continue;
+    if (!utrGroups.has(key)) utrGroups.set(key, []);
+    utrGroups.get(key).push(p.id);
+  }
+  const duplicateUtrs = [...utrGroups.entries()].filter(([, ids]) => ids.length > 1)
+    .map(([, paymentIds]) => ({ paymentIds, utrLast4: manualRows.find((p) => p.id === paymentIds[0])?.utrLast4 || null }));
+  const verifiedManual = manualRows.filter((p) => p.status === "paid_manual_upi");
+  const artistDirectVerifiedAmount = verifiedManual
+    .filter((p) => p.recipientType === "artist_direct")
+    .reduce((n, p) => n + (Number(p.amount) || 0), 0);
+  const platformHeldVerifiedAmount = verifiedManual
+    .filter((p) => p.recipientType !== "artist_direct")
+    .reduce((n, p) => n + (Number(p.amount) || 0), 0);
+  const expectedAmount = expectedShares.reduce((n, x) => n + x.expectedAmount, 0);
+  const outstandingShares = expectedShares.filter((share) => !manualRows.some((p) =>
+    p.poolId === share.poolId && p.vendorId === share.vendorId &&
+    ["paid_manual_upi", "manual_upi_pending_verification"].includes(p.status)));
+  if (unmatchedPayments.length)
+    needsAttention.push(`${unmatchedPayments.length} manual payment(s) do not match any frozen pool share`);
+  if (amountMismatches.length)
+    needsAttention.push(`${amountMismatches.length} manual payment amount(s) differ from the frozen share`);
+  if (duplicateUtrs.length)
+    needsAttention.push(`${duplicateUtrs.length} duplicate UTR group(s) need admin reconciliation`);
   return {
-    poolId, byState,
+    poolId, byState, expectedShares, expectedAmount,
+    expectedSharesPaise: expectedAmount * 100, expectedAmountPaise: expectedAmount * 100,
+    outstandingShares, outstandingPaise: outstandingShares.reduce((n, x) => n + x.expectedAmountPaise, 0),
+    unmatchedPayments, amountMismatches, duplicateUtrs, duplicateUtrGroups: duplicateUtrs,
+    artistDirectVerifiedAmount, platformHeldVerifiedAmount,
+    verifiedArtistDirectPaise: artistDirectVerifiedAmount * 100,
+    verifiedPlatformHeldPaise: platformHeldVerifiedAmount * 100,
+    platformHeldNote: "Artist-direct verified payments were paid to the artist, not held by Muhurat; no platform payout is created for them.",
     verifiedAmount: byState.verified_paid?.amount || 0,
     proofPendingAmount: byState.proof_pending_verification?.amount || 0,
     refundPendingAmount, refundedAmount,

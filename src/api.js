@@ -18,12 +18,12 @@ import { validateWaitlist, publicWaitlistLead, adminWaitlistLead, WAITLIST_STATU
 import { REVEAL_PURPOSES, decryptContactKms, encryptContactKms } from "./contact-vault.js";
 import { RATE_LIMITS, checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { derivePaymentState, paymentReconciliation } from "./lifecycle.js";
-import { demoEnabled, featureEnabled, legacyPilot, publicConfig } from "./config.js";
-import { ENQUIRY_STATUSES, acceptCommissionTerms, acceptQuote, adminEnquiry, adjustCommission, assignFounding, completeBooking, createCompletionConfirmation, createEnquiry, createQuote, ensureCityPricingStore, publicCities, publicCompletedBooking, publicCompletionConfirmation, publicEnquiry, publicEntitlement, publicLedgerEntry, publicQuote, recordCommission, serviceability, setArtistPricing } from "./city-pricing-commission.js";
+import { demoEnabled, featureEnabled, legacyPilot, publicConfig, realPoolingEnabled } from "./config.js";
+import { ENQUIRY_STATUSES, acceptCommissionTerms, acceptQuote, adminEnquiry, adjustCommission, assignFounding, completeBooking, createCompletionConfirmation, createEnquiry, createQuote, ensureCityPricingStore, publicCities, publicCompletedBooking, publicCompletionConfirmation, publicEnquiry, publicEntitlement, publicLedgerEntry, publicQuote, recordCommission, serviceability, setArtistPricing, transitionBookingLifecycle } from "./city-pricing-commission.js";
 import { classifyRecord, createTrustVerifier, isPublicRealRecord } from "./schema.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markManualRefundPaid, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
-  automaticRouteTravelLegs, providerStatus, requestOtp, requestOtpAsync, reviewManualUpiProof, scheduledBackupRecord, setWhatsappOptIn, submitManualUpiProof, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
+  automaticRouteTravelLegs, providerStatus, requestOtp, requestOtpAsync, reviewManualUpiProof, scheduledBackupRecord, setWhatsappOptIn, submitManualUpiProof, setArtistPayoutUpi, confirmManualUpiReceipt, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
 
 export const DEMO_DATE = demoDate();
 const POST_ROUTES = new Set([
@@ -34,7 +34,7 @@ const POST_ROUTES = new Set([
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/assignments/artist-cancel", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/profile/day-rate", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/admin/backup-fee/propose",
   "/api/jobs/run", "/api/waitlist", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export",
-  "/api/serviceability", "/api/enquiries", "/api/city-waitlist", "/api/admin/enquiries/status", "/api/profile/pricing", "/api/profile/commission-terms", "/api/quotes", "/api/quotes/accept", "/api/admin/founding/assign", "/api/admin/commission/record", "/api/admin/commission/adjust", "/api/admin/bookings/complete", "/api/bookings/completion-confirmation",
+  "/api/serviceability", "/api/enquiries", "/api/city-waitlist", "/api/admin/enquiries/status", "/api/profile/pricing", "/api/profile/commission-terms", "/api/quotes", "/api/quotes/accept", "/api/admin/founding/assign", "/api/admin/commission/record", "/api/admin/commission/adjust", "/api/admin/bookings/complete", "/api/bookings/completion-confirmation", "/api/bookings/lifecycle", "/api/profile/payout-upi", "/api/payments/manual-upi/artist-confirm",
 ]);
 
 export function createApi(options = {}) {
@@ -143,11 +143,17 @@ export function createApi(options = {}) {
         ...(bedrockOn ? ["Bedrock Nova Micro"] : []), "EventBridge Scheduler"],
     },
     production: actor?.role === "admin" ? monitoring(store, envOf()) : null,
-    payments: actor ? store.payments.filter((x) => actor.role === "admin" || x.createdBy === actor.id)
-      .map((x) => ({ ...x, lifecycleState: derivePaymentState(x) })) : [],
+    payments: actor ? store.payments.filter((x) => actor.role === "admin" || x.createdBy === actor.id ||
+        x.artistId === actor.id ||
+        (x.artistVendorId && store.vendors.get(x.artistVendorId)?.ownerUserId === actor.id))
+      .map((x) => ({ ...x, idempotencyKeyHash: undefined, idempotencyFingerprint: undefined,
+        lifecycleState: derivePaymentState(x),
+        recipientType: x.recipientType || null, platformHeld: x.platformHeld === true,
+        expectedAmountPaise: x.expectedAmountPaise ?? (x.expectedAmount ? x.expectedAmount * 100 : null),
+        artistConfirmedAt: x.artistConfirmedAt || null })) : [],
     // Step 7: reconciliation visibility for admin only (money totals).
     paymentReconciliation: actor?.role === "admin"
-      ? paymentReconciliation({ payments: store.payments, refunds: store.refunds, payouts: store.payouts }) : null,
+      ? paymentReconciliation({ payments: store.payments, refunds: store.refunds, payouts: store.payouts, pools: [...store.pools.values()] }) : null,
     payouts: actor?.role === "admin" ? store.payouts : store.payouts.filter((x) => x.artistId === actor?.id),
     refunds: actor?.role === "admin" ? store.refunds : [],
     notifications: actor?.role === "admin" ? store.notifications.slice(-100).reverse() : store.notifications.filter((x) => x.userId === actor?.id),
@@ -374,6 +380,12 @@ export function createApi(options = {}) {
         assertPoolSalon(actor, body.poolId, body.vendorId);
         return ok(201, { payment: submitManualUpiProof(store, actor, body, envOf()), state: state(actor) });
       }
+      if (path === "/api/payments/manual-upi/artist-confirm") {
+        requireUser(actor);
+        const payment = confirmManualUpiReceipt(store, actor, body);
+        return ok(200, { payment: { ...payment, lifecycleState: derivePaymentState(payment) },
+          state: state(actor) });
+      }
       if (path === "/api/payments/manual-upi/review") {
         requireRole(actor, ["admin"]);
         return ok(200, { payment: reviewManualUpiProof(store, actor, body), state: state(actor) });
@@ -542,7 +554,24 @@ export function createApi(options = {}) {
           requireUser(actor);
         assertSalonOwnership(actor, body.vendorId);
         const vendor = store.vendors.get(body.vendorId);
-        const result = addBooking(store, { ...body, ownerUserId: vendor?.ownerUserId || null }, normalizedHeaders["idempotency-key"] || body.idempotencyKey);
+        // PR10: explicit staging/production real pooling OFF unless
+        // FEATURE_REAL_BOOKING + FEATURE_CITY_BOOKING + FEATURE_REAL_POOLING
+        // are all exactly "1". Labelled demo vendors stay demo-isolated.
+        if (!vendor?.demo && !realPoolingEnabled(envOf())) {
+          const e = new RuleError("REAL_POOLING_OFF",
+            "Real pooling is OFF in this environment; no booking was added."); e.status = 403; throw e;
+        }
+        const idempotencyKey = String(normalizedHeaders["idempotency-key"] || body.idempotencyKey || "").trim();
+        if (!vendor?.demo && !legacyPilot(envOf()) && !idempotencyKey) {
+          const e = new RuleError("IDEMPOTENCY_KEY_REQUIRED",
+            "Real pooling bookings require an idempotency key so retries cannot double-book."); e.status = 422; throw e;
+        }
+        const expectedPoolVersion = body.expectedPoolVersion == null
+          ? null : Number(body.expectedPoolVersion);
+        if (expectedPoolVersion !== null && !Number.isInteger(expectedPoolVersion))
+          throw new RuleError("BAD_POOL_VERSION", "expectedPoolVersion must be a whole number");
+        const result = addBooking(store, { ...body, expectedPoolVersion,
+          ownerUserId: vendor?.ownerUserId || null }, idempotencyKey || body.idempotencyKey);
         audit(store, actor, "booking_added", result.pool.id, { vendorId: body.vendorId, counter: result.pool.counter });
         return ok(201, { ...result, ...(result.pool ? { pool: poolFor(result.pool, actor) } : {}), state: state(actor) });
       }
@@ -565,6 +594,14 @@ export function createApi(options = {}) {
         enquiry.status = body.status;
         audit(store, actor, "enquiry_status_updated", enquiry.cityId, { enquiryId: enquiry.id, status: enquiry.status });
         return ok(200, { enquiry: adminEnquiry(enquiry) });
+      }
+      if (path === "/api/profile/payout-upi") {
+        requireRole(actor, ["artist"]);
+        const vendor = [...store.vendors.values()].find((v) => v.ownerUserId === actor.id && v.type === "artist");
+        if (!vendor) { const e = new RuleError("NO_VENDOR", "Artist profile not found"); e.status = 404; throw e; }
+        const payout = setArtistPayoutUpi(vendor, body);
+        audit(store, actor, "artist_payout_upi_set", vendor.id, { masked: payout.payoutUpiMasked });
+        return ok(200, { payout });
       }
       if (path === "/api/profile/pricing") {
         requireRole(actor, ["artist"]);
@@ -593,6 +630,14 @@ export function createApi(options = {}) {
         const quote = acceptQuote(store, body.quoteId, actor, envOf(), RuleError);
         audit(store, actor, "quote_accepted", quote.artistVendorId, { quoteId: quote.id });
         return ok(200, { quote: publicQuote(quote) });
+      }
+      if (path === "/api/bookings/lifecycle") {
+        requireUser(actor);
+        const result = transitionBookingLifecycle(store, body, actor, RuleError);
+        if (!result.duplicate) audit(store, actor, "booking_lifecycle_" + result.lifecycle.state,
+          result.quote.id, { action: body.action, version: result.lifecycle.version });
+        return ok(200, { quote: publicQuote(result.quote),
+          lifecycle: result.lifecycle, duplicate: result.duplicate });
       }
       if (path === "/api/bookings/completion-confirmation") {
         requireUser(actor);
@@ -768,7 +813,7 @@ export function createApi(options = {}) {
       }
       return ok(404, { error: "NOT_FOUND", message: "Route not found" });
     } catch (e) {
-      if (e instanceof RuleError) {
+      if (e instanceof RuleError || (e?.code && Number.isInteger(e?.status))) {
         const r = ok(e.status || (e.code === "IDEMPOTENCY_CONFLICT" ? 409 : 422), { error: e.code, message: e.message });
         if (e.retryAfterSeconds) r.headers = { "retry-after": String(e.retryAfterSeconds) };
         return r;
@@ -867,7 +912,8 @@ export function createApi(options = {}) {
         return ok(200, await travelMatchAsync(store, body, envOf(), options.fetch || globalThis.fetch));
       }
     } catch (e) {
-      if (e instanceof RuleError) return ok(e.status || 422, { error: e.code, message: e.message });
+      if (e instanceof RuleError || (e?.code && Number.isInteger(e?.status)))
+        return ok(e.status || 422, { error: e.code, message: e.message });
       throw e;
     }
     return handle(method, path, body, headers, rawBody);

@@ -626,3 +626,30 @@ test("dynamodb-local PR30: concurrent Lambda founding assign last slot, 11th rej
   assert.equal(new Set(state.foundingEntitlements.map((x) => x.artistVendorId)).size, 10);
   assert.ok(!state.foundingEntitlements.some((x) => x.artistVendorId === vids[10]));
 });
+
+test("dynamodb-local PR10: concurrent Lambda last-seats join reaches 6/6 exactly once", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const api = createApi({ env });
+  const poolId = `${DEMO_DATE}|sector 12|party-makeup`;
+  // Seeded demo pool is 4/6; two Lambdas race for the last 2 seats with
+  // different idempotency keys. Conditional snapshot write + replay must
+  // admit exactly one, trigger exactly once, and never exceed 6/6.
+  await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+  const [h1, h2] = twoHandlers(tableName);
+  const join = (handler, key) => call(handler, "/api/bookings", {
+    vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12",
+    category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000,
+    idempotencyKey: key,
+  }, {});
+  const results = await Promise.all([join(h1, "race-seat-1"), join(h2, "race-seat-2")]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 422],
+    JSON.stringify(results.map((r) => r.body)));
+  const loser = results.find((r) => r.status === 422);
+  assert.ok(["POOL_CLOSED", "OVER_THRESHOLD", "SLOT_FULL"].includes(loser.body.error), loser.body.error);
+  const state = await loadState(tableName);
+  const pool = new Map(state.pools).get(poolId);
+  assert.equal(pool.bookings.reduce((n, b) => n + b.count, 0), 6);
+  assert.equal(pool.triggerCount, 1);
+  assert.ok(Number.isInteger(pool.version) && pool.version >= 3);
+  assert.ok(pool.bookings.every((b) => ["held", "confirmed"].includes(b.lifecycleState)));
+});
