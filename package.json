@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test",
+    "test": "NODE_ENV=test node --test",
     "package:deploy": "bash scripts/make-deploy-package.sh",
     "verify:deploy": "node scripts/verify-deploy-package.mjs ../deploy-package-2026-12-17"
   },

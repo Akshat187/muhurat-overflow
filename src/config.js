@@ -6,9 +6,8 @@
 // - Provider credentials alone never enable a real-production feature.
 //   In an explicitly named staging/production environment, the matching
 //   flag AND provider configuration are both required (see production.js).
-// - MUHURAT_ENV unset keeps the current supervised-pilot compatibility
-//   behaviour (labelled demo + Party Makeup pilot). That mode is NOT real
-//   production and must not be used for real paid launch.
+// - MUHURAT_ENV unset is production-like for demo: seed/reset fail closed.
+//   Labelled demo requires explicit development/staging + FEATURE_DEMO=1.
 // - This module never returns secret values, only names/booleans.
 
 export const ENVIRONMENTS = ["development", "staging", "production"];
@@ -28,6 +27,7 @@ const FLAG_ENV = {
   emailMarketing: "FEATURE_EMAIL_MARKETING",
   bedrock: "FEATURE_BEDROCK",
   reviews: "FEATURE_REVIEWS",
+  demo: "FEATURE_DEMO",
 };
 
 export const FEATURE_FLAG_ENV = Object.freeze({ ...FLAG_ENV });
@@ -75,4 +75,15 @@ export function featureEnabled(env, flag) {
 // Once staging/production is named, flags fail closed.
 export function legacyPilot(env = process.env) {
   return !resolveEnvironment(env).explicit;
+}
+
+// Demo seed/reset fail-closed: unset/invalid/production env NEVER enables
+// demo (a production-like deploy that forgot MUHURAT_ENV must not seed or
+// reset). Only explicit development/staging + FEATURE_DEMO=1, or the test
+// runner (NODE_ENV=test, never set in Lambda), may enable it.
+export function demoEnabled(env = process.env) {
+  const e = resolveEnvironment(env);
+  if (e.explicit && e.valid && e.name !== "production") return env.FEATURE_DEMO === "1";
+  if (!e.explicit && env.NODE_ENV === "test") return true;
+  return false;
 }

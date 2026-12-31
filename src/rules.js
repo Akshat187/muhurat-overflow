@@ -158,10 +158,10 @@ export function markPoolUnfilled(store, pool, reason, now = new Date()) {
     status: "unfilled", phase: "UNFILLED",
     rejectedBy: [...(previous.rejectedBy || [])],
     split: previous.split || [], payments: previous.payments || [],
-    guaranteeFee: previous.guaranteeFee ?? CATEGORIES[pool.category].guaranteeFee,
+    guaranteeFee: previous.guaranteeFee ?? null,
     feeApprovalRequired: false,
     feeApproval: previous.feeApproval || { required: false, approved: true, previousFee: null,
-      newFee: previous.guaranteeFee ?? CATEGORIES[pool.category].guaranteeFee, previousSplit: [], approvedBy: [] },
+      newFee: previous.guaranteeFee ?? null, previousSplit: [], approvedBy: [] },
     unfilledReason: reason, unfilledAt: now.toISOString() };
   stampRouteState(pool, "unfilled", { from: routeFrom, reason, now });
   markPaymentsRefundPending(store, pool, reason, now);
@@ -255,7 +255,10 @@ export function publicVendor(v, store = null, viewer = null) {
     verifiedLabel: v.status === "approved" ? "Verified (manual pilot)" : null,
     artistProfile: publicArtistProfile(v.artistProfile), categories: vendorCategories(v),
     lat: coordsVisible ? (v.lat ?? null) : null, lng: coordsVisible ? (v.lng ?? null) : null,
-    phoneMasked: v.phone ? maskPhone(v.phone) : (v.phoneMasked || "—") };
+    phoneMasked: v.phone ? maskPhone(v.phone) : (v.phoneMasked || "—"),
+    ...(privileged ? { appliedAt: v.appliedAt || null, listingConsent: v.listingConsent === true,
+      listingConsentAt: v.listingConsent === true ? (v.listingConsentAt || null) : null,
+      listingConsentVersion: v.listingConsent === true ? (v.listingConsentVersion || null) : null } : {}) };
 }
 export function joinVendor(store, input) {
   const shopName = String(input.shopName || "").trim();
@@ -309,7 +312,13 @@ export function joinVendor(store, input) {
       if (maxGuestsPerDay>maxPossible) throw new RuleError("BAD_CAPACITY","Max guests per day exceeds working hours capacity");
     }
   }
-  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null, artistProfile, contactVault: input.contactVault||null };
+  const appliedAt = new Date().toISOString();
+  // Explicit listing consent is separate from applying: only a literal
+  // true from the vendor checkbox/API field records consent. Applying,
+  // proofLink, or admin approval alone never implies it.
+  const listingConsent = input.listingConsent === true;
+  const listingConsentAt = listingConsent ? new Date().toISOString() : null;
+  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null, artistProfile, contactVault: input.contactVault||null, appliedAt, listingConsent, listingConsentAt, listingConsentVersion: listingConsent ? "listing-consent-v1" : null };
   store.vendors.set(id, vendor);
   pushTrace(store, "vendor_applied_pending", { vendor: id });
   return publicVendor(vendor, store, INTERNAL_VIEWER);
@@ -705,7 +714,7 @@ export function assignArtist(store, pool, previous = null) {
   if (!artist) {
     pool.assignment = { ...(previous || {}), artist: null, rejectedBy,
       route: [...pool.bookings].sort((a,b)=>a.slot.localeCompare(b.slot)).map(x=>({slot:x.slot,vendor:x.vendor,vendorId:x.vendorId||null,count:x.count})),
-      split: previous?.split || [], guaranteeFee: previous?.guaranteeFee ?? cfg.guaranteeFee,
+      split: previous?.split || [], guaranteeFee: previous?.guaranteeFee ?? null,
       payments: previous?.payments || [] };
     return markPoolUnfilled(store, pool, "no_eligible_artist");
   }
@@ -799,7 +808,7 @@ export function buildAssignment(pool, cfg, artist, previous = null) {
   // no rate gets 0/pending — never a hardcoded category fee.
   const isDemoArtist = artist.demo || ["priya", "neha"].includes(artist.id);
   const guaranteeFee = Number(artist.guaranteeFee) > 0 ? Number(artist.guaranteeFee)
-    : isDemoArtist ? cfg.guaranteeFee : 0;
+    : 0; // demo fee only from labelled demo artist record, never category
   const shares = splitFee(pool.bookings, guaranteeFee);
   // Split is frozen at lock: a later cancel is blocked (POOL_CLOSED) and the
   // committed share stays owed unless the waitlist refills the seat.
@@ -1180,7 +1189,7 @@ export function routeFeasibility({ counts = [2, 2, 2], durationMins = 60, distan
     feasibilityBasis: "provisional-manual-estimate" };
 }
 // Savings calculator: alone (full fee / reject) vs pool share.
-export function savingsCalculator({ bookings = 2, pricePer = 5000, artistFeeAlone = 4500, poolFee = 4500, poolBookings = 6 } = {}) {
+export function savingsCalculator({ bookings, pricePer, artistFeeAlone, poolFee, poolBookings = 6 } = {}) {
   if ([bookings, pricePer, artistFeeAlone, poolFee, poolBookings].some((n) => !(Number(n) > 0)) || bookings > poolBookings)
     throw new RuleError("BAD_CALC_INPUT", "Calculator inputs must be positive and bookings within pool");
   const revenue = bookings * pricePer;

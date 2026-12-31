@@ -135,11 +135,14 @@ export function storeToEntityItems(input, { scope = "production", now = new Date
       verifiedLabel: vendor.status === "approved" ? "Verified (manual pilot)" : null,
       currentVerificationId: verificationId,
       verifiedAt: vendor.verifiedAt || null, reviewedBy: vendor.reviewedBy || null,
-      reviewedAt: vendor.reviewedAt || null,
+      reviewedAt: vendor.reviewedAt || null, appliedAt: vendor.appliedAt || null,
+      listingConsent: vendor.listingConsent === true,
+      listingConsentAt: vendor.listingConsent === true ? (vendor.listingConsentAt || null) : null,
+      listingConsentVersion: vendor.listingConsent === true ? (vendor.listingConsentVersion || null) : null,
       GSI2PK: `${prefix}VENDOR_TYPE#${vendor.type}#${String(vendor.area || "").toLowerCase()}`,
       GSI2SK: `VENDOR#${vendor.id}`,
       ...(vendor.status === "pending" ? { GSI5PK: `${prefix}QUEUE#pending_vendor`, GSI5SK: `${at}#${vendor.id}` } : {}),
-      extra: scrubExtra(vendor, new Set(["id","ownerUserId","type","shopName","ownerName","area","city","phoneHash","phoneMasked","workType","dayRate","proofLink","proofKey","lat","lng","coordSource","status","demo","verifiedAt","reviewedBy","reviewedAt"])) });
+      extra: scrubExtra(vendor, new Set(["id","ownerUserId","type","shopName","ownerName","area","city","phoneHash","phoneMasked","workType","dayRate","proofLink","proofKey","lat","lng","coordSource","status","demo","verifiedAt","reviewedBy","reviewedAt","appliedAt","listingConsent","listingConsentAt","listingConsentVersion"])) });
 
     if (!vendor.demo) {
       // V3 verification pipeline rows. Migration honesty: the snapshot did
@@ -447,7 +450,10 @@ export function entityItemsToStore(items) {
       workType: item.workType, dayRate: item.dayRateInr, proofLink: item.proofLink || "",
       proofKey: item.proofKey, lat: item.lat, lng: item.lng, status: item.status,
       demo: item.demo, ownerUserId: item.ownerUserId, verifiedAt: item.verifiedAt,
-      reviewedBy: item.reviewedBy, reviewedAt: item.reviewedAt }, item));
+      reviewedBy: item.reviewedBy, reviewedAt: item.reviewedAt, appliedAt: item.appliedAt || null,
+      listingConsent: item.listingConsent === true,
+      listingConsentAt: item.listingConsent === true ? (item.listingConsentAt || null) : null,
+      listingConsentVersion: item.listingConsent === true ? (item.listingConsentVersion || null) : null }, item));
   for (const item of byType("AVAILABILITY")) {
     store.availability[item.artistId] ||= {};
     store.availability[item.artistId][item.date] = [...(item.slots || [])];
