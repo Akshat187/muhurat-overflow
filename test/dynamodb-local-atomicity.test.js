@@ -28,6 +28,7 @@ import { createHandler, dynamoPersistence } from "../src/lambda.js";
 import { submitManualUpiProof } from "../src/production.js";
 import { approveRevisedFee, commitShare, addBooking, respondAssignment } from "../src/rules.js";
 import { storeToEntityItems, entityItemsToStore } from "../src/entity-store.js";
+import { completionReceiptRef } from "../src/city-pricing-commission.js";
 
 const ENDPOINT = process.env.DYNAMODB_LOCAL_ENDPOINT || "";
 const skip = ENDPOINT ? false : "DYNAMODB_LOCAL_ENDPOINT not set (DynamoDB Local not running)";
@@ -439,4 +440,189 @@ test("dynamodb-local: save failure injection leaves no side effect; retry settle
       assert.equal(state.audit.filter((a) => a.action === "manual_upi_verification_expired").length, 1);
     }
   }
+});
+
+// --- PR30: real concurrent Lambda commission / founding races ------------
+// Separate handler instances (separate persistence objects, no shared
+// in-memory state) over one DynamoDB Local table. Only the conditional
+// snapshot write + handler replay arbitrates, exactly as warm Lambdas do.
+const PR30_ENV = { MUHURAT_ENV: "staging", FEATURE_CITY_BOOKING: "1", FEATURE_REAL_BOOKING: "1",
+  FEATURE_COMMISSION: "1", FEATURE_FOUNDING_OFFER: "1", ADMIN_BOOTSTRAP_SECRET: "ddb-test-bootstrap" };
+function pr30Seed({ artists = 1, assignFirst = 0, completedBookings = 0, spendFree = 0 } = {}) {
+  const api = createApi({ env: PR30_ENV });
+  const register = (role, email, phone) => {
+    const r = api.handle("POST", "/api/auth/register", { role, name: "DDB Test", email, phone,
+      password: "password-1234", area: "Madhapur", shopName: "Glow Studio", dayRate: 6000,
+      proofLink: "https://instagram.com/glowtest", listingConsent: true,
+      bootstrapSecret: "ddb-test-bootstrap" });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    return r.body;
+  };
+  const authOf = (u) => ({ authorization: `Bearer ${u.token}` });
+  const admin = register("admin", "pr30-admin@test.in", "9817777701");
+  const salon = register("salon", "pr30-salon@test.in", "9817777702");
+  const vids = [];
+  for (let i = 0; i < artists; i++) {
+    const artist = register("artist", `pr30-artist${i}@test.in`, `98177778${String(i).padStart(2, "0")}`);
+    const vid = artist.user.vendorId;
+    const step = (action, body = {}) => api.handle("POST", `/api/admin/vendors/${vid}/verification`,
+      { action, ...body }, authOf(admin));
+    assert.equal(step("request_identity").status, 200);
+    assert.equal(step("verify_identity", { method: "video call", identityEvidenceRef: `id-${vid}` }).status, 200);
+    assert.equal(step("verify_proof", { proofEvidenceRef: "https://instagram.com/glowtest" }).status, 200);
+    assert.equal(api.handle("POST", `/api/vendors/${vid}/terms/accept`, { accept: true }, authOf(artist)).status, 200);
+    assert.equal(step("verify").status, 200);
+    assert.equal(step("approve_listing").status, 200);
+    assert.equal(api.handle("POST", "/api/profile/pricing",
+      { perGuestPricePaise: 150000, travelFeePaise: 50000 }, authOf(artist)).status, 200);
+    assert.equal(api.handle("POST", "/api/profile/commission-terms",
+      { accept: true, termsVersion: "commission-terms-v1" }, authOf(artist)).status, 200);
+    vids.push(vid);
+  }
+  for (let i = 0; i < assignFirst; i++)
+    assert.equal(api.handle("POST", "/api/admin/founding/assign",
+      { artistVendorId: vids[i] }, authOf(admin)).status, 201);
+  const lifecycle = () => {
+    const q = api.handle("POST", "/api/quotes",
+      { artistVendorId: vids[0], guests: 4, date: new Date().toISOString().slice(0, 10), city: "Hyderabad" },
+      authOf(salon));
+    assert.equal(q.status, 201, JSON.stringify(q.body));
+    const quoteId = q.body.quote.id;
+    assert.equal(api.handle("POST", "/api/quotes/accept", { quoteId }, authOf(salon)).status, 200);
+    const confirmation = api.handle("POST", "/api/bookings/completion-confirmation",
+      { quoteId, serviceCompleted: true, receiptArtefact: { fileName: "receipt.pdf",
+        contentType: "application/pdf",
+        dataBase64: Buffer.from(`%PDF-1.4\nMuhurat receipt ${quoteId}\n%%EOF\n`).toString("base64") } },
+      authOf(salon));
+    assert.equal(confirmation.status, 201, JSON.stringify(confirmation.body));
+    const done = api.handle("POST", "/api/admin/bookings/complete",
+      { quoteId, serviceCompleted: true, evidenceId: confirmation.body.confirmation.id }, authOf(admin));
+    assert.equal(done.status, 201, JSON.stringify(done.body));
+    return { quoteId, bookingRef: done.body.booking.id };
+  };
+  const bookings = Array.from({ length: completedBookings }, lifecycle);
+  for (let i = 0; i < spendFree; i++) {
+    const b = lifecycle();
+    const r = api.handle("POST", "/api/admin/commission/record", b, authOf(admin));
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.entry.rateBps, 0);
+  }
+  return { api, adminAuth: authOf(admin), vids, bookings };
+}
+const pr30Handlers = (tableName, n) => Array.from({ length: n }, () => createHandler({
+  persistence: dynamoPersistence(tableName, null, "production", injected),
+  invokeBedrock: null, env: PR30_ENV,
+}));
+
+test("dynamodb-local PR30: concurrent Lambda commission same booking records exactly once", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const { api, adminAuth, bookings } = pr30Seed({ assignFirst: 1, completedBookings: 1 });
+  await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+  const handlers = pr30Handlers(tableName, 4);
+  const results = await Promise.all(handlers.map((h) =>
+    call(h, "/api/admin/commission/record", bookings[0], adminAuth)));
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 200, 200, 201],
+    JSON.stringify(results.map((r) => r.body)));
+  assert.equal(new Set(results.map((r) => r.body.entry.id)).size, 1);
+  assert.ok(results.every((r) => r.body.entry.rateBps === 0));
+  const state = await loadState(tableName);
+  assert.equal(state.commissionLedger.filter((x) => x.kind === "commission").length, 1);
+  assert.equal(state.foundingEntitlements[0].freeBookingsUsed, 1);
+  assert.equal(state.completedBookings.length, 1);
+  assert.equal(state.completionConfirmations.length, 1);
+  assert.equal(state.receiptArtefacts.length, 1);
+});
+
+test("dynamodb-local PR30: concurrent Lambda commission different bookings same quote records exactly once", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const { api, adminAuth, bookings } = pr30Seed({ assignFirst: 1, completedBookings: 1 });
+  // Duplicate completed-booking row for the SAME quote, with its own
+  // server confirmation whose SHA-256 receiptRef binds that booking id,
+  // the artist and the quote. Either booking is individually valid; the
+  // quote may still fund commission only once across both.
+  const originalBooking = api.store.completedBookings[0];
+  const originalConfirmation = api.store.completionConfirmations[0];
+  const duplicateBooking = { ...originalBooking, id: `${originalBooking.id}-duplicate` };
+  const duplicateConfirmation = { ...originalConfirmation,
+    id: `${originalConfirmation.id}-duplicate`, bookingId: duplicateBooking.id,
+    consumedByBookingId: duplicateBooking.id };
+  const originalArtefact = api.store.receiptArtefacts[0];
+  const duplicateArtefact = { ...originalArtefact, id: `${originalArtefact.id}-duplicate`,
+    bookingId: duplicateBooking.id };
+  duplicateConfirmation.receiptArtefactId = duplicateArtefact.id;
+  duplicateConfirmation.receiptRef = completionReceiptRef(duplicateConfirmation);
+  api.store.receiptArtefacts.push(duplicateArtefact);
+  duplicateBooking.completionEvidenceId = duplicateConfirmation.id;
+  duplicateBooking.completionEvidenceRef = duplicateConfirmation.id;
+  duplicateBooking.receiptRef = duplicateConfirmation.receiptRef;
+  duplicateBooking.completionReceiptRef = duplicateConfirmation.receiptRef;
+  duplicateBooking.receiptArtefactId = duplicateArtefact.id;
+  duplicateBooking.receiptSha256 = duplicateArtefact.sha256;
+  api.store.completionConfirmations.push(duplicateConfirmation);
+  api.store.completedBookings.push(duplicateBooking);
+  await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+  const [h1, h2] = pr30Handlers(tableName, 2);
+  const results = await Promise.all([
+    call(h1, "/api/admin/commission/record", bookings[0], adminAuth),
+    call(h2, "/api/admin/commission/record",
+      { bookingRef: duplicateBooking.id, quoteId: bookings[0].quoteId }, adminAuth),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 409],
+    JSON.stringify(results.map((r) => r.body)));
+  const loser = results.find((r) => r.status === 409);
+  assert.equal(loser.body.error, "QUOTE_ALREADY_USED");
+  const winner = results.find((r) => r.status === 201);
+  assert.equal(winner.body.entry.quoteId, bookings[0].quoteId);
+  assert.ok([bookings[0].bookingRef, duplicateBooking.id].includes(winner.body.entry.bookingRef));
+  assert.match(winner.body.entry.receiptRef, /^sha256:[0-9a-f]{64}$/);
+  const state = await loadState(tableName);
+  assert.equal(state.completedBookings.length, 2);
+  assert.equal(state.completionConfirmations.length, 2);
+  assert.equal(state.receiptArtefacts.length, 2);
+  assert.equal(state.commissionLedger.filter((x) => x.kind === "commission").length, 1);
+  assert.equal(state.commissionLedger[0].quoteId, bookings[0].quoteId);
+  assert.equal(state.foundingEntitlements[0].freeBookingsUsed, 1);
+});
+
+test("dynamodb-local PR30: concurrent Lambda commission races for last founding free slot", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const { api, adminAuth, bookings } = pr30Seed({ assignFirst: 1, completedBookings: 2, spendFree: 2 });
+  await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+  const [h1, h2] = pr30Handlers(tableName, 2);
+  const results = await Promise.all([
+    call(h1, "/api/admin/commission/record", bookings[0], adminAuth),
+    call(h2, "/api/admin/commission/record", bookings[1], adminAuth),
+  ]);
+  assert.deepEqual(results.map((r) => r.status), [201, 201], JSON.stringify(results.map((r) => r.body)));
+  assert.deepEqual(results.map((r) => r.body.entry.rateBps).sort((a, b) => a - b), [0, 1000]);
+  const state = await loadState(tableName);
+  assert.equal(state.commissionLedger.filter((x) => x.kind === "commission").length, 4);
+  assert.equal(state.commissionLedger.filter((x) => x.foundingApplied).length, 3);
+  assert.equal(state.foundingEntitlements[0].freeBookingsUsed, 3);
+});
+
+test("dynamodb-local PR30: concurrent Lambda founding assign last slot, 11th rejected", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const { api, adminAuth, vids } = pr30Seed({ artists: 11, assignFirst: 9 });
+  await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+  const handlers = pr30Handlers(tableName, 3);
+  // Two Lambdas race to assign the 10th eligible artist; a third tries the
+  // 11th at the same time. Exactly one slot-10 assignment may land.
+  const results = await Promise.all([
+    call(handlers[0], "/api/admin/founding/assign", { artistVendorId: vids[9] }, adminAuth),
+    call(handlers[1], "/api/admin/founding/assign", { artistVendorId: vids[9] }, adminAuth),
+    call(handlers[2], "/api/admin/founding/assign", { artistVendorId: vids[10] }, adminAuth),
+  ]);
+  const tenth = results.slice(0, 2);
+  assert.deepEqual(tenth.map((r) => r.status).sort(), [200, 201],
+    JSON.stringify(results.map((r) => r.body)));
+  assert.ok(tenth.every((r) => r.body.entitlement.slot === 10 && r.body.entitlement.artistVendorId === vids[9]));
+  assert.equal(results[2].status, 422);
+  assert.ok(["FOUNDING_FULL", "FOUNDING_QUEUE_ORDER"].includes(results[2].body.error), results[2].body.error);
+  const state = await loadState(tableName);
+  assert.equal(state.foundingEntitlements.length, 10);
+  assert.deepEqual(state.foundingEntitlements.map((x) => x.slot).sort((a, b) => a - b),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.equal(new Set(state.foundingEntitlements.map((x) => x.artistVendorId)).size, 10);
+  assert.ok(!state.foundingEntitlements.some((x) => x.artistVendorId === vids[10]));
 });

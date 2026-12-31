@@ -19,6 +19,7 @@ import { REVEAL_PURPOSES, decryptContactKms, encryptContactKms } from "./contact
 import { RATE_LIMITS, checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { derivePaymentState, paymentReconciliation } from "./lifecycle.js";
 import { demoEnabled, featureEnabled, legacyPilot, publicConfig } from "./config.js";
+import { ENQUIRY_STATUSES, acceptCommissionTerms, acceptQuote, adminEnquiry, adjustCommission, assignFounding, completeBooking, createCompletionConfirmation, createEnquiry, createQuote, ensureCityPricingStore, publicCities, publicCompletedBooking, publicCompletionConfirmation, publicEnquiry, publicEntitlement, publicLedgerEntry, publicQuote, recordCommission, serviceability, setArtistPricing } from "./city-pricing-commission.js";
 import { classifyRecord, createTrustVerifier, isPublicRealRecord } from "./schema.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markManualRefundPaid, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
@@ -33,6 +34,7 @@ const POST_ROUTES = new Set([
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/assignments/artist-cancel", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/profile/day-rate", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/admin/backup-fee/propose",
   "/api/jobs/run", "/api/waitlist", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export",
+  "/api/serviceability", "/api/enquiries", "/api/city-waitlist", "/api/admin/enquiries/status", "/api/profile/pricing", "/api/profile/commission-terms", "/api/quotes", "/api/quotes/accept", "/api/admin/founding/assign", "/api/admin/commission/record", "/api/admin/commission/adjust", "/api/admin/bookings/complete", "/api/bookings/completion-confirmation",
 ]);
 
 export function createApi(options = {}) {
@@ -41,7 +43,7 @@ export function createApi(options = {}) {
   function seed() {
     const prior = store ? ensureAuthStore(store) : null;
     const users = prior?.users, sessions = prior?.sessions, challenges = prior?.mfaChallenges, auditLog = prior?.audit, userSeq = prior?.userSeq, evidence = prior?.verificationEvidence;
-    const prod = prior ? { rateLimits: prior.rateLimits, otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
+    const prod = prior ? { enquiries: prior.enquiries, quotes: prior.quotes, commissionLedger: prior.commissionLedger, foundingEntitlements: prior.foundingEntitlements, completedBookings: prior.completedBookings, completionConfirmations: prior.completionConfirmations, receiptArtefacts: prior.receiptArtefacts, rateLimits: prior.rateLimits, otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
     store = seedDemoVendors(createStore());
     if (users) { store.users = users; store.sessions = sessions; store.mfaChallenges = challenges || new Map(); store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod); }
     const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", pricePer: 5000 };
@@ -52,7 +54,7 @@ export function createApi(options = {}) {
   else if (options.store) store = options.store;
   else if (demoEnabled(envOfEarly())) seed();
   else store = createStore(); // unset/production env: no demo seed, fail closed
-  ensureAuthStore(store); ensureProductionStore(store); ensureRateLimitStore(store);
+  ensureAuthStore(store); ensureProductionStore(store); ensureRateLimitStore(store); ensureCityPricingStore(store);
   const envForConfig = () => ({ ...process.env, ...(options.env || {}) });
   // Bedrock: legacy pilot keeps USE_BEDROCK; named staging/production also
   // requires FEATURE_BEDROCK=1 (fail closed).
@@ -150,6 +152,19 @@ export function createApi(options = {}) {
     refunds: actor?.role === "admin" ? store.refunds : [],
     notifications: actor?.role === "admin" ? store.notifications.slice(-100).reverse() : store.notifications.filter((x) => x.userId === actor?.id),
     categories: CATEGORIES, categoryRegistry: publicCategories(), availability: publicAvailability(actor), artists: artists(actor),
+    cities: publicCities(envOf()),
+    quotes: actor ? (store.quotes || []).filter((q) => actor.role === "admin" || q.createdBy === actor.id ||
+      store.vendors.get(q.artistVendorId)?.ownerUserId === actor.id).map(publicQuote) : [],
+    commissionLedger: actor?.role === "admin" ? (store.commissionLedger || []).map(publicLedgerEntry)
+      : actor ? (store.commissionLedger || []).filter((x) => store.vendors.get(x.artistVendorId)?.ownerUserId === actor.id).map(publicLedgerEntry) : [],
+    foundingEntitlements: actor?.role === "admin" ? (store.foundingEntitlements || []).map(publicEntitlement)
+      : actor ? (store.foundingEntitlements || []).filter((x) => store.vendors.get(x.artistVendorId)?.ownerUserId === actor.id).map(publicEntitlement) : [],
+    completedBookings: actor ? (store.completedBookings || []).filter((b) => actor.role === "admin" ||
+      store.vendors.get(b.artistVendorId)?.ownerUserId === actor.id ||
+      store.quotes.find((q) => q.id === b.quoteId)?.createdBy === actor.id).map(publicCompletedBooking) : [],
+    completionConfirmations: actor ? (store.completionConfirmations || []).filter((c) => actor.role === "admin" ||
+      c.confirmedBy === actor.id ||
+      store.vendors.get(c.artistVendorId)?.ownerUserId === actor.id).map(publicCompletionConfirmation) : [],
     demoDate: DEMO_DATE,
   });
 
@@ -239,7 +254,7 @@ export function createApi(options = {}) {
     const normalizedHeaders = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k).toLowerCase(), v]));
     try {
       const actor = authenticate(store, normalizedHeaders);
-      const ipScopedBuckets = new Set(["login", "register", "otpRequest", "waitlist", "vendorJoin"]);
+      const ipScopedBuckets = new Set(["login", "register", "otpRequest", "waitlist", "vendorJoin", "enquiry"]);
       const ipLimitMap = (bucket) => {
         const ipKey = `${bucket}Ip`;
         const src = options.rateLimits || RATE_LIMITS;
@@ -269,6 +284,22 @@ export function createApi(options = {}) {
       if (path === "/api/catalog/categories") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
         return ok(200, { categories: publicCategories() });
+      }
+      if (path === "/api/catalog/cities") {
+        if (verb !== "GET") return methodNotAllowed(["GET"]);
+        return ok(200, { cities: publicCities(envOf()),
+          note: "India-wide enquiries and artist applications; booking opens city-by-city, Hyderabad first." });
+      }
+      if (path === "/api/admin/enquiries") {
+        if (verb !== "GET") return methodNotAllowed(["GET"]);
+        requireRole(actor, ["admin"]);
+        return ok(200, { enquiries: (store.enquiries || []).map(adminEnquiry) });
+      }
+      if (path === "/api/admin/commission") {
+        if (verb !== "GET") return methodNotAllowed(["GET"]);
+        requireRole(actor, ["admin"]);
+        return ok(200, { ledger: (store.commissionLedger || []).map(publicLedgerEntry),
+          foundingEntitlements: (store.foundingEntitlements || []).map(publicEntitlement) });
       }
       if (path === "/api/admin/waitlist") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
@@ -492,7 +523,7 @@ export function createApi(options = {}) {
         if (!normalizedHeaders["x-demo-session"] || actor) requireRole(actor, ["admin"]);
         if (path === "/api/seed") seed();
         else {
-          const users = store.users, sessions = store.sessions, challenges = store.mfaChallenges, auditLog = store.audit, userSeq = store.userSeq, evidence = store.verificationEvidence, prod = { otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
+          const users = store.users, sessions = store.sessions, challenges = store.mfaChallenges, auditLog = store.audit, userSeq = store.userSeq, evidence = store.verificationEvidence, prod = { enquiries: store.enquiries, quotes: store.quotes, commissionLedger: store.commissionLedger, foundingEntitlements: store.foundingEntitlements, completedBookings: store.completedBookings, completionConfirmations: store.completionConfirmations, receiptArtefacts: store.receiptArtefacts, otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
           store = seedDemoVendors(createStore());
           store.users = users; store.sessions = sessions; store.mfaChallenges = challenges || new Map(); store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod);
         }
@@ -514,6 +545,88 @@ export function createApi(options = {}) {
         const result = addBooking(store, { ...body, ownerUserId: vendor?.ownerUserId || null }, normalizedHeaders["idempotency-key"] || body.idempotencyKey);
         audit(store, actor, "booking_added", result.pool.id, { vendorId: body.vendorId, counter: result.pool.counter });
         return ok(201, { ...result, ...(result.pool ? { pool: poolFor(result.pool, actor) } : {}), state: state(actor) });
+      }
+      if (path === "/api/serviceability") {
+        return ok(200, serviceability(envOf(), body, RuleError));
+      }
+      if (path === "/api/enquiries" || path === "/api/city-waitlist") {
+        rateLimit("enquiry", String(body.email || "").toLowerCase());
+        const { enquiry, duplicate } = createEnquiry(store,
+          { ...body, kind: path === "/api/city-waitlist" ? "waitlist" : body.kind }, RuleError);
+        if (!duplicate) audit(store, actor, enquiry.kind === "waitlist" ? "city_waitlist_joined" : "enquiry_received",
+          enquiry.cityId, { enquiryId: enquiry.id, categoryId: enquiry.categoryId });
+        return ok(duplicate ? 200 : 201, publicEnquiry(enquiry, duplicate));
+      }
+      if (path === "/api/admin/enquiries/status") {
+        requireRole(actor, ["admin"]); rateLimit("adminAction", actor.id);
+        const enquiry = (store.enquiries || []).find((x) => x.id === body.id);
+        if (!enquiry) { const e = new RuleError("ENQUIRY_NOT_FOUND", "Enquiry not found"); e.status = 404; throw e; }
+        if (!ENQUIRY_STATUSES.has(body.status)) { const e = new RuleError("BAD_STATUS", "Status must be NEW, CONTACTED, QUOTED or CLOSED"); e.status = 422; throw e; }
+        enquiry.status = body.status;
+        audit(store, actor, "enquiry_status_updated", enquiry.cityId, { enquiryId: enquiry.id, status: enquiry.status });
+        return ok(200, { enquiry: adminEnquiry(enquiry) });
+      }
+      if (path === "/api/profile/pricing") {
+        requireRole(actor, ["artist"]);
+        const vendor = [...store.vendors.values()].find((v) => v.ownerUserId === actor.id && v.type === "artist");
+        if (!vendor) { const e = new RuleError("NO_VENDOR", "Artist profile not found"); e.status = 404; throw e; }
+        const pricing = setArtistPricing(vendor, body, RuleError);
+        audit(store, actor, "artist_pricing_updated", vendor.id, { perGuestPricePaise: pricing.perGuestPricePaise });
+        return ok(200, { pricing });
+      }
+      if (path === "/api/profile/commission-terms") {
+        requireRole(actor, ["artist"]);
+        const vendor = [...store.vendors.values()].find((v) => v.ownerUserId === actor.id && v.type === "artist");
+        if (!vendor) { const e = new RuleError("NO_VENDOR", "Artist profile not found"); e.status = 404; throw e; }
+        const commissionTerms = acceptCommissionTerms(vendor, body, RuleError);
+        audit(store, actor, "commission_terms_accepted", vendor.id, { version: commissionTerms.version });
+        return ok(200, { commissionTerms });
+      }
+      if (path === "/api/quotes") {
+        requireRole(actor, ["salon", "artist", "admin"]);
+        const quote = createQuote(store, body, actor, RuleError);
+        audit(store, actor, "quote_issued", quote.artistVendorId, { quoteId: quote.id, totalPaise: quote.totalPaise });
+        return ok(201, { quote: publicQuote(quote) });
+      }
+      if (path === "/api/quotes/accept") {
+        requireUser(actor);
+        const quote = acceptQuote(store, body.quoteId, actor, envOf(), RuleError);
+        audit(store, actor, "quote_accepted", quote.artistVendorId, { quoteId: quote.id });
+        return ok(200, { quote: publicQuote(quote) });
+      }
+      if (path === "/api/bookings/completion-confirmation") {
+        requireUser(actor);
+        const { confirmation, duplicate } = createCompletionConfirmation(store, body, actor, envOf(), RuleError);
+        if (!duplicate) audit(store, actor, "booking_completion_confirmed", confirmation.artistVendorId,
+          { confirmationId: confirmation.id, quoteId: confirmation.quoteId, receiptArtefactId: confirmation.receiptArtefactId, receiptSha256: confirmation.receiptSha256, receiptSizeBytes: confirmation.receiptSizeBytes });
+        return ok(duplicate ? 200 : 201, { confirmation: publicCompletionConfirmation(confirmation), duplicate });
+      }
+      if (path === "/api/admin/bookings/complete") {
+        requireRole(actor, ["admin"]); rateLimit("adminAction", actor.id);
+        const { booking, duplicate } = completeBooking(store, body, actor, envOf(), RuleError);
+        if (!duplicate) audit(store, actor, "booking_completed", booking.artistVendorId,
+          { bookingId: booking.id, quoteId: booking.quoteId, guests: booking.guests });
+        return ok(duplicate ? 200 : 201, { booking: publicCompletedBooking(booking), duplicate });
+      }
+      if (path === "/api/admin/founding/assign") {
+        requireRole(actor, ["admin"]); rateLimit("adminAction", actor.id);
+        const { entitlement, duplicate } = assignFounding(store, body, envOf(), RuleError);
+        if (!duplicate) audit(store, actor, "founding_slot_assigned", entitlement.artistVendorId, { slot: entitlement.slot });
+        return ok(duplicate ? 200 : 201, { entitlement: publicEntitlement(entitlement), duplicate });
+      }
+      if (path === "/api/admin/commission/record") {
+        requireRole(actor, ["admin"]); rateLimit("adminAction", actor.id);
+        const { entry, duplicate } = recordCommission(store, body, envOf(), RuleError);
+        if (!duplicate) audit(store, actor, "commission_recorded", entry.artistVendorId,
+          { bookingRef: entry.bookingRef, commissionPaise: entry.commissionPaise, rateBps: entry.rateBps });
+        return ok(duplicate ? 200 : 201, { entry: publicLedgerEntry(entry), duplicate });
+      }
+      if (path === "/api/admin/commission/adjust") {
+        requireRole(actor, ["admin"]); rateLimit("adminAction", actor.id);
+        const entry = adjustCommission(store, body, envOf(), RuleError);
+        audit(store, actor, "commission_adjusted", entry.artistVendorId,
+          { bookingRef: entry.bookingRef, commissionPaise: entry.commissionPaise });
+        return ok(201, { entry: publicLedgerEntry(entry) });
       }
       if (path === "/api/waitlist") {
         rateLimit("waitlist", String(body.email || "").toLowerCase());

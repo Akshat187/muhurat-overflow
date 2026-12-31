@@ -25,6 +25,8 @@ export function serializeStore(store) {
     rateLimits: store.rateLimits || {},
     waitlist: store.waitlist || [],
     verificationEvidence: store.verificationEvidence || {},
+    enquiries: store.enquiries || [], quotes: store.quotes || [],
+    commissionLedger: store.commissionLedger || [], foundingEntitlements: store.foundingEntitlements || [], completedBookings: store.completedBookings || [], completionConfirmations: store.completionConfirmations || [], receiptArtefacts: store.receiptArtefacts || [],
   });
 }
 export function restoreStore(payload) {
@@ -50,6 +52,13 @@ export function restoreStore(payload) {
     rateLimits: data.rateLimits && typeof data.rateLimits === "object" ? data.rateLimits : {},
     waitlist: Array.isArray(data.waitlist) ? data.waitlist : [],
     verificationEvidence: data.verificationEvidence && typeof data.verificationEvidence === "object" && !Array.isArray(data.verificationEvidence) ? data.verificationEvidence : {},
+    enquiries: Array.isArray(data.enquiries) ? data.enquiries : [],
+    quotes: Array.isArray(data.quotes) ? data.quotes : [],
+    commissionLedger: Array.isArray(data.commissionLedger) ? data.commissionLedger : [],
+    foundingEntitlements: Array.isArray(data.foundingEntitlements) ? data.foundingEntitlements : [],
+    completedBookings: Array.isArray(data.completedBookings) ? data.completedBookings : [],
+    completionConfirmations: Array.isArray(data.completionConfirmations) ? data.completionConfirmations : [],
+    receiptArtefacts: Array.isArray(data.receiptArtefacts) ? data.receiptArtefacts : [],
   };
 }
 

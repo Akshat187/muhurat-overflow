@@ -53,7 +53,7 @@ const corsPreflight = () => ({
 export const MUTATING = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/mfa/verify", "/api/auth/mfa/enrol", "/api/auth/mfa/confirm", "/api/auth/mfa/disable", "/api/auth/sessions/revoke-all", "/api/auth/otp/request", "/api/auth/otp/verify", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/refunds/mark-refunded", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid", "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry",
   "/api/admin/claim-production", "/api/admin/recover-production", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export", "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/assignments/artist-cancel", "/api/seed", "/api/reset",
-  "/api/vendors", "/api/waitlist", "/api/profile/day-rate", "/api/accept", "/api/reject", "/api/approve-fee", "/api/admin/backup-fee/propose", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
+  "/api/vendors", "/api/waitlist", "/api/enquiries", "/api/city-waitlist", "/api/admin/enquiries/status", "/api/profile/pricing", "/api/profile/commission-terms", "/api/quotes", "/api/quotes/accept", "/api/admin/founding/assign", "/api/admin/commission/record", "/api/admin/commission/adjust", "/api/admin/bookings/complete", "/api/bookings/completion-confirmation", "/api/profile/day-rate", "/api/accept", "/api/reject", "/api/approve-fee", "/api/admin/backup-fee/propose", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);
 export const isMutating = (method, path) =>
   method === "POST" && (MUTATING.has(path) ||
@@ -83,7 +83,7 @@ export function chooseSnapshotScope(method, path, headers = {}, body = {}, sched
   if (/^\/api\/vendors\/[^/]+\/terms\/accept$/.test(path)) return "production";
   if (path === "/api/vendors" && method === "POST") return "production"; // real application, admin must see it
   if (path === "/api/vendors/find") return "production";
-  if (path === "/api/waitlist" || path.startsWith("/api/catalog/") || path === "/api/admin/waitlist") return "production";
+  if (["/api/waitlist", "/api/enquiries", "/api/city-waitlist", "/api/serviceability", "/api/quotes", "/api/quotes/accept", "/api/bookings/completion-confirmation"].includes(path) || path.startsWith("/api/catalog/") || path === "/api/admin/waitlist") return "production";
   // Travel: real-pool access needs production auth; only an explicit demo
   // session may read the labelled demo pool from its isolated snapshot.
   if (path === "/api/travel/match" && !h["x-demo-session"]) return "production";
@@ -703,7 +703,7 @@ export function createHandler(options = {}) {
           console.error(JSON.stringify({ event: "dual_write_health_load_failed", name: healthErr?.name || "Error", at: new Date().toISOString() }));
         }
       }
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < 8; attempt++) {
         let loaded = null, loadedEntities = null;
         if (mode === "entity") loadedEntities = await persistence.loadEntities();
         if (!loadedEntities) loaded = await persistence.load();
@@ -817,7 +817,7 @@ export function createHandler(options = {}) {
               }
             }
           } catch (error) {
-            if (error?.name === "ConditionalCheckFailedException" && attempt < 2) {
+            if (error?.name === "ConditionalCheckFailedException") {
               // Provider side effects (Razorpay order/refund, OTP SMS) must
               // never be repeated by a snapshot-conflict retry: the first
               // call may already have succeeded at the provider while its
@@ -825,6 +825,11 @@ export function createHandler(options = {}) {
               if (["/api/payments/order", "/api/payments/refund", "/api/auth/otp/request"].includes(path))
                 return json(409, { error: "STATE_CONFLICT_PROVIDER_RECONCILE",
                   message: "State changed during the provider call. Do not retry blindly; check the provider/dashboard first." });
+              if (attempt >= 7)
+                return json(409, { error: "STATE_CONFLICT", message: "Please retry the request" });
+              // Jittered backoff desynchronises concurrent Lambdas racing
+              // the same conditional snapshot write (commission/founding).
+              await new Promise((r) => setTimeout(r, Math.min(5 * (attempt + 1), 25) + Math.random() * 10));
               continue;
             }
             throw error;
