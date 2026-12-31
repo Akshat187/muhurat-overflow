@@ -21,6 +21,10 @@ export const RATE_LIMITS = {
   waitlistIp: [15, 60 * 60 * 1000],
   contactReveal: [20, 60 * 60 * 1000],
   adminRecovery: [20, 60 * 60 * 1000],
+  mfa: [10, 15 * 60 * 1000],
+  mfaIp: [30, 15 * 60 * 1000],
+  adminAction: [120, 60 * 60 * 1000],
+  verificationReview: [60, 60 * 60 * 1000],
 };
 
 export function ensureRateLimitStore(store) {

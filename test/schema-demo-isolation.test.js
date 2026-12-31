@@ -165,9 +165,9 @@ test("API boundary: public artist listing only with server evidence", async () =
 });
 
 test("API boundary: admin approval writes server evidence, then public", async () => {
-  const api = createApi({ env: { MUHURAT_ENV: "production", NODE_ENV: "production" } });
+  const api = createApi({ env: { MUHURAT_ENV: "staging", NODE_ENV: "production", ADMIN_BOOTSTRAP_SECRET: "test-bootstrap" } });
   const reg = async (role, email, phone, listingConsent) => (await api.handle("POST", "/api/auth/register",
-    { role, name: role, email, phone, area: "Madhapur", password: "password1234", dayRate: 6000, shopName: "Trust Artist", proofLink: "https://instagram.com/trust", listingConsent }, {})).body;
+    { role, name: role, email, phone, area: "Madhapur", password: "password1234", dayRate: 6000, shopName: "Trust Artist", proofLink: "https://instagram.com/trust", listingConsent, bootstrapSecret: "test-bootstrap" }, {})).body;
   const admin = await reg("admin", "trust-admin@test.in", "9811111142");
   const artist = await reg("artist", "trust-artist@test.in", "9811111143", true);
   const vendorId = artist.user.vendorId;

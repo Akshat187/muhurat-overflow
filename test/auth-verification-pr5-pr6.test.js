@@ -1,0 +1,132 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createApi } from "../src/api.js";
+import { registerUser } from "../src/auth.js";
+import { totpCode } from "../src/mfa.js";
+import { isMutating } from "../src/lambda.js";
+
+const auth = (t) => ({ authorization: `Bearer ${t}` });
+function register(api, role, email, phone, extra = {}) {
+  const r = api.handle("POST", "/api/auth/register",
+    { role, name: "Test User", email, phone, password: "password-1234", area: "Madhapur",
+      shopName: "Glow Studio", dayRate: 6000, proofLink: "https://instagram.com/glowtest",
+      listingConsent: true, ...extra });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  return r.body;
+}
+
+test("PR5 production: no public first-admin bootstrap or recovery", () => {
+  const api = createApi({ env: { MUHURAT_ENV: "production", ADMIN_BOOTSTRAP_SECRET: "owner-secret" } });
+  const r = api.handle("POST", "/api/auth/register",
+    { role: "admin", name: "Admin", email: "a@test.in", phone: "9811111111", password: "password-1234", bootstrapSecret: "owner-secret" });
+  assert.equal(r.status, 403); assert.equal(r.body.error, "ADMIN_BOOTSTRAP_DISABLED");
+  const rec = api.handle("POST", "/api/admin/recover-production",
+    { name: "Admin", email: "a@test.in", phone: "9811111111", password: "password-1234", bootstrapSecret: "owner-secret" });
+  assert.equal(rec.status, 403); assert.equal(rec.body.error, "ADMIN_BOOTSTRAP_DISABLED");
+  assert.equal([...api.store.users.values()].filter((u) => u.role === "admin").length, 0);
+});
+
+test("PR5 staging: first admin requires bootstrap secret", () => {
+  const api = createApi({ env: { MUHURAT_ENV: "staging" } });
+  assert.throws(() => registerUser(api.store,
+    { role: "admin", name: "Admin", email: "a@test.in", phone: "9811111111", password: "password-1234" }, null,
+    { MUHURAT_ENV: "staging" }), /bootstrap secret/i);
+});
+
+test("PR5 admin MFA enrol, login challenge, recovery code single-use", () => {
+  const api = createApi();
+  const admin = register(api, "admin", "admin@test.in", "9811111112");
+  const enrol = api.handle("POST", "/api/auth/mfa/enrol", {}, auth(admin.token));
+  assert.equal(enrol.status, 200); assert.ok(enrol.body.secret);
+  const confirm = api.handle("POST", "/api/auth/mfa/confirm",
+    { code: totpCode(enrol.body.secret) }, auth(admin.token));
+  assert.equal(confirm.status, 200); assert.equal(confirm.body.recoveryCodes.length, 8);
+  const login = api.handle("POST", "/api/auth/login", { email: "admin@test.in", password: "password-1234" });
+  assert.equal(login.body.mfaRequired, true); assert.ok(!login.body.token);
+  const bad = api.handle("POST", "/api/auth/mfa/verify", { mfaChallenge: login.body.mfaChallenge, code: "000000" });
+  assert.equal(bad.status, 401);
+  const good = api.handle("POST", "/api/auth/mfa/verify",
+    { mfaChallenge: login.body.mfaChallenge, code: totpCode(enrol.body.secret) });
+  assert.equal(good.status, 200); assert.ok(good.body.token);
+  // Recovery code works once
+  const login2 = api.handle("POST", "/api/auth/login", { email: "admin@test.in", password: "password-1234" });
+  const rec = api.handle("POST", "/api/auth/mfa/verify",
+    { mfaChallenge: login2.body.mfaChallenge, code: confirm.body.recoveryCodes[0] });
+  assert.equal(rec.status, 200);
+  const login3 = api.handle("POST", "/api/auth/login", { email: "admin@test.in", password: "password-1234" });
+  const reuse = api.handle("POST", "/api/auth/mfa/verify",
+    { mfaChallenge: login3.body.mfaChallenge, code: confirm.body.recoveryCodes[0] });
+  assert.equal(reuse.status, 401);
+  assert.ok(api.store.audit.some((x) => x.action === "account_mfa_enabled"));
+});
+
+test("PR5 suspended user cannot login or use old session; last admin protected", () => {
+  const api = createApi();
+  const admin = register(api, "admin", "admin2@test.in", "9811111113");
+  const salon = register(api, "salon", "salon@test.in", "9811111114");
+  const self = api.handle("POST", `/api/admin/users/${admin.user.id}/status`, { status: "suspended" }, auth(admin.token));
+  assert.equal(self.status, 422);
+  const r = api.handle("POST", `/api/admin/users/${salon.user.id}/status`, { status: "suspended" }, auth(admin.token));
+  assert.equal(r.status, 200);
+  assert.equal(api.handle("GET", "/api/auth/me", {}, auth(salon.token)).status, 401);
+  assert.equal(api.handle("POST", "/api/auth/login", { email: "salon@test.in", password: "password-1234" }).status, 403);
+  const back = api.handle("POST", `/api/admin/users/${salon.user.id}/status`, { status: "active" }, auth(admin.token));
+  assert.equal(back.status, 200);
+  assert.equal(api.handle("POST", "/api/auth/login", { email: "salon@test.in", password: "password-1234" }).status, 200);
+});
+
+test("PR6 verification workflow: no auto-approval, explicit steps to listing", () => {
+  const api = createApi();
+  const admin = register(api, "admin", "admin3@test.in", "9811111115");
+  const artist = register(api, "artist", "artist@test.in", "9811111116");
+  const vid = artist.user.vendorId;
+  const vendor = () => api.store.vendors.get(vid);
+  assert.equal(vendor().verification.state, "application_received");
+  assert.equal(vendor().status, "pending");
+  const step = (action, body = {}, token = admin.token) =>
+    api.handle("POST", `/api/admin/vendors/${vid}/verification`, { action, ...body }, auth(token));
+  // Cannot skip steps, salon/artist cannot self-verify
+  assert.equal(step("approve_listing").status, 409);
+  assert.equal(step("request_identity", {}, artist.token).status, 403);
+  assert.equal(step("request_identity").status, 200);
+  assert.equal(step("verify_identity").status, 422); // method required
+  assert.equal(step("verify_identity", { method: "video call, name matched" }).status, 200);
+  assert.equal(step("verify_proof").status, 200);
+  // Terms not accepted yet -> cannot verify
+  assert.equal(step("verify").status, 422);
+  const terms = api.handle("POST", `/api/vendors/${vid}/terms/accept`, { accept: true }, auth(artist.token));
+  assert.equal(terms.status, 200);
+  assert.equal(step("verify").status, 200);
+  assert.equal(vendor().status, "pending"); // verified is not listed yet
+  assert.equal(step("approve_listing").status, 200);
+  assert.equal(vendor().status, "approved");
+  assert.ok(api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === vid));
+  // Suspend removes from public, reinstate needs re-approve listing
+  assert.equal(step("suspend", { reason: "complaint review" }).status, 200);
+  assert.ok(!api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === vid));
+  assert.equal(step("reinstate").status, 200);
+  assert.equal(vendor().status, "pending");
+  assert.ok(api.store.audit.some((x) => x.action === "vendor_verification_transition"));
+  assert.ok(api.store.audit.some((x) => x.action === "vendor_terms_accepted"));
+});
+
+test("PR6 approve_listing blocked without explicit listing consent", () => {
+  const api = createApi();
+  const admin = register(api, "admin", "admin4@test.in", "9811111117");
+  const artist = register(api, "artist", "artist2@test.in", "9811111118", { listingConsent: false });
+  const vid = artist.user.vendorId;
+  const step = (action, body = {}) =>
+    api.handle("POST", `/api/admin/vendors/${vid}/verification`, { action, ...body }, auth(admin.token));
+  step("request_identity"); step("verify_identity", { method: "call" }); step("verify_proof");
+  api.handle("POST", `/api/vendors/${vid}/terms/accept`, { accept: true }, auth(artist.token));
+  assert.equal(step("verify").status, 200);
+  const r = step("approve_listing");
+  assert.equal(r.status, 422); assert.equal(r.body.error, "LISTING_CONSENT_REQUIRED");
+});
+
+test("PR5/PR6 new routes are mutating in Lambda", () => {
+  for (const p of ["/api/auth/mfa/verify", "/api/auth/mfa/enrol", "/api/auth/sessions/revoke-all",
+    "/api/admin/vendors/vendor-1/verification", "/api/vendors/vendor-1/terms/accept",
+    "/api/admin/users/user-1/status"])
+    assert.ok(isMutating("POST", p), p);
+});
