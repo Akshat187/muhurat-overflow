@@ -13,6 +13,7 @@ import { validateWaitlist, waitlistItems, publicWaitlistLead, adminWaitlistLead,
 import { RuleError } from "./rules.js";
 import { entityChecksum, entityItemsToStore, marshallItem, phoneHashOf, storageMode,
   storeToEntityItems, unmarshallItem } from "./entity-store.js";
+import { resolveEnvironment } from "./config.js";
 import { getDualWriteStatus, hydrateDualWriteStatus, markBackupFailed, markBackupStored, recordDualWriteError, recordDualWriteOk } from "./production.js";
 
 const json = (statusCode, value, headers = {}) => ({
@@ -50,14 +51,16 @@ const corsPreflight = () => ({
 });
 
 export const MUTATING = new Set([
-  "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/otp/request", "/api/auth/otp/verify", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/refunds/mark-refunded", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid", "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry",
+  "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/mfa/verify", "/api/auth/mfa/enrol", "/api/auth/mfa/confirm", "/api/auth/mfa/disable", "/api/auth/sessions/revoke-all", "/api/auth/otp/request", "/api/auth/otp/verify", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/refunds/mark-refunded", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid", "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry",
   "/api/admin/claim-production", "/api/admin/recover-production", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export", "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/assignments/artist-cancel", "/api/seed", "/api/reset",
   "/api/vendors", "/api/waitlist", "/api/profile/day-rate", "/api/accept", "/api/reject", "/api/approve-fee", "/api/admin/backup-fee/propose", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);
 export const isMutating = (method, path) =>
   method === "POST" && (MUTATING.has(path) ||
     /^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path) ||
-    /^\/api\/admin\/vendors\/[^/]+\/contact\/reveal$/.test(path));
+    /^\/api\/admin\/vendors\/[^/]+\/(contact\/reveal|verification)$/.test(path) ||
+    /^\/api\/vendors\/[^/]+\/terms\/accept$/.test(path) ||
+    /^\/api\/admin\/users\/[^/]+\/status$/.test(path));
 
 export function sanitizeSessionId(v) {
   const s = String(v || "").trim().toLowerCase();
@@ -77,6 +80,7 @@ export function chooseSnapshotScope(method, path, headers = {}, body = {}, sched
   if (scheduled || h.authorization) return "production";
   if (/^\/api\/(auth|admin|payments|payouts|notifications|profile)\//.test(path)) return "production";
   if (/^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path)) return "production";
+  if (/^\/api\/vendors\/[^/]+\/terms\/accept$/.test(path)) return "production";
   if (path === "/api/vendors" && method === "POST") return "production"; // real application, admin must see it
   if (path === "/api/vendors/find") return "production";
   if (path === "/api/waitlist" || path.startsWith("/api/catalog/") || path === "/api/admin/waitlist") return "production";
@@ -482,6 +486,9 @@ export function createHandler(options = {}) {
   const memoryApi = (options.persistence || options.persistenceFor || useDynamo) ? null : createApi({ mode: "aws-lambda-memory", env, fetch: options.fetch, kms: options.kms||globalThis.__muhuratKms||null, kmsKeyId: process.env.CONTACT_KMS_KEY_ID||"alias/muhurat-contact-vault", hmacSecret: options.hmacSecret||null, hmacKeyId: process.env.CONTACT_HMAC_KEY_ID||null });
 
   async function claimProductionAdmin(headers, body) {
+    const environment = resolveEnvironment(env);
+    if (environment.explicit && environment.valid && environment.name === "production")
+      return json(403, { error: "ADMIN_BOOTSTRAP_DISABLED", message: "Claim-production is disabled in explicit production" });
     // Migration for an admin created before this fix inside a browser demo
     // snapshot. Requires BOTH the admin password and ADMIN_BOOTSTRAP_SECRET
     // (Lambda env, set by Akshat only); neither is stored or logged.

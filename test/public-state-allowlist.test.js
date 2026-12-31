@@ -10,12 +10,12 @@ function seedRealPool(api, ownerUserId) {
   api.store.vendors.set("vendor-real-salon", {
     id: "vendor-real-salon", shopName: "Real Salon", area: "Madhapur", city: "Hyderabad",
     type: "salon", workType: "party-makeup", dayRate: 9000, proofLink: "https://instagram.com/realsalon",
-    status: "approved", demo: false, ownerUserId, phone: "9812345678", lat: 17.44, lng: 78.39, appliedAt: "2026-11-30T00:00:00Z", listingConsent: true, listingConsentAt: "2026-12-01T00:00:00Z", listingConsentVersion: "listing-consent-v1",
+    status: "approved", demo: false, ownerUserId, phone: "9812345678", lat: 17.44, lng: 78.39, appliedAt: "2026-11-30T00:00:00Z", listingConsent: true, listingConsentAt: "2026-12-01T00:00:00Z", listingConsentVersion: "listing-consent-v1", verification: { state: "approved_for_listing", identityVerifiedAt: "2026-12-01T00:00:00Z", identityMethod: "video call", identityEvidenceRef: "identity-check-1", proofVerifiedAt: "2026-12-01T00:00:00Z", proofEvidenceRef: "https://instagram.com/realsalon", termsAcceptedAt: "2026-12-01T00:00:00Z", termsVersion: "vendor-terms-v1", decidedBy: "admin-1", decidedAt: "2026-12-01T00:00:00Z", history: [{action:"verify_identity",actorRole:"admin",evidenceRef:"identity-check-1"},{action:"verify_proof",actorRole:"admin",evidenceRef:"https://instagram.com/realsalon"},{action:"approve_listing",actorRole:"admin"}] },
   });
   api.store.vendors.set("vendor-real-artist", {
     id: "vendor-real-artist", shopName: "Real Artist", area: "Madhapur", city: "Hyderabad",
     type: "artist", workType: "party-makeup", dayRate: 4500, proofLink: "https://instagram.com/realartist",
-    status: "approved", demo: false, ownerUserId: "artist-user-secret", phone: "9812345679", lat: 17.44, lng: 78.39, appliedAt: "2026-11-30T00:00:00Z", listingConsent: true, listingConsentAt: "2026-12-01T00:00:00Z", listingConsentVersion: "listing-consent-v1",
+    status: "approved", demo: false, ownerUserId: "artist-user-secret", phone: "9812345679", lat: 17.44, lng: 78.39, appliedAt: "2026-11-30T00:00:00Z", listingConsent: true, listingConsentAt: "2026-12-01T00:00:00Z", listingConsentVersion: "listing-consent-v1", verification: { state: "approved_for_listing", identityVerifiedAt: "2026-12-01T00:00:00Z", identityMethod: "video call", identityEvidenceRef: "identity-check-1", proofVerifiedAt: "2026-12-01T00:00:00Z", proofEvidenceRef: "https://instagram.com/realartist", termsAcceptedAt: "2026-12-01T00:00:00Z", termsVersion: "vendor-terms-v1", decidedBy: "admin-1", decidedAt: "2026-12-01T00:00:00Z", history: [{action:"verify_identity",actorRole:"admin",evidenceRef:"identity-check-1"},{action:"verify_proof",actorRole:"admin",evidenceRef:"https://instagram.com/realartist"},{action:"approve_listing",actorRole:"admin"}] },
   });
   // Server-written verification evidence (PR28 trust boundary).
   api.store.verificationEvidence ||= {};

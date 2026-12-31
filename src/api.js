@@ -7,7 +7,9 @@ import {
   approveRevisedFee, proposeBackupFee, commitShare, payShareSimulation, recoverPool, setAvailability, joinVendor, parseChat, publicPool, publicVendor, respondAssignment,
   reviewVendor, runScheduledJobs, seedDemoVendors, demoDate, updateArtistDayRate, isPublicVendor, isDemoPool,
 } from "./rules.js";
-import { audit, authenticate, createSession, ensureAuthStore, loginUser, logoutUser, publicUser, recoverProductionAdmin, registerUser, requireRole, requireUser } from "./auth.js";
+import { audit, authenticate, completeMfaLogin, createSession, ensureAuthStore, loginUser, logoutUser, publicUser, recoverProductionAdmin, registerUser, requireOwnership, requireRole, requireUser, revokeUserSessions, setUserStatus } from "./auth.js";
+import { confirmMfaEnrolment, disableMfa, mfaEnabled, startMfaEnrolment } from "./mfa.js";
+import { acceptTerms, ensureVerification, legacyReviewVerification, publicVerification, transitionVerification, validVerificationRecord } from "./verification.js";
 import { parseWithFallback } from "./aws-plan.js";
 import { restoreStore, serializeStore } from "./persistence.js";
 import { pushTrace } from "./trace.js";
@@ -24,7 +26,7 @@ import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefund
 
 export const DEMO_DATE = demoDate();
 const POST_ROUTES = new Set([
-  "/api/auth/register", "/api/auth/login", "/api/auth/logout",
+  "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/mfa/verify", "/api/auth/mfa/enrol", "/api/auth/mfa/confirm", "/api/auth/mfa/disable", "/api/auth/sessions/revoke-all",
   "/api/auth/otp/request", "/api/auth/otp/login", "/api/auth/otp/verify", "/api/auth/whatsapp-opt-in",
   "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/refunds/mark-refunded", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid",
   "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry", "/api/travel/match", "/api/admin/recover-production",
@@ -38,10 +40,10 @@ export function createApi(options = {}) {
   let store;
   function seed() {
     const prior = store ? ensureAuthStore(store) : null;
-    const users = prior?.users, sessions = prior?.sessions, auditLog = prior?.audit, userSeq = prior?.userSeq, evidence = prior?.verificationEvidence;
+    const users = prior?.users, sessions = prior?.sessions, challenges = prior?.mfaChallenges, auditLog = prior?.audit, userSeq = prior?.userSeq, evidence = prior?.verificationEvidence;
     const prod = prior ? { rateLimits: prior.rateLimits, otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
     store = seedDemoVendors(createStore());
-    if (users) { store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod); }
+    if (users) { store.users = users; store.sessions = sessions; store.mfaChallenges = challenges || new Map(); store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod); }
     const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", pricePer: 5000 };
     addBooking(store, { ...base, vendorId: "demo-salon-a", vendor: "Salon A (demo)", slot: "10:00", count: 2 }, "seed-a");
     addBooking(store, { ...base, vendorId: "demo-salon-b", vendor: "Salon B (demo)", slot: "13:00", count: 2 }, "seed-b");
@@ -71,7 +73,8 @@ export function createApi(options = {}) {
     // Evidence is valid only with BOTH explicit vendor listing consent
     // (separate from appliedAt) and admin approval. No consent = hidden,
     // even if stored/legacy evidence exists.
-    if (!vendor || vendor.demo || !vendor.proofLink || vendor.listingConsent !== true || !vendor.listingConsentAt) return null;
+    if (!vendor || vendor.demo || !vendor.proofLink || vendor.listingConsent !== true || !vendor.listingConsentAt ||
+        !validVerificationRecord(vendor)) return null;
     const stored = store.verificationEvidence[subjectId];
     if (stored) return stored.consentAt === vendor.listingConsentAt ? stored : null;
 
@@ -295,7 +298,10 @@ export function createApi(options = {}) {
       }
       const vendorReview = path.match(/^\/api\/vendors\/([^/]+)\/(approve|reject)$/);
       const contactReveal = path.match(/^\/api\/admin\/vendors\/([^/]+)\/contact\/reveal$/);
-      if (!POST_ROUTES.has(path) && !vendorReview && !contactReveal)
+      const verificationRoute = path.match(/^\/api\/admin\/vendors\/([^/]+)\/verification$/);
+      const vendorTermsRoute = path.match(/^\/api\/vendors\/([^/]+)\/terms\/accept$/);
+      const userStatusRoute = path.match(/^\/api\/admin\/users\/([^/]+)\/status$/);
+      if (!POST_ROUTES.has(path) && !vendorReview && !contactReveal && !verificationRoute && !vendorTermsRoute && !userStatusRoute)
         return ok(404, { error: "NOT_FOUND", message: "Route not found" });
       if (verb !== "POST") return methodNotAllowed(["POST"]);
 
@@ -310,6 +316,7 @@ export function createApi(options = {}) {
       }
       if (path === "/api/auth/otp/login") {
         const session = loginWithOtp(store, body);
+        if (session.mfaRequired) return ok(200, { mfaRequired: true, mfaChallenge: session.mfaChallenge });
         return ok(200, { user: publicUser(session.user, store), token: session.token, expiresAt: session.expiresAt, state: state(session.user) });
       }
       if (path === "/api/auth/whatsapp-opt-in") {
@@ -378,11 +385,75 @@ export function createApi(options = {}) {
       if (path === "/api/auth/login") {
         rateLimit("login", String(body.email || "").toLowerCase());
         const session = loginUser(store, body);
+        if (session.mfaRequired) return ok(200, { mfaRequired: true, mfaChallenge: session.mfaChallenge });
         return ok(200, { user: publicUser(session.user, store), token: session.token, expiresAt: session.expiresAt, state: state(session.user) });
       }
       if (path === "/api/auth/logout") {
         requireUser(actor);
         return ok(200, { ...logoutUser(store, normalizedHeaders, actor), state: state(null) });
+      }
+      if (path === "/api/auth/mfa/verify") {
+        rateLimit("mfa", String(body.mfaChallenge || "").slice(0, 16));
+        const session = completeMfaLogin(store, body.mfaChallenge, body.code, new Date(), envOf());
+        return ok(200, { user: publicUser(session.user, store), token: session.token, expiresAt: session.expiresAt, state: state(session.user) });
+      }
+      if (path === "/api/auth/mfa/enrol") {
+        requireRole(actor, ["admin"]);
+        if (mfaEnabled(actor)) throw new RuleError("MFA_ALREADY_ENABLED", "MFA is already enabled");
+        const enrol = startMfaEnrolment(actor, envOf());
+        audit(store, actor, "account_mfa_enrol_started", actor.id);
+        return ok(200, enrol);
+      }
+      if (path === "/api/auth/mfa/confirm") {
+        requireRole(actor, ["admin"]); rateLimit("mfa", actor.id);
+        const result = confirmMfaEnrolment(actor, body.code, new Date(), envOf());
+        audit(store, actor, "account_mfa_enabled", actor.id);
+        return ok(200, { mfaEnabled: true, recoveryCodes: result.recoveryCodes });
+      }
+      if (path === "/api/auth/mfa/disable") {
+        requireRole(actor, ["admin"]); rateLimit("mfa", actor.id);
+        const result = disableMfa(actor, body.code, new Date(), envOf());
+        audit(store, actor, "account_mfa_disabled", actor.id);
+        return ok(200, result);
+      }
+      if (path === "/api/auth/sessions/revoke-all") {
+        requireUser(actor);
+        const revoked = revokeUserSessions(store, actor.id);
+        audit(store, actor, "account_sessions_revoked", actor.id, { revoked });
+        return ok(200, { revoked });
+      }
+      if (userStatusRoute) {
+        requireRole(actor, ["admin"]); rateLimit("adminAction", actor.id);
+        const user = setUserStatus(store, actor, decodeURIComponent(userStatusRoute[1]), body.status);
+        return ok(200, { user: publicUser(user, store), state: state(actor) });
+      }
+      if (vendorTermsRoute) {
+        requireUser(actor);
+        const vendorId = decodeURIComponent(vendorTermsRoute[1]);
+        const vendor = store.vendors.get(vendorId);
+        if (!vendor) { const e = new RuleError("NO_VENDOR", "Vendor not found"); e.status = 404; throw e; }
+        requireOwnership(actor, vendor.ownerUserId, "Only the vendor owner can accept terms");
+        if (body.accept !== true) throw new RuleError("TERMS_NOT_ACCEPTED", "Explicit terms acceptance required");
+        acceptTerms(vendor, { version: body.version });
+        audit(store, actor, "vendor_terms_accepted", vendorId, { version: vendor.verification.termsVersion });
+        return ok(200, { vendor: vendorFor(vendor, actor), verification: publicVerification(vendor, true), state: state(actor) });
+      }
+      if (verificationRoute) {
+        requireRole(actor, ["admin"]); rateLimit("verificationReview", actor.id);
+        const vendorId = decodeURIComponent(verificationRoute[1]);
+        const vendor = store.vendors.get(vendorId);
+        if (!vendor) { const e = new RuleError("NO_VENDOR", "Vendor not found"); e.status = 404; throw e; }
+        const before = ensureVerification(vendor).state;
+        const verification = transitionVerification(vendor, body.action, actor, body);
+        audit(store, actor, "vendor_verification_transition", vendorId, { action: body.action, from: before, to: verification.state });
+        if (verification.state === "approved_for_listing") {
+          store.verificationEvidence[vendorId] = { status: "approved", vendorId, artistId: vendorId,
+            reviewerId: actor.id, proofRefs: vendor.proofLink ? [vendor.proofLink] : [],
+            consentAt: vendor.listingConsent === true ? (vendor.listingConsentAt || null) : null,
+            decidedAt: new Date().toISOString() };
+        }
+        if (["suspended", "rejected"].includes(verification.state)) delete store.verificationEvidence[vendorId];
+        return ok(200, { vendor: vendorFor(vendor, actor), verification: publicVerification(vendor, true), state: state(actor) });
       }
       if (path === "/api/bookings/cancel") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
@@ -421,9 +492,9 @@ export function createApi(options = {}) {
         if (!normalizedHeaders["x-demo-session"] || actor) requireRole(actor, ["admin"]);
         if (path === "/api/seed") seed();
         else {
-          const users = store.users, sessions = store.sessions, auditLog = store.audit, userSeq = store.userSeq, evidence = store.verificationEvidence, prod = { otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
+          const users = store.users, sessions = store.sessions, challenges = store.mfaChallenges, auditLog = store.audit, userSeq = store.userSeq, evidence = store.verificationEvidence, prod = { otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
           store = seedDemoVendors(createStore());
-          store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod);
+          store.users = users; store.sessions = sessions; store.mfaChallenges = challenges || new Map(); store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod);
         }
         audit(store, actor, path === "/api/seed" ? "demo_seed_reset" : "demo_reset", null, { demo: true });
         return ok(200, state(actor));
@@ -493,15 +564,22 @@ export function createApi(options = {}) {
       if (vendorReview) {
         requireRole(actor, ["admin"]);
         const vendorId = decodeURIComponent(vendorReview[1]);
-        const vendor = reviewVendor(store, vendorId, vendorReview[2] === "approve");
-        audit(store, actor, vendorReview[2] === "approve" ? "vendor_approved" : "vendor_rejected", vendorId);
-        if (vendorReview[2] === "approve") {
+        const rawVendor = store.vendors.get(vendorId);
+        if (!rawVendor) { const e = new RuleError("NO_VENDOR", "Vendor not found"); e.status = 404; throw e; }
+        if (rawVendor.status !== "pending" && !(vendorReview[2] === "reject" && rawVendor.status === "approved"))
+          throw new RuleError("ALREADY_REVIEWED", `Vendor is already ${rawVendor.status}`);
+        // Legacy endpoint delegates to verification workflow (no bypass).
+        const verification = legacyReviewVerification(rawVendor, vendorReview[2] === "approve", actor, body);
+        const vendor = publicVendor(rawVendor, store, actor);
+        audit(store, actor, vendorReview[2] === "approve" ? "vendor_approved" : "vendor_rejected", vendorId,
+          { verificationState: verification.state, via: "legacy_delegate" });
+        if (vendorReview[2] === "approve" && verification.state === "approved_for_listing") {
           const raw = store.vendors.get(vendorId);
-          // Server-written evidence only; incomplete proof/consent stays
-          // REAL_UNVERIFIED and hidden publicly (fail closed).
+          // Server-written evidence only after owner terms + explicit
+          // consent + admin listing approval (fail closed otherwise).
           store.verificationEvidence[vendorId] = { status: "approved", vendorId, artistId: vendorId,
             reviewerId: actor.id, proofRefs: raw?.proofLink ? [raw.proofLink] : [],
-            consentAt: raw?.listingConsent === true ? (raw.listingConsentAt || null) : null,
+            consentAt: raw.listingConsentAt,
             decidedAt: new Date().toISOString() };
         } else delete store.verificationEvidence[vendorId];
         const owner = [...store.users.values()].find((u) => u.vendorId === vendorId);

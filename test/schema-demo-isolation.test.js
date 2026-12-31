@@ -122,7 +122,7 @@ test("API boundary: public artist listing only with server evidence", async () =
   const mkArtist = (id, extra = {}) => ({ id, shopName: `Artist ${id}`, ownerName: "Owner", area: "Madhapur",
     type: "artist", workType: "party-makeup", dayRate: 6000, proofLink: "https://instagram.com/x",
     status: "approved", demo: false, ownerUserId: `u-${id}`, phone: "9811111111",
-    appliedAt: "2026-11-30T00:00:00Z", listingConsent: true, listingConsentAt: "2026-12-01T00:00:00Z", listingConsentVersion: "listing-consent-v1", ...extra });
+    appliedAt: "2026-11-30T00:00:00Z", listingConsent: true, listingConsentAt: "2026-12-01T00:00:00Z", listingConsentVersion: "listing-consent-v1", verification: { state: "approved_for_listing", identityVerifiedAt: "2026-12-01T00:00:00Z", identityMethod: "video call", identityEvidenceRef: "identity-check-1", proofVerifiedAt: "2026-12-01T00:00:00Z", proofEvidenceRef: "https://instagram.com/x", termsAcceptedAt: "2026-12-01T00:00:00Z", termsVersion: "vendor-terms-v1", decidedBy: "admin-1", decidedAt: "2026-12-01T00:00:00Z", history: [{action:"verify_identity",actorRole:"admin",evidenceRef:"identity-check-1"},{action:"verify_proof",actorRole:"admin",evidenceRef:"https://instagram.com/x"},{action:"approve_listing",actorRole:"admin"}] }, ...extra });
   const api = createApi({ env: { MUHURAT_ENV: "production", NODE_ENV: "production" }, now: "2027-01-01T00:00:00Z" });
   const now = "2026-12-20T00:00:00Z";
   // Forged: caller/vendor fields only, no server evidence/audit.
@@ -165,17 +165,19 @@ test("API boundary: public artist listing only with server evidence", async () =
 });
 
 test("API boundary: admin approval writes server evidence, then public", async () => {
-  const api = createApi({ env: { MUHURAT_ENV: "production", NODE_ENV: "production" } });
+  const api = createApi({ env: { MUHURAT_ENV: "staging", NODE_ENV: "production", ADMIN_BOOTSTRAP_SECRET: "test-bootstrap" } });
   const reg = async (role, email, phone, listingConsent) => (await api.handle("POST", "/api/auth/register",
-    { role, name: role, email, phone, area: "Madhapur", password: "password1234", dayRate: 6000, shopName: "Trust Artist", proofLink: "https://instagram.com/trust", listingConsent }, {})).body;
+    { role, name: role, email, phone, area: "Madhapur", password: "password1234", dayRate: 6000, shopName: "Trust Artist", proofLink: "https://instagram.com/trust", listingConsent, bootstrapSecret: "test-bootstrap" }, {})).body;
   const admin = await reg("admin", "trust-admin@test.in", "9811111142");
   const artist = await reg("artist", "trust-artist@test.in", "9811111143", true);
   const vendorId = artist.user.vendorId;
   assert.ok(vendorId, "artist registration creates pending vendor");
   let state = await api.handle("GET", "/api/state", {}, {});
   assert.ok(!state.body.artists.some((a) => a.vendorId === vendorId), "pending hidden");
-  const approved = await api.handle("POST", `/api/vendors/${vendorId}/approve`, {},
-    { authorization: `Bearer ${admin.token}` });
+  assert.equal((await api.handle("POST", `/api/vendors/${vendorId}/terms/accept`, { accept: true }, { authorization: `Bearer ${artist.token}` })).status, 200);
+  for (const [action, body] of [["request_identity", {}], ["verify_identity", { method: "video call", identityEvidenceRef: "identity-check-1" }], ["verify_proof", { proofEvidenceRef: "https://instagram.com/trust" }]])
+    assert.equal((await api.handle("POST", `/api/admin/vendors/${vendorId}/verification`, { action, ...body }, { authorization: `Bearer ${admin.token}` })).status, 200);
+  const approved = await api.handle("POST", `/api/vendors/${vendorId}/approve`, {}, { authorization: `Bearer ${admin.token}` });
   assert.equal(approved.status, 200);
   assert.equal(api.store.verificationEvidence[vendorId].reviewerId, admin.user?.id || api.store.verificationEvidence[vendorId].reviewerId);
   state = await api.handle("GET", "/api/state", {}, {});
@@ -194,7 +196,7 @@ test("API boundary: admin approval writes server evidence, then public", async (
   assert.equal(api.store.vendors.get(ncId).listingConsentAt, null);
   assert.ok(api.store.vendors.get(ncId).appliedAt);
   assert.equal((await api.handle("POST", `/api/vendors/${ncId}/approve`, {}, { authorization: `Bearer ${admin.token}` })).status, 200);
-  assert.equal(api.store.verificationEvidence[ncId].consentAt, null);
+  assert.equal(api.store.verificationEvidence[ncId], undefined);
   state = await api.handle("GET", "/api/state", {}, {});
   assert.ok(!state.body.artists.some((a) => a.vendorId === ncId), "approved no-consent artist hidden");
   assert.ok(!state.body.vendors.some((v) => v.id === ncId), "approved no-consent vendor hidden in state");

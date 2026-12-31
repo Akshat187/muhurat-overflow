@@ -91,7 +91,7 @@ async function makeTable(t) {
 }
 
 // --- Seeded confirmed pool + pending manual-UPI proof (as in PR #14 test) -
-const env = { MANUAL_UPI_ID: "test-pilot@upi", MANUAL_UPI_PAYEE_NAME: "Test Only", MUHURAT_ENV: "development", FEATURE_DEMO: "1", FEATURE_MANUAL_UPI: "1" };
+const env = { MANUAL_UPI_ID: "test-pilot@upi", MANUAL_UPI_PAYEE_NAME: "Test Only", MUHURAT_ENV: "development", FEATURE_DEMO: "1", FEATURE_MANUAL_UPI: "1", ADMIN_BOOTSTRAP_SECRET: "ddb-test-bootstrap" };
 const admin = { id: "admin-ddb-local", role: "admin" };
 const dayMs = 24 * 3600e3;
 const submitAt = new Date(new Date(DEMO_DATE + "T00:00:00Z").getTime() - 10 * dayMs);
@@ -117,7 +117,7 @@ function seededState({ expired = false } = {}) {
   if (expired) payment.verificationDeadlineAt = new Date(Date.now() - 3600e3).toISOString();
   const adminUser = api.handle("POST", "/api/auth/register", {
     role: "admin", name: "Admin", email: "ddb-local-admin@test.in", phone: "9811111141",
-    area: "Madhapur", password: "password1234",
+    area: "Madhapur", password: "password1234", bootstrapSecret: "ddb-test-bootstrap",
   }).body;
   assert.ok(adminUser.token);
   return { api, pool, payment, auth: { authorization: `Bearer ${adminUser.token}` } };

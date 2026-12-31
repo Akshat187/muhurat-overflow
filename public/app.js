@@ -1720,7 +1720,13 @@ $("#loginForm").onsubmit = async (e) => {
   try { await withBusy(btn, t().signingIn, async () => {
     try {
       // Normal login first: salon, artist and existing admin all use this.
-      await finishAuth(await api("/api/auth/login", { email, password }), "Login successful.");
+      let result = await api("/api/auth/login", { email, password });
+      if (result.mfaRequired) {
+        const code = window.prompt("Enter your 6-digit authenticator code (or a recovery code):");
+        if (!code) throw new Error("Authenticator code required");
+        result = await api("/api/auth/mfa/verify", { mfaChallenge: result.mfaChallenge, code: code.trim() });
+      }
+      await finishAuth(result, "Login successful.");
     } catch (err) {
       // First admin only: identity (email + password) plus the optional
       // bootstrap secret claims/migrates the admin, then dashboard opens.

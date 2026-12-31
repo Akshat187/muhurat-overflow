@@ -258,7 +258,9 @@ export function publicVendor(v, store = null, viewer = null) {
     phoneMasked: v.phone ? maskPhone(v.phone) : (v.phoneMasked || "—"),
     ...(privileged ? { appliedAt: v.appliedAt || null, listingConsent: v.listingConsent === true,
       listingConsentAt: v.listingConsent === true ? (v.listingConsentAt || null) : null,
-      listingConsentVersion: v.listingConsent === true ? (v.listingConsentVersion || null) : null } : {}) };
+      listingConsentVersion: v.listingConsent === true ? (v.listingConsentVersion || null) : null,
+      verificationState: v.verification?.state || (v.status === "approved" ? "approved_for_listing" : v.status === "rejected" ? "rejected" : "application_received"),
+      termsAcceptedAt: v.verification?.termsAcceptedAt || null } : {}) };
 }
 export function joinVendor(store, input) {
   const shopName = String(input.shopName || "").trim();
@@ -318,7 +320,10 @@ export function joinVendor(store, input) {
   // proofLink, or admin approval alone never implies it.
   const listingConsent = input.listingConsent === true;
   const listingConsentAt = listingConsent ? new Date().toISOString() : null;
-  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null, artistProfile, contactVault: input.contactVault||null, appliedAt, listingConsent, listingConsentAt, listingConsentVersion: listingConsent ? "listing-consent-v1" : null };
+  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null, artistProfile, contactVault: input.contactVault||null, appliedAt, listingConsent, listingConsentAt, listingConsentVersion: listingConsent ? "listing-consent-v1" : null,
+    verification: { state: input.invitedByAdmin ? "invited" : "application_received", identityVerifiedAt: null, identityMethod: null,
+      proofVerifiedAt: null, termsAcceptedAt: null, termsVersion: null, decidedBy: null, decidedAt: null,
+      history: [{ state: input.invitedByAdmin ? "invited" : "application_received", action: input.invitedByAdmin ? "invite" : "submit_application", actorRole: input.invitedByAdmin ? "admin" : "owner", at: appliedAt }] } };
   store.vendors.set(id, vendor);
   pushTrace(store, "vendor_applied_pending", { vendor: id });
   return publicVendor(vendor, store, INTERNAL_VIEWER);
@@ -336,6 +341,7 @@ export function requireBookableVendor(store, vendorId) {
   if (!v) throw new RuleError("NO_VENDOR", "Vendor not found — join and get verified first");
   if (v.status === "pending") throw new RuleError("VENDOR_PENDING", "Vendor is pending admin approval and cannot add bookings yet");
   if (v.status === "rejected") throw new RuleError("VENDOR_REJECTED", "Vendor application was rejected and cannot add bookings");
+  if (v.status === "suspended") throw new RuleError("VENDOR_SUSPENDED", "Vendor is suspended and cannot add bookings");
   return v; // approved (verified) or demo (labelled sample)
 }
 

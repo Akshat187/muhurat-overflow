@@ -6,6 +6,8 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { RuleError, joinVendor } from "./rules.js";
 import { ensureRateLimitStore } from "./ratelimit.js";
+import { resolveEnvironment } from "./config.js";
+import { mfaEnabled, verifyMfa } from "./mfa.js";
 
 export const ROLES = new Set(["salon", "artist", "admin"]);
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -13,6 +15,7 @@ export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export function ensureAuthStore(store) {
   store.users ||= new Map();
   store.sessions ||= new Map();
+  store.mfaChallenges ||= new Map();
   store.audit ||= [];
   store.userSeq ||= 0;
   return store;
@@ -65,6 +68,7 @@ export function publicUser(user, store = null) {
     vendorStatus: vendor?.status || null,
     artistId: user.role === "artist" ? user.id : null,
     createdAt: user.createdAt, whatsappOptIn: !!user.whatsappOptIn, phoneVerified: !!user.phoneVerifiedAt,
+    status: user.status || "active", mfaEnabled: mfaEnabled(user),
   };
 }
 
@@ -99,6 +103,15 @@ export function registerUser(store, input, actor = null, env = process.env) {
       throw new RuleError("PHONE_EXISTS", "An account with this phone already exists");
   }
   const hasAdmin = [...store.users.values()].some((u) => u.role === "admin");
+  const environment = resolveEnvironment(env);
+  // PR5: no public first-admin bootstrap in explicit production. The first
+  // production admin is created out-of-band by the operator; afterwards only
+  // an existing admin can create admins. Explicit staging requires secret.
+  if (data.role === "admin" && actor?.role !== "admin" && environment.explicit && environment.name === "production") {
+    audit(store, actor, "admin_bootstrap_rejected", null, { reason: "production_public_bootstrap_disabled" });
+    const e = new RuleError("ADMIN_BOOTSTRAP_DISABLED", "Public admin bootstrap is disabled in production");
+    e.status = 403; throw e;
+  }
   if (data.role === "admin" && hasAdmin && actor?.role !== "admin") {
     audit(store, actor, "admin_bootstrap_rejected", null, { reason: "closed" });
     const e = new RuleError("ADMIN_BOOTSTRAP_CLOSED", "Admin bootstrap is closed. Admin accounts can only be created by an existing admin");
@@ -107,8 +120,9 @@ export function registerUser(store, input, actor = null, env = process.env) {
   // Optional first-admin protection: when ADMIN_BOOTSTRAP_SECRET is set in
   // Lambda env, claiming the first admin also needs that secret (entered by
   // Akshat in the form, never stored/logged). Unset = legacy first-admin flow.
-  if (data.role === "admin" && !hasAdmin && env.ADMIN_BOOTSTRAP_SECRET &&
-      !secretMatches(input.bootstrapSecret, env.ADMIN_BOOTSTRAP_SECRET)) {
+  if (data.role === "admin" && !hasAdmin && actor?.role !== "admin" &&
+      ((environment.explicit && !env.ADMIN_BOOTSTRAP_SECRET) ||
+       (env.ADMIN_BOOTSTRAP_SECRET && !secretMatches(input.bootstrapSecret, env.ADMIN_BOOTSTRAP_SECRET)))) {
     audit(store, actor, "admin_bootstrap_rejected", null, { reason: "bad_secret" });
     const e = new RuleError("ADMIN_BOOTSTRAP_SECRET_REQUIRED", "Valid admin bootstrap secret required");
     e.status = 403; throw e;
@@ -201,6 +215,9 @@ export function recoverProductionAdmin(store, input = {}, env = process.env, now
     const e = new RuleError("ADMIN_RECOVERY_RATE_LIMITED", "Too many recovery attempts. Wait an hour and retry");
     e.status = 429; throw e;
   }
+  const environment = resolveEnvironment(env);
+  if (environment.explicit && environment.name === "production")
+    fail("ADMIN_BOOTSTRAP_DISABLED", "Public admin bootstrap/recovery is disabled in production", 403, "production_public_bootstrap_disabled");
   const hasAdmin = [...store.users.values()].some((u) => u.role === "admin");
   if (hasAdmin)
     fail("ADMIN_RECOVERY_CLOSED", "A production admin already exists. Recovery is closed — login, or ask the existing admin", 403, "admin_exists");
@@ -267,6 +284,14 @@ export function createSession(store, user, now = new Date(), ttlMs = SESSION_TTL
   return { token, expiresAt };
 }
 
+export function beginMfaChallenge(store, user, now = new Date()) {
+  ensureAuthStore(store);
+  const challenge = randomBytes(32).toString("base64url");
+  store.mfaChallenges.set(tokenHash(challenge),
+    { userId: user.id, createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + 5 * 60 * 1000).toISOString(), attempts: 0 });
+  audit(store, user, "account_mfa_challenge", user.id);
+  return { user, mfaRequired: true, mfaChallenge: challenge };
+}
 export function loginUser(store, input, now = new Date()) {
   ensureAuthStore(store);
   const rawPassword = String(input?.password || "");
@@ -287,10 +312,58 @@ export function loginUser(store, input, now = new Date()) {
     error.status = 401;
     throw error;
   }
+  if (user.status === "suspended") {
+    audit(store, user, "account_login_suspended", user.id);
+    const error = new RuleError("ACCOUNT_SUSPENDED", "This account is suspended. Contact support.");
+    error.status = 403; throw error;
+  }
+  if (mfaEnabled(user)) return beginMfaChallenge(store, user, now);
   const session = createSession(store, user, now);
   return { user, ...session };
 }
 
+export function completeMfaLogin(store, challenge, code, now = new Date(), env = process.env) {
+  ensureAuthStore(store); store.mfaChallenges ||= new Map();
+  const key = tokenHash(String(challenge || ""));
+  const record = store.mfaChallenges.get(key);
+  const fail = () => { const e = new RuleError("MFA_BAD_CODE", "Invalid or expired authenticator code"); e.status = 401; throw e; };
+  if (!record || new Date(record.expiresAt).getTime() <= now.getTime()) { store.mfaChallenges.delete(key); fail(); }
+  const user = store.users.get(record.userId);
+  if (!user || user.status === "suspended") { store.mfaChallenges.delete(key); fail(); }
+  record.attempts = (record.attempts || 0) + 1;
+  if (record.attempts > 5) { store.mfaChallenges.delete(key); audit(store, user, "account_mfa_locked", user.id); fail(); }
+  if (!verifyMfa(user, code, now, env)) { audit(store, user, "account_mfa_failed", user.id); fail(); }
+  store.mfaChallenges.delete(key);
+  return { user, ...createSession(store, user, now) };
+}
+export function revokeUserSessions(store, userId) {
+  ensureAuthStore(store); let revoked = 0;
+  for (const [hash, session] of store.sessions)
+    if (session.userId === userId) { store.sessions.delete(hash); revoked++; }
+  return revoked;
+}
+export function setUserStatus(store, actor, userId, status) {
+  requireRole(actor, ["admin"]);
+  if (!["active", "suspended"].includes(status)) throw new RuleError("BAD_STATUS", "Status must be active or suspended");
+  const user = store.users.get(userId);
+  if (!user) { const e = new RuleError("NO_USER", "User not found"); e.status = 404; throw e; }
+  if (status === "suspended" && user.id === actor.id)
+    throw new RuleError("CANNOT_SUSPEND_SELF", "You cannot suspend your own account");
+  if (status === "suspended" && user.role === "admin" &&
+      [...store.users.values()].filter((u) => u.role === "admin" && u.status !== "suspended").length <= 1)
+    throw new RuleError("LAST_ADMIN", "Cannot suspend the last active admin");
+  user.status = status;
+  if (status === "suspended") revokeUserSessions(store, user.id);
+  audit(store, actor, status === "suspended" ? "account_suspended" : "account_reactivated", user.id);
+  return user;
+}
+export function requireOwnership(actor, ownerUserId, message = "You can only act on your own account") {
+  requireUser(actor);
+  if (actor.role !== "admin" && actor.id !== ownerUserId) {
+    const e = new RuleError("FORBIDDEN", message); e.status = 403; throw e;
+  }
+  return actor;
+}
 export function authenticate(store, headers = {}, now = new Date()) {
   ensureAuthStore(store);
   const raw = String(headers.authorization || headers.Authorization || "");
@@ -303,7 +376,9 @@ export function authenticate(store, headers = {}, now = new Date()) {
     store.sessions.delete(hash);
     return null;
   }
-  return store.users.get(session.userId) || null;
+  const user = store.users.get(session.userId) || null;
+  if (user?.status === "suspended") { store.sessions.delete(hash); return null; }
+  return user;
 }
 
 export function logoutUser(store, headers = {}, actor = null) {

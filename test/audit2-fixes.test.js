@@ -26,6 +26,9 @@ function realPoolApi(options = {}) {
   const other = register(api, "salon", "other@x.in", "9811111103");
   // Approve salon vendor, add a real booking so the pool is non-demo.
   const vendorId = [...api.store.users.values()].find((u) => u.email === "salon@x.in").vendorId;
+  api.handle("POST", `/api/vendors/${vendorId}/terms/accept`, { accept: true }, auth(salon.token));
+  for (const [action, body] of [["request_identity", {}], ["verify_identity", { method: "video call", identityEvidenceRef: "id-check-test" }], ["verify_proof", { proofEvidenceRef: "https://maps.example.com/salon" }]])
+    assert.equal(api.handle("POST", `/api/admin/vendors/${vendorId}/verification`, { action, ...body }, auth(admin.token)).status, 200);
   api.handle("POST", `/api/vendors/${vendorId}/approve`, {}, auth(admin.token));
   const pool = api.handle("GET", "/api/state").body.pools[0];
   const booked = api.handle("POST", "/api/bookings",
@@ -36,6 +39,9 @@ function realPoolApi(options = {}) {
   // Second stop from another approved salon for a route.
   const salon2 = register(api, "salon", "salon2@x.in", "9811111104");
   const vendor2 = [...api.store.users.values()].find((u) => u.email === "salon2@x.in").vendorId;
+  api.handle("POST", `/api/vendors/${vendor2}/terms/accept`, { accept: true }, auth(salon2.token));
+  for (const [action, body] of [["request_identity", {}], ["verify_identity", { method: "video call", identityEvidenceRef: "id-check-test" }], ["verify_proof", { proofEvidenceRef: "https://maps.example.com/salon" }]])
+    assert.equal(api.handle("POST", `/api/admin/vendors/${vendor2}/verification`, { action, ...body }, auth(admin.token)).status, 200);
   api.handle("POST", `/api/vendors/${vendor2}/approve`, {}, auth(admin.token));
   const booked2 = api.handle("POST", "/api/bookings",
     { vendorId: vendor2, date: "2026-12-26", area: "Banjara Hills", category: "party-makeup", slot: "13:00", count: 2, pricePer: 5000, customerConsent: true, _today: "2026-12-17" },
