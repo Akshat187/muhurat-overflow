@@ -26,6 +26,21 @@ export async function retryTransient(operation, {
   throw lastError;
 }
 
+// Only safe requests may be replayed automatically: GETs (no body in
+// app.js api()) and the read-only vendor search. Every other POST —
+// auth, admin mutations, bookings, payments — gets exactly one attempt,
+// because a network failure does not prove the server did not act.
+export const isRetryableApiRequest = (path, body) =>
+  !body || path === "/api/vendors/find";
+
+export async function retryApiRequest(path, body, operation, options = {}) {
+  return retryTransient(operation, {
+    ...options,
+    maxAttempts: isRetryableApiRequest(path, body) ? 3 : 1,
+    isTransient: (e) => Boolean(e?.transientBackend),
+  });
+}
+
 export const FIND_CLEARED_MESSAGE = "Filters cleared — showing Party Makeup in Hyderabad.";
 
 export function findServiceMessage(current = { text: "", kind: "" }, service = "party-makeup") {

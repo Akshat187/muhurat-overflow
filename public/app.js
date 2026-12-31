@@ -4,7 +4,7 @@ const backendLooksUnreachable = (path, status, body) =>
   [403, 404, 405, 501].includes(status) || status >= 500 ||
   (path === "/api/state" && !(body && Array.isArray(body.pools) && Array.isArray(body.vendors)));
 import { deriveSalonNextAction } from "./journey-state.js";
-import { retryTransient, findServiceMessage } from "./ui-state.js";
+import { retryApiRequest, isRetryableApiRequest, findServiceMessage } from "./ui-state.js";
 import { derivePoolStage, deriveFee, deriveSalonMoney, deriveNextAppointment, deriveArtistBlocks, deriveLedger, sortedBookings, poolSourceKey } from "./classical-state.js";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -203,11 +203,12 @@ function handleSessionExpired() {
   if (typeof showView === "function") showView("auth");
   if (typeof setAuthTab === "function") setAuthTab("login");
 }
-const apiOnce = async (p, body, opts = {}, attempt = 0) => {
+const apiOnce = async (p, body, opts = {}) => {
   if (demoApi && !needsLiveBackend(p)) return demoCall(p, body);
-  // Real accounts never act on demo data, but a slow first load must not
-  // trap login in demo mode forever: auth/admin always retry the live
-  // backend, and only fail if it is truly unreachable.
+  // Exactly one network attempt here. Retries live only in api() via
+  // retryApiRequest, which replays safe GETs (and read-only vendor
+  // search) up to 3 attempts and never replays a mutating POST: a
+  // network failure does not prove the server did not already act.
   try {
     const ctl = new AbortController();
     const longTimeout = /^\/api\/(auth|admin|payments|payouts)\//.test(p);
@@ -221,7 +222,15 @@ const apiOnce = async (p, body, opts = {}, attempt = 0) => {
     // Static hosting (Amplify zip, no backend yet): /api/* is 403/404/405,
     // or 200 with index.html. Switch once to the labelled demo engine and
     // replay THIS request so the first click also works, not only refresh.
-    if (backendLooksUnreachable(p, r.status, d)) { if (p === "/api/state") { const err = new Error("Backend unreachable"); err.transientBackend = true; throw err; } if (needsLiveBackend(p)) { if (attempt < 2 && /^\/api\/(auth|admin)\//.test(p)) { await new Promise((res) => setTimeout(res, 1200)); return apiOnce(p, body, opts, attempt + 1); } throw new Error("Live backend required for real accounts. Please retry when it is reachable."); } { const err = new Error("Backend unreachable"); err.transientBackend = true; throw err; } }
+    if (backendLooksUnreachable(p, r.status, d)) {
+      // Safe GET / read-only search: transient, api() may retry (3 total).
+      // Mutating POST for a real account: fail once, never replay.
+      // Other POST: transient only so api() falls back to labelled demo
+      // once (retryApiRequest still allows just 1 network attempt).
+      if (body && needsLiveBackend(p) && !isRetryableApiRequest(p, body))
+        throw new Error("Live backend required for real accounts. Please retry when it is reachable.");
+      const err = new Error("Backend unreachable"); err.transientBackend = true; throw err;
+    }
     if (!r.ok) { const err = new Error(d?.message || d?.error || "Request failed");
       err.status = r.status; err.code = d?.error || "";
       const sessionExpired = r.status === 401 && authToken &&
@@ -236,23 +245,24 @@ const apiOnce = async (p, body, opts = {}, attempt = 0) => {
     return d;
   } catch (e) {
     if (e.name === "AbortError" || e instanceof TypeError) {
-      if (p === "/api/state") { e.transientBackend = true; throw e; }
-      if (needsLiveBackend(p)) { if (attempt < 2 && /^\/api\/(auth|admin)\//.test(p)) { await new Promise((res) => setTimeout(res, 1200)); return apiOnce(p, body, opts, attempt + 1); } const err = new Error(e.name === "AbortError" ? "Slow network" : "Backend unavailable");
-        err.kind = e.name === "AbortError" ? "slow" : "backend"; throw err; }
+      // Mutating POST for a real account: exactly one attempt, surface
+      // the failure; the user may retry manually. Safe GET / read-only
+      // search: transient, api() retries up to 3 attempts total.
+      if (body && needsLiveBackend(p) && !isRetryableApiRequest(p, body)) {
+        const err = new Error(e.name === "AbortError" ? "Slow network" : "Backend unavailable");
+        err.kind = e.name === "AbortError" ? "slow" : "backend"; throw err;
+      }
       e.transientBackend = true; throw e; }
     throw e;
   }
 };
 const api = async (p, body, opts = {}) => {
   if (demoApi && !needsLiveBackend(p)) return demoCall(p, body);
-  // Retry only safe/read-only requests: GETs and vendor search. Mutating
-  // POSTs are never replayed automatically.
-  const retryable = !body || p === "/api/vendors/find";
+  // Retry only safe/read-only requests: GETs and vendor search (3
+  // attempts). Mutating POSTs are never replayed automatically.
   try {
-    return await retryTransient(() => apiOnce(p, body, opts), {
-      maxAttempts: retryable ? 3 : 1,
+    return await retryApiRequest(p, body, () => apiOnce(p, body, opts), {
       delays: [500, 1200],
-      isTransient: (e) => Boolean(e?.transientBackend),
       onRetry: () => setBackendChecking(),
     });
   } catch (e) {

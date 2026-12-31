@@ -42,7 +42,7 @@ test("P1 images contain, centred container, clickable contact, no internal publi
   assert.doesNotMatch(i18n, /Bedrock OFF/);
 });
 
-import { retryTransient, findServiceMessage, FIND_CLEARED_MESSAGE } from "../public/ui-state.js";
+import { retryTransient, retryApiRequest, isRetryableApiRequest, findServiceMessage, FIND_CLEARED_MESSAGE } from "../public/ui-state.js";
 
 test("P0.3 transient backend failure then success: checking, never offline", async () => {
   const states = ["checking"];
@@ -61,7 +61,7 @@ test("P0.3 transient backend failure then success: checking, never offline", asy
   assert.equal(calls, 2);
   assert.deepEqual(states, ["checking", "checking"]);
   assert.match(app, /onRetry: \(\) => setBackendChecking\(\)/);
-  assert.match(app, /p === "\/api\/state"/);
+  assert.match(app, /retryApiRequest\(p, body/);
 });
 
 test("P0.3 persistent backend failure: offline only after retries exhausted", async () => {
@@ -98,4 +98,58 @@ test("P0.5 Find message: Mehndi -> Party -> Mehndi -> Clear consistent, errors p
   const err = { text: "⚠ Search failed", kind: "error" };
   assert.deepEqual(findServiceMessage(err, "party-makeup"), err);
   assert.match(app, /m\.dataset\.kind = "error"/);
+});
+
+const transientError = () => { const e = new TypeError("Failed to fetch"); e.transientBackend = true; return e; };
+
+test("PR25 retry policy: GET transient failure then success within 3 attempts", async () => {
+  let calls = 0;
+  const result = await retryApiRequest("/api/state", undefined, async () => {
+    calls++;
+    if (calls < 3) throw transientError();
+    return { ok: true };
+  }, { sleep: async () => {} });
+  assert.deepEqual(result, { ok: true });
+  assert.equal(calls, 3);
+  assert.equal(isRetryableApiRequest("/api/state", undefined), true);
+  assert.equal(isRetryableApiRequest("/api/vendors/find", { area: "Hyderabad" }), true);
+});
+
+test("PR25 retry policy: GET persistent failure is offline only after 3 attempts", async () => {
+  const states = ["checking"];
+  let calls = 0;
+  await assert.rejects(retryApiRequest("/api/state", undefined, async () => {
+    calls++;
+    throw transientError();
+  }, {
+    sleep: async () => {},
+    onRetry: () => states.push("checking"),
+    onConfirmedFailure: () => states.push("offline"),
+  }), /Failed to fetch/);
+  assert.equal(calls, 3);
+  assert.deepEqual(states, ["checking", "checking", "checking", "offline"]);
+});
+
+test("PR25 retry policy: auth POST network failure is exactly 1 attempt", async () => {
+  let calls = 0;
+  await assert.rejects(retryApiRequest("/api/auth/login", { email: "a@example.com", password: "x" }, async () => {
+    calls++;
+    throw transientError();
+  }, { sleep: async () => {} }), /Failed to fetch/);
+  assert.equal(calls, 1);
+  assert.equal(isRetryableApiRequest("/api/auth/login", { email: "a@example.com" }), false);
+});
+
+test("PR25 retry policy: admin mutation POST network failure is exactly 1 attempt", async () => {
+  let calls = 0;
+  await assert.rejects(retryApiRequest("/api/admin/vendors/123/approve", { note: "ok" }, async () => {
+    calls++;
+    throw transientError();
+  }, { sleep: async () => {} }), /Failed to fetch/);
+  assert.equal(calls, 1);
+  assert.equal(isRetryableApiRequest("/api/admin/vendors/123/approve", { note: "ok" }), false);
+  // No internal POST retry remains in app.js apiOnce.
+  assert.doesNotMatch(app, /attempt < 2/);
+  assert.doesNotMatch(app, /apiOnce\(p, body, opts, attempt/);
+  assert.match(app, /retryApiRequest\(p, body, \(\) => apiOnce\(p, body, opts\)/);
 });
