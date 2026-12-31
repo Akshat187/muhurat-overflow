@@ -175,9 +175,9 @@ test("API boundary: admin approval writes server evidence, then public", async (
   let state = await api.handle("GET", "/api/state", {}, {});
   assert.ok(!state.body.artists.some((a) => a.vendorId === vendorId), "pending hidden");
   assert.equal((await api.handle("POST", `/api/vendors/${vendorId}/terms/accept`, { accept: true }, { authorization: `Bearer ${artist.token}` })).status, 200);
-  const approved = await api.handle("POST", `/api/vendors/${vendorId}/approve`,
-    { identityMethod: "video call", identityEvidenceRef: "identity-check-1", proofEvidenceRef: "https://instagram.com/trust" },
-    { authorization: `Bearer ${admin.token}` });
+  for (const [action, body] of [["request_identity", {}], ["verify_identity", { method: "video call", identityEvidenceRef: "identity-check-1" }], ["verify_proof", { proofEvidenceRef: "https://instagram.com/trust" }]])
+    assert.equal((await api.handle("POST", `/api/admin/vendors/${vendorId}/verification`, { action, ...body }, { authorization: `Bearer ${admin.token}` })).status, 200);
+  const approved = await api.handle("POST", `/api/vendors/${vendorId}/approve`, {}, { authorization: `Bearer ${admin.token}` });
   assert.equal(approved.status, 200);
   assert.equal(api.store.verificationEvidence[vendorId].reviewerId, admin.user?.id || api.store.verificationEvidence[vendorId].reviewerId);
   state = await api.handle("GET", "/api/state", {}, {});

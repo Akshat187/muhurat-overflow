@@ -122,13 +122,19 @@ export function publicVerification(vendor, privileged = false) {
 }
 
 // Legacy approve/reject endpoint delegates to this workflow — it must not
-// bypass identity/proof/terms/consent. Legacy approve alone NEVER attests
-// identity or proof: independent evidence refs are required
-// (identityMethod + identityEvidenceRef + proofEvidenceRef). Admin can
-// never attest vendor terms:
-// only the vendor owner accepting terms unlocks verified/listing. Without
-// owner terms the vendor stops at "terms_pending"; without explicit listing
-// consent it stops at "verified", never approved_for_listing.
+// bypass identity/proof/terms/consent. Legacy approve NEVER executes
+// verify_identity or verify_proof, even when the single request carries
+// every evidence field: those are separate staged admin decisions via the
+// verification endpoint. Legacy approve only finalises (verify ->
+// approve_listing) when staged identity+proof verification is already
+// complete. Admin can never attest vendor terms: only the vendor owner
+// accepting terms unlocks verified/listing. Without owner terms the vendor
+// stops at "terms_pending"; without explicit listing consent it stops at
+// "verified", never approved_for_listing.
+const stagedVerificationComplete = (v) =>
+  !!v.identityVerifiedAt && !!v.identityMethod && !!v.identityEvidenceRef &&
+  !!v.proofVerifiedAt && !!v.proofEvidenceRef &&
+  hasAdminStep(v, "verify_identity") && hasAdminStep(v, "verify_proof");
 export function legacyReviewVerification(vendor, approve, actor, input = {}, now = new Date()) {
   const v = ensureVerification(vendor);
   if (!approve) {
@@ -140,17 +146,11 @@ export function legacyReviewVerification(vendor, approve, actor, input = {}, now
   if (v.state === "suspended") transitionVerification(vendor, "reinstate", actor, input, now);
   if (v.state === "invited") fail("BAD_VERIFICATION_TRANSITION", "Vendor has not submitted an application yet", 409);
   if (v.state === "application_received") transitionVerification(vendor, "request_identity", actor, input, now);
-  if (v.state === "identity_pending") {
-    const method = String(input.identityMethod || input.method || "").trim();
-    const identityEvidenceRef = String(input.identityEvidenceRef || "").trim();
-    if (!method || !identityEvidenceRef) { vendor.status = "pending"; return v; }
-    transitionVerification(vendor, "verify_identity", actor,
-      { ...input, method, identityEvidenceRef }, now);
-  }
-  if (v.state === "proof_pending") {
-    const proofEvidenceRef = String(input.proofEvidenceRef || "").trim();
-    if (!proofEvidenceRef) { vendor.status = "pending"; return v; }
-    transitionVerification(vendor, "verify_proof", actor, { ...input, proofEvidenceRef }, now);
+  // Evidence in this request is deliberately ignored for identity/proof:
+  // staged verification must already be complete before finalising.
+  if (v.state === "identity_pending" || v.state === "proof_pending" ||
+      ((v.state === "terms_pending" || v.state === "verified") && !stagedVerificationComplete(v))) {
+    vendor.status = "pending"; return v;
   }
   if (v.state === "terms_pending") {
     delete v.termsAttestedByAdminAt; delete v.termsAttestedBy;

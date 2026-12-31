@@ -201,15 +201,34 @@ test("PR29 legacy approve: no admin terms attestation, owner terms required", ()
   assert.equal(api.store.verificationEvidence[vid], undefined);
   assert.ok(!api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === vid));
   assert.ok(!api.handle("POST", "/api/vendors/find", { budget: 10000, area: "Madhapur" }).body.vendors.some((x) => x.id === vid));
-  // Identity evidence only: stops at proof_pending, proof not auto-verified.
-  assert.equal(api.handle("POST", `/api/vendors/${vid}/approve`,
-    { identityMethod: "video call", identityEvidenceRef: "id-check-1" }, auth(admin.token)).status, 200);
-  assert.equal(api.store.vendors.get(vid).verification.state, "proof_pending");
-  assert.equal(api.store.vendors.get(vid).verification.proofVerifiedAt, null);
-  // Owner terms + independent proof evidence reaches approved_for_listing.
+  // Regression: legacy approve with ALL evidence in one request must not
+  // execute verify_identity/verify_proof, even with owner terms accepted.
   assert.equal(api.handle("POST", `/api/vendors/${vid}/terms/accept`, { accept: true }, auth(artist.token)).status, 200);
   assert.equal(api.handle("POST", `/api/vendors/${vid}/approve`,
+    { identityMethod: "video call", method: "video call", identityEvidenceRef: "id-check-1",
+      proofEvidenceRef: "https://instagram.com/glowtest", evidenceRef: "id-check-1" },
+    auth(admin.token)).status, 200);
+  v = api.store.vendors.get(vid);
+  assert.equal(v.verification.state, "identity_pending");
+  assert.equal(v.verification.identityVerifiedAt, null);
+  assert.equal(v.verification.identityEvidenceRef ?? null, null);
+  assert.equal(v.verification.proofVerifiedAt, null);
+  assert.equal(v.verification.proofEvidenceRef ?? null, null);
+  assert.ok(!v.verification.history.some((h) => ["verify_identity", "verify_proof"].includes(h.action)));
+  assert.equal(v.status, "pending");
+  assert.equal(api.store.verificationEvidence[vid], undefined);
+  assert.ok(!api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === vid));
+  // Staged admin steps separately, then legacy approve only finalises.
+  const step = (action, body = {}) =>
+    api.handle("POST", `/api/admin/vendors/${vid}/verification`, { action, ...body }, auth(admin.token));
+  assert.equal(step("verify_identity", { method: "video call", identityEvidenceRef: "id-check-1" }).status, 200);
+  // Half-staged (proof_pending): legacy approve still cannot verify proof.
+  assert.equal(api.handle("POST", `/api/vendors/${vid}/approve`,
     { proofEvidenceRef: "https://instagram.com/glowtest" }, auth(admin.token)).status, 200);
+  assert.equal(api.store.vendors.get(vid).verification.state, "proof_pending");
+  assert.equal(api.store.vendors.get(vid).verification.proofVerifiedAt, null);
+  assert.equal(step("verify_proof", { proofEvidenceRef: "https://instagram.com/glowtest" }).status, 200);
+  assert.equal(api.handle("POST", `/api/vendors/${vid}/approve`, {}, auth(admin.token)).status, 200);
   v = api.store.vendors.get(vid);
   assert.equal(v.verification.state, "approved_for_listing");
   assert.ok(v.verification.identityVerifiedAt && v.verification.proofVerifiedAt && v.verification.termsAcceptedAt);
@@ -217,8 +236,12 @@ test("PR29 legacy approve: no admin terms attestation, owner terms required", ()
   // No-consent vendor: owner terms accepted, stops at verified, not listed.
   const nc = register(api, "artist", "legacy-nc@test.in", "9811111125", { listingConsent: false });
   api.handle("POST", `/api/vendors/${nc.user.vendorId}/terms/accept`, { accept: true }, auth(nc.token));
-  assert.equal(api.handle("POST", `/api/vendors/${nc.user.vendorId}/approve`,
-    { identityMethod: "call", identityEvidenceRef: "id-check-2", proofEvidenceRef: "https://instagram.com/glowtest" }, auth(admin.token)).status, 200);
+  for (const [action, body] of [["request_identity", {}],
+      ["verify_identity", { method: "call", identityEvidenceRef: "id-check-2" }],
+      ["verify_proof", { proofEvidenceRef: "https://instagram.com/glowtest" }]])
+    assert.equal(api.handle("POST", `/api/admin/vendors/${nc.user.vendorId}/verification`,
+      { action, ...body }, auth(admin.token)).status, 200);
+  assert.equal(api.handle("POST", `/api/vendors/${nc.user.vendorId}/approve`, {}, auth(admin.token)).status, 200);
   assert.equal(api.store.vendors.get(nc.user.vendorId).verification.state, "verified");
   assert.ok(!api.handle("GET", "/api/state").body.artists.some((a) => a.vendorId === nc.user.vendorId));
 });

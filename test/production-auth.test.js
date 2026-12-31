@@ -17,7 +17,9 @@ function register(api, body) {
 function approve(api, admin, owner) {
   const vendorId = owner.user.vendorId;
   assert.equal(api.handle("POST", `/api/vendors/${vendorId}/terms/accept`, { accept: true }, auth(owner)).status, 200);
-  const r = api.handle("POST", `/api/vendors/${vendorId}/approve`, { identityMethod: "video call", identityEvidenceRef: "id-check-test", proofEvidenceRef: "https://instagram.com/testproof" }, auth(admin));
+  for (const [action, body] of [["request_identity", {}], ["verify_identity", { method: "video call", identityEvidenceRef: "id-check-test" }], ["verify_proof", { proofEvidenceRef: "https://instagram.com/testproof" }]])
+    assert.equal(api.handle("POST", `/api/admin/vendors/${vendorId}/verification`, { action, ...body }, auth(admin)).status, 200);
+  const r = api.handle("POST", `/api/vendors/${vendorId}/approve`, {}, auth(admin));
   assert.equal(r.status, 200, JSON.stringify(r.body));
 }
 
