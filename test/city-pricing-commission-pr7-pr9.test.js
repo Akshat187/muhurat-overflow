@@ -4,7 +4,7 @@ import { createApi } from "../src/api.js";
 import { serializeStore, restoreStore } from "../src/persistence.js";
 import { storeToEntityItems, entityItemsToStore } from "../src/entity-store.js";
 import { chooseSnapshotScope, isMutating } from "../src/lambda.js";
-import { acceptQuote, assignFounding, bpsOf, cityStatus, completeBooking, createCompletionConfirmation, foundingQueue, recordCommission } from "../src/city-pricing-commission.js";
+import { acceptQuote, assignFounding, bpsOf, cityStatus, completeBooking, completionReceiptRef, createCompletionConfirmation, foundingQueue, recordCommission } from "../src/city-pricing-commission.js";
 import { RuleError } from "../src/rules.js";
 
 const auth = (t) => ({ authorization: `Bearer ${t}` });
@@ -361,14 +361,16 @@ test("PR9 commission: authoritative completed booking only, quote match, no reus
     const completedAt = over.completedAt || new Date(now - 3600e3).toISOString();
     const quote = api.store.quotes.find((x) => x.id === quoteId);
     const confirmation = { id: `confirmation-${id}`, status: "confirmed", serviceCompleted: true,
-      quoteId, artistVendorId: vid, cityId: "hyderabad", guests: 4, date: quote.date,
+      bookingId: id, quoteId, artistVendorId: vid, cityId: "hyderabad", guests: 4, date: quote.date,
       categoryId: "party-makeup", confirmedBy: salon.user.id, confirmerRole: "salon",
       confirmedAt: new Date(Math.min(Date.parse(completedAt), now) - 3600e3).toISOString(),
       source: "quote_creator_confirmation", consumedByBookingId: id };
+    confirmation.receiptRef = completionReceiptRef(confirmation);
     api.store.completionConfirmations.push(confirmation);
     api.store.completedBookings.push(
       { id, status: "completed", quoteId, artistVendorId: vid, cityId: "hyderabad", guests: 4,
-        completedAt, completionEvidenceId: confirmation.id, ...over });
+        completedAt, completionEvidenceId: confirmation.id, receiptRef: confirmation.receiptRef,
+        completionReceiptRef: confirmation.receiptRef, ...over });
   };
   const record = (bookingRef, quoteId, over = {}) => api.handle("POST", "/api/admin/commission/record",
     { bookingRef, quoteId, ...over }, auth(admin.token));
@@ -433,12 +435,19 @@ test("PR7-9 persistence: snapshot + entity round-trip, lambda scope/mutating", (
   assert.equal(restored.foundingEntitlements.length, 1);
   assert.equal(restored.completedBookings.length, 1);
   assert.equal(restored.completionConfirmations.length, 1);
+  assert.match(restored.completionConfirmations[0].receiptRef, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(restored.completionConfirmations[0].receiptRef,
+    completionReceiptRef(restored.completionConfirmations[0]));
+  assert.equal(restored.completedBookings[0].receiptRef, restored.completionConfirmations[0].receiptRef);
   const { items } = storeToEntityItems(api.store, { scope: "production" });
   const entityStore = entityItemsToStore(items);
   assert.equal(entityStore.enquiries.length, 1);
   assert.equal(entityStore.foundingEntitlements.length, 1);
   assert.equal(entityStore.completedBookings.length, 1);
   assert.equal(entityStore.completionConfirmations.length, 1);
+  assert.equal(entityStore.completionConfirmations[0].receiptRef,
+    completionReceiptRef(entityStore.completionConfirmations[0]));
+  assert.equal(entityStore.completedBookings[0].receiptRef, entityStore.completionConfirmations[0].receiptRef);
   assert.equal(entityStore.vendors.get(vid).pricing.perGuestPricePaise, 150000);
   for (const p of ["/api/enquiries", "/api/city-waitlist", "/api/quotes", "/api/quotes/accept",
       "/api/profile/pricing", "/api/admin/commission/record", "/api/admin/founding/assign", "/api/admin/bookings/complete", "/api/bookings/completion-confirmation"])
@@ -478,6 +487,9 @@ test("PR9 completion evidence: server record only, fabricated/mismatch refused a
   assert.equal(confirmation.guests, 4); assert.equal(confirmation.cityId, "hyderabad");
   assert.equal(confirmation.confirmedBy, salon.user.id);
   assert.equal(confirmation.source, "quote_creator_confirmation");
+  assert.equal(confirmation.bookingId, `booking-${quoteId}`);
+  assert.match(confirmation.receiptRef, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(confirmation.receiptRef, completionReceiptRef(confirmation));
   const dupConfirm = api.handle("POST", "/api/bookings/completion-confirmation",
     { quoteId, serviceCompleted: true }, auth(salon.token));
   assert.equal(dupConfirm.status, 200); assert.equal(dupConfirm.body.duplicate, true);
@@ -488,9 +500,24 @@ test("PR9 completion evidence: server record only, fabricated/mismatch refused a
   assert.equal(complete({ evidenceId: confirmation.id }).body.error, "COMPLETION_EVIDENCE_MISMATCH");
   assert.equal(api.store.completedBookings.length, 0);
   stored.guests = 4;
+  // Altered SHA-256 receiptRef fails recompute validation.
+  const genuineReceiptRef = stored.receiptRef;
+  stored.receiptRef = genuineReceiptRef.slice(0, -1) + (genuineReceiptRef.endsWith("0") ? "1" : "0");
+  assert.equal(complete({ evidenceId: confirmation.id }).body.error, "COMPLETION_EVIDENCE_MISMATCH");
+  assert.equal(api.store.completedBookings.length, 0);
+  stored.receiptRef = genuineReceiptRef;
+  // Altering a bound field (confirmedAt, still in-range) without updating
+  // the digest also fails; the receipt binds booking/artist/quote.
+  const genuineConfirmedAt = stored.confirmedAt;
+  stored.confirmedAt = new Date(Date.parse(genuineConfirmedAt) + 1000).toISOString();
+  assert.equal(complete({ evidenceId: confirmation.id }).body.error, "COMPLETION_EVIDENCE_MISMATCH");
+  assert.equal(api.store.completedBookings.length, 0);
+  stored.confirmedAt = genuineConfirmedAt;
   const done = complete({ evidenceId: confirmation.id });
   assert.equal(done.status, 201, JSON.stringify(done.body));
   assert.equal(done.body.booking.completionEvidenceId, confirmation.id);
+  assert.equal(done.body.booking.receiptRef, genuineReceiptRef);
+  assert.equal(done.body.booking.completionReceiptRef, genuineReceiptRef);
   assert.equal(stored.consumedByBookingId, done.body.booking.id);
   // Duplicate completion with fabricated/different evidence is refused.
   assert.equal(complete({ evidenceId: "fabricated" }).body.error, "COMPLETION_EVIDENCE_NOT_FOUND");
@@ -505,7 +532,17 @@ test("PR9 completion evidence: server record only, fabricated/mismatch refused a
   api.store.completedBookings[0].completionEvidenceId = "fabricated-evidence-id";
   assert.equal(record().body.error, "COMPLETION_EVIDENCE_NOT_FOUND");
   api.store.completedBookings[0].completionEvidenceId = confirmation.id;
-  assert.equal(record().status, 201);
+  // Altered booking receiptRef / confirmation receiptRef block accrual.
+  api.store.completedBookings[0].receiptRef = `sha256:${"0".repeat(64)}`;
+  assert.equal(record().body.error, "COMPLETION_EVIDENCE_MISMATCH");
+  api.store.completedBookings[0].receiptRef = genuineReceiptRef;
+  stored.receiptRef = `sha256:${"f".repeat(64)}`;
+  assert.equal(record().body.error, "COMPLETION_EVIDENCE_MISMATCH");
+  stored.receiptRef = genuineReceiptRef;
+  assert.equal(api.store.commissionLedger.length, 0);
+  const recorded = record();
+  assert.equal(recorded.status, 201);
+  assert.equal(recorded.body.entry.receiptRef, genuineReceiptRef);
   assert.equal(api.store.commissionLedger.length, 1);
   // Anonymous/other-salon state never exposes the confirmation record.
   assert.deepEqual(api.handle("GET", "/api/state").body.completionConfirmations, []);
@@ -559,6 +596,12 @@ test("PR9 founding 90-day lifecycle boundaries: assignedAt inclusive, expiry exc
     const ctx = setup(3); const ent = assignAt(ctx, base - 90 * DAY + 1);
     assert.equal(Date.parse(ent.expiresAt), base + 1);
     assert.equal(lifecycleAt(ctx, base).rateBps, 0);
+  }
+  // 1ms after expiry: charges 10%, no founding applied.
+  {
+    const ctx = setup(5); const ent = assignAt(ctx, base);
+    const entry = lifecycleAt(ctx, Date.parse(ent.expiresAt) + 1);
+    assert.equal(entry.rateBps, 1000); assert.equal(entry.foundingApplied, false);
   }
   // 1ms before assignment: no retroactive free booking.
   {

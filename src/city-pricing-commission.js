@@ -16,7 +16,7 @@
 //   add-ons and tax excluded). Founding offer: first 10 verified
 //   Hyderabad Party Makeup artists, 0% on first 3 completed bookings or
 //   90 days after assignment, whichever first. No retroactive charge.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { featureEnabled } from "./config.js";
 import { CATEGORY_REGISTRY } from "./categories.js";
 import { phoneHashLast4 } from "./reservation.js";
@@ -47,6 +47,40 @@ export const CITY_REGISTRY = Object.freeze({
 });
 
 const clean = (v, max = 80) => String(v || "").trim().slice(0, max);
+
+// Completion receipt integrity: SHA-256 over a canonical, versioned record
+// binding the confirmation to its booking, artist and quote (plus the
+// snapshot/confirmer fields). Validation always recomputes the digest from
+// the stored fields; an altered receiptRef, or an altered bound field with
+// the old receiptRef, fails closed. This is an integrity digest, not a
+// secret/HMAC: the server-record and snapshot-field checks remain required.
+export const COMPLETION_RECEIPT_VERSION = "completion-receipt-v1";
+export function completionReceiptRef(record = {}) {
+  const canonical = {
+    version: COMPLETION_RECEIPT_VERSION,
+    confirmationId: clean(record.id, 120) || null,
+    bookingId: clean(record.bookingId, 120) || null,
+    quoteId: clean(record.quoteId, 80) || null,
+    artistVendorId: clean(record.artistVendorId, 80) || null,
+    cityId: clean(record.cityId, 60) || null,
+    guests: Number.isInteger(record.guests) ? record.guests : null,
+    date: clean(record.date, 20) || null,
+    categoryId: clean(record.categoryId, 40) || null,
+    confirmedBy: clean(record.confirmedBy, 80) || null,
+    confirmerRole: clean(record.confirmerRole, 40) || null,
+    confirmedAt: clean(record.confirmedAt, 40) || null,
+    source: clean(record.source, 60) || null,
+    status: clean(record.status, 40) || null,
+    serviceCompleted: record.serviceCompleted === true,
+  };
+  return `sha256:${createHash("sha256").update(JSON.stringify(canonical)).digest("hex")}`;
+}
+function completionReceiptMatches(record) {
+  const actual = clean(record?.receiptRef, 100);
+  const expected = completionReceiptRef(record || {});
+  return actual.length === expected.length &&
+    timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+}
 export const cityIdOf = (v) => clean(v, 60).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const err = (RuleError, code, message, status) => { const e = new RuleError(code, message); if (status) e.status = status; return e; };
 
@@ -283,13 +317,19 @@ export function createCompletionConfirmation(store, body = {}, actor, env, RuleE
   if (quote.date > kolkataDate(now))
     throw err(RuleError, "BOOKING_NOT_DUE", `Service date ${quote.date} has not been reached yet`, 422);
   const existing = store.completionConfirmations.find((x) => x.quoteId === quote.id && x.status === "confirmed");
-  if (existing) return { confirmation: existing, duplicate: true };
+  if (existing) {
+    resolveCompletionEvidence(store, quote, existing.id, RuleError,
+      { bookingId: existing.bookingId || `booking-${quote.id}`, now });
+    return { confirmation: existing, duplicate: true };
+  }
   const confirmation = { id: randomUUID(), status: "confirmed", serviceCompleted: true,
+    bookingId: `booking-${quote.id}`,
     quoteId: quote.id, artistVendorId: quote.artistVendorId, cityId: quote.cityId,
     guests: quote.guests, date: quote.date, categoryId: quote.categoryId,
     confirmedBy: actor.id, confirmerRole: actor.role,
     confirmedAt: now.toISOString(), source: "quote_creator_confirmation",
     consumedByBookingId: null };
+  confirmation.receiptRef = completionReceiptRef(confirmation);
   store.completionConfirmations.push(confirmation);
   return { confirmation, duplicate: false };
 }
@@ -309,9 +349,11 @@ export function resolveCompletionEvidence(store, quote, evidenceId, RuleError, {
     throw err(RuleError, "COMPLETION_EVIDENCE_NOT_FOUND",
       "No server completion-confirmation record exists for this evidenceId; fabricated evidence is refused", 422);
   const confirmedMs = Date.parse(record.confirmedAt || "");
+  const expectedBookingId = bookingId || `booking-${quote.id}`;
   const mismatch =
     record.status !== "confirmed" || record.serviceCompleted !== true ||
     record.source !== "quote_creator_confirmation" ||
+    record.bookingId !== expectedBookingId || !completionReceiptMatches(record) ||
     record.quoteId !== quote.id || record.artistVendorId !== quote.artistVendorId ||
     record.cityId !== quote.cityId || record.guests !== quote.guests ||
     record.date !== quote.date || record.categoryId !== quote.categoryId ||
@@ -343,8 +385,9 @@ export function completeBooking(store, body = {}, actor, env, RuleError, now = n
     if (existing.id !== `booking-${quote.id}` || existing.status !== "completed")
       throw err(RuleError, "BOOKING_COMPLETION_CONFLICT", "A different completion record already exists for this quote", 409);
     // Idempotent retry must present the same verifiable evidence.
-    resolveCompletionEvidence(store, quote, evidenceId, RuleError, { bookingId: existing.id, now });
-    if (existing.completionEvidenceId !== evidenceId)
+    const evidence = resolveCompletionEvidence(store, quote, evidenceId, RuleError, { bookingId: existing.id, now });
+    if (existing.completionEvidenceId !== evidenceId ||
+        (existing.receiptRef || existing.completionReceiptRef) !== evidence.receiptRef)
       throw err(RuleError, "COMPLETION_EVIDENCE_MISMATCH", "This booking was completed with different evidence", 422);
     return { booking: existing, duplicate: true };
   }
@@ -367,6 +410,7 @@ export function completeBooking(store, body = {}, actor, env, RuleError, now = n
     date: quote.date, categoryId: quote.categoryId, demo: false,
     completedAt: now.toISOString(), completedBy: actor?.id || null,
     completionEvidenceId: evidence.id, completionEvidenceRef: evidence.id,
+    receiptRef: evidence.receiptRef, completionReceiptRef: evidence.receiptRef,
     completionConfirmedBy: evidence.confirmedBy, completionConfirmedAt: evidence.confirmedAt,
     source: "accepted_quote_lifecycle" };
   store.completedBookings.push(booking);
@@ -491,6 +535,7 @@ function findAuthoritativeBooking(store, bookingRef) {
       completedAt: b.completedAt || null, cityId: b.cityId ? cityIdOf(b.cityId) : null,
       guests: Number.isInteger(b.guests) ? b.guests : Number.isInteger(b.guestCount) ? b.guestCount : null,
       completionEvidenceId: clean(b.completionEvidenceId, 120) || null,
+      receiptRef: clean(b.receiptRef || b.completionReceiptRef, 100) || null,
       demo: !!b.demo };
   }
   for (const pool of store.pools?.values?.() || []) {
@@ -551,6 +596,9 @@ export function recordCommission(store, body = {}, env, RuleError, now = new Dat
   // (fabricated, tampered, or another booking's evidence) never accrues.
   const evidence = resolveCompletionEvidence(store, quote, booking.completionEvidenceId,
     RuleError, { bookingId: booking.id, now });
+  if (booking.receiptRef !== evidence.receiptRef)
+    throw err(RuleError, "COMPLETION_EVIDENCE_MISMATCH",
+      "Completed booking receiptRef does not match the recomputed completion receipt digest", 422);
   if (Date.parse(evidence.confirmedAt) > Date.parse(booking.completedAt || ""))
     throw err(RuleError, "COMPLETION_EVIDENCE_MISMATCH", "Completion was recorded before service was confirmed", 422);
   if (store.commissionLedger.some((x) => x.kind === "commission" && x.quoteId === quote.id))
@@ -583,6 +631,7 @@ export function recordCommission(store, body = {}, env, RuleError, now = new Dat
   const serviceSubtotalPaise = quote.serviceSubtotalPaise;
   const commissionPaise = bpsOf(serviceSubtotalPaise, rateBps);
   const entry = { id: randomUUID(), kind: "commission", bookingRef, bookingId: booking.id, quoteId: quote.id,
+    completionEvidenceId: evidence.id, receiptRef: evidence.receiptRef,
     artistVendorId: vendor.id, cityId: quote.cityId, currency: "INR",
     serviceSubtotalPaise, excludedPaise: quote.addonsPaise + quote.travelPaise + quote.taxPaise,
     rateBps, commissionPaise, artistNetServicePaise: serviceSubtotalPaise - commissionPaise,

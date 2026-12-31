@@ -35,7 +35,13 @@ commission or collecting money.
   `POST /api/bookings/completion-confirmation` (authenticated quote
   creator only — artist/admin/other salons cannot mint evidence; service
   date reached in Asia/Kolkata), creating a `completionConfirmations`
-  record stamped from the quote snapshot. `POST /api/admin/bookings/complete`
+  record stamped from the quote snapshot, with a `receiptRef` SHA-256
+  digest (`sha256:<hex>`, canonical `completion-receipt-v1`) binding the
+  confirmation to its booking id, artist and quote plus snapshot/confirmer
+  fields. Completion and commission recompute and validate the digest;
+  an altered `receiptRef`, an altered bound field, or a booking whose
+  `receiptRef` differs from the confirmation's is refused
+  (`COMPLETION_EVIDENCE_MISMATCH`). `POST /api/admin/bookings/complete`
   (admin only, booking flags ON) must present that record's id as
   `evidenceId`; fabricated ids (`COMPLETION_EVIDENCE_NOT_FOUND`), another
   booking's confirmation or any tampered field
@@ -66,11 +72,13 @@ commission or collecting money.
   free founding booking twice. Proven against real DynamoDB Local with
   separate Lambda handler instances in
   `test/dynamodb-local-atomicity.test.js` (same-booking commission once,
-  last-free-slot race, last founding slot race with 11th rejected).
+  different bookings sharing one quote commission once with the loser
+  `QUOTE_ALREADY_USED`, last-free-slot race, last founding slot race with
+  11th rejected).
   Founding window boundaries are lifecycle-tested: exactly `assignedAt`
-  and 1ms before `expiresAt` are free, exactly `expiresAt` (day 90) and
-  before assignment charge 10%; three free bookings at day 89, fourth
-  at day 90 charges.
+  and 1ms before `expiresAt` are free, exactly `expiresAt` (day 90), 1ms
+  after `expiresAt`, and before assignment charge 10%; three free
+  bookings at day 89, fourth at day 90 charges.
 - `POST /api/admin/commission/record` requires `FEATURE_COMMISSION=1`,
   derives amounts only from the accepted quote snapshot, and is
   idempotent on `bookingRef`. `POST /api/admin/commission/adjust`

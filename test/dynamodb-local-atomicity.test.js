@@ -28,6 +28,7 @@ import { createHandler, dynamoPersistence } from "../src/lambda.js";
 import { submitManualUpiProof } from "../src/production.js";
 import { approveRevisedFee, commitShare, addBooking, respondAssignment } from "../src/rules.js";
 import { storeToEntityItems, entityItemsToStore } from "../src/entity-store.js";
+import { completionReceiptRef } from "../src/city-pricing-commission.js";
 
 const ENDPOINT = process.env.DYNAMODB_LOCAL_ENDPOINT || "";
 const skip = ENDPOINT ? false : "DYNAMODB_LOCAL_ENDPOINT not set (DynamoDB Local not running)";
@@ -526,6 +527,49 @@ test("dynamodb-local PR30: concurrent Lambda commission same booking records exa
   assert.equal(state.foundingEntitlements[0].freeBookingsUsed, 1);
   assert.equal(state.completedBookings.length, 1);
   assert.equal(state.completionConfirmations.length, 1);
+});
+
+test("dynamodb-local PR30: concurrent Lambda commission different bookings same quote records exactly once", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const { api, adminAuth, bookings } = pr30Seed({ assignFirst: 1, completedBookings: 1 });
+  // Duplicate completed-booking row for the SAME quote, with its own
+  // server confirmation whose SHA-256 receiptRef binds that booking id,
+  // the artist and the quote. Either booking is individually valid; the
+  // quote may still fund commission only once across both.
+  const originalBooking = api.store.completedBookings[0];
+  const originalConfirmation = api.store.completionConfirmations[0];
+  const duplicateBooking = { ...originalBooking, id: `${originalBooking.id}-duplicate` };
+  const duplicateConfirmation = { ...originalConfirmation,
+    id: `${originalConfirmation.id}-duplicate`, bookingId: duplicateBooking.id,
+    consumedByBookingId: duplicateBooking.id };
+  duplicateConfirmation.receiptRef = completionReceiptRef(duplicateConfirmation);
+  duplicateBooking.completionEvidenceId = duplicateConfirmation.id;
+  duplicateBooking.completionEvidenceRef = duplicateConfirmation.id;
+  duplicateBooking.receiptRef = duplicateConfirmation.receiptRef;
+  duplicateBooking.completionReceiptRef = duplicateConfirmation.receiptRef;
+  api.store.completionConfirmations.push(duplicateConfirmation);
+  api.store.completedBookings.push(duplicateBooking);
+  await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+  const [h1, h2] = pr30Handlers(tableName, 2);
+  const results = await Promise.all([
+    call(h1, "/api/admin/commission/record", bookings[0], adminAuth),
+    call(h2, "/api/admin/commission/record",
+      { bookingRef: duplicateBooking.id, quoteId: bookings[0].quoteId }, adminAuth),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 409],
+    JSON.stringify(results.map((r) => r.body)));
+  const loser = results.find((r) => r.status === 409);
+  assert.equal(loser.body.error, "QUOTE_ALREADY_USED");
+  const winner = results.find((r) => r.status === 201);
+  assert.equal(winner.body.entry.quoteId, bookings[0].quoteId);
+  assert.ok([bookings[0].bookingRef, duplicateBooking.id].includes(winner.body.entry.bookingRef));
+  assert.match(winner.body.entry.receiptRef, /^sha256:[0-9a-f]{64}$/);
+  const state = await loadState(tableName);
+  assert.equal(state.completedBookings.length, 2);
+  assert.equal(state.completionConfirmations.length, 2);
+  assert.equal(state.commissionLedger.filter((x) => x.kind === "commission").length, 1);
+  assert.equal(state.commissionLedger[0].quoteId, bookings[0].quoteId);
+  assert.equal(state.foundingEntitlements[0].freeBookingsUsed, 1);
 });
 
 test("dynamodb-local PR30: concurrent Lambda commission races for last founding free slot", { skip }, async (t) => {
