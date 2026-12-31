@@ -4,7 +4,7 @@ const backendLooksUnreachable = (path, status, body) =>
   [403, 404, 405, 501].includes(status) || status >= 500 ||
   (path === "/api/state" && !(body && Array.isArray(body.pools) && Array.isArray(body.vendors)));
 import { deriveSalonNextAction } from "./journey-state.js";
-import { retryApiRequest, isRetryableApiRequest, findServiceMessage } from "./ui-state.js";
+import { retryApiRequest, isRetryableApiRequest, findServiceMessage, poolInviteCopy, publicActivityLabel } from "./ui-state.js";
 import { derivePoolStage, deriveFee, deriveSalonMoney, deriveNextAppointment, deriveArtistBlocks, deriveLedger, sortedBookings, poolSourceKey } from "./classical-state.js";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -745,7 +745,7 @@ function paymentTrackingHtml(state, p, salonId, fee, myShare) {
     : payment?.status === "paid_manual_upi" ? t().payNextVerified
     : p?.status === "confirmed" ? t().payNextConfirmed : t().payNextCollecting;
   return `<p class="classical-banner pay-next" role="status"><b>${esc(p?.status === "confirmed" || payment ? rows[2][1] : t().payStateCollecting)}</b> ${esc(payNext)}</p><div class="table-wrap"><table class="payment-table"><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table></div>` + manualHtml +
-    (rz?.configured ? `<p class="hint">Razorpay configured — real checkout opens only for a confirmed pool.</p>`
+    (rz?.configured ? `<p class="hint">Online payment is available — checkout opens only for a confirmed pool.</p>`
       : `<p class="hint">Gateway payment disabled — keys pending; SIMULATED only — no money moved, no settlement.</p>`);
 }
 function availabilityCalendarHtml(state, artist, pools) {
@@ -1062,7 +1062,7 @@ function renderDashboards(state) {
       : myPayment?.status === "PAID_SIMULATION"
         ? `<p class="hint"><span class="status-badge simulated">SIMULATED</span> ✓ ${esc(t().paySimPaid)} (${inr(myPayment.amount)})</p>`
         : myPayment ? `<button type="button" class="primary" data-pay-sim="${esc(salonId)}" data-pool-id="${esc(p.id)}">${esc(t().paySimBtn(inr(myPayment.amount)))}</button>` +
-          (state.backend?.providers?.razorpay?.configured && currentUser ? ` <button type="button" class="primary" data-pay-real="${esc(salonId)}" data-pool-id="${esc(p.id)}">Pay ${esc(inr(myPayment.amount))} with Razorpay</button>` : ` <button type="button" disabled aria-disabled="true" title="Owner Razorpay keys pending">Real payment disabled — keys pending</button><p class="hint"><span class="status-badge pending">Disabled</span> Owner Razorpay keys pending — SIMULATED only: no money moved, no gateway, no settlement.</p>`)
+          (state.backend?.providers?.razorpay?.configured && currentUser ? ` <button type="button" class="primary" data-pay-real="${esc(salonId)}" data-pool-id="${esc(p.id)}">Pay ${esc(inr(myPayment.amount))} online</button>` : ` <button type="button" disabled aria-disabled="true" title="Online payment is not available in the pilot yet">Online payment not available yet</button><p class="hint"><span class="status-badge pending">Disabled</span> Manual UPI with admin verification in the pilot — SIMULATED payment moves no money.</p>`)
         : `<p class="hint">${esc(t().paySimPending)}</p>`;
   document.querySelectorAll("[data-pay-sim]").forEach((b) => b.onclick = async () => {
     try { await withBusy(b, "…", () => api("/api/pay-simulation", { poolId: b.dataset.poolId || selectedDashboardPoolId || pool?.id, vendorId: b.dataset.paySim })); setMsg(t().paySimPaid); await refresh(); }
@@ -1185,7 +1185,7 @@ function renderDashboards(state) {
   const checklistEl=$("#adminProviderChecklist");
   if(checklistEl) checklistEl.innerHTML = currentUser?.role === "admin" && state.production?.providerSetupChecklist
     ? `<ul class="dash-list checklist">${state.production.providerSetupChecklist.map(x=>`<li><span class="status-badge ${x.status==="configured"?"ok":"pending"}">${esc(x.status.replaceAll("_"," "))}</span> <b>${esc(x.title)}</b><br><span class="hint">Owner action: ${esc(x.nextStep)}${x.envVars?.length?`<br>Lambda env names: ${esc(x.envVars.join(", "))}`:""}<br>Until then: ${esc(x.blocks)}</span>${x.steps?.length?`<ol class="checklist-steps">${x.steps.map(step=>`<li>${esc(step)}</li>`).join("")}</ol>`:""}</li>`).join("")}</ul><p class="hint">Checklist shows env var names only — never paste secret values in chat or this page.</p>`
-    : `<p class="hint">Login as admin for the provider setup checklist. OTP/Razorpay keys and SNS/email are owner-pending.</p>`;
+    : `<p class="hint">Login as admin for the setup checklist.</p>`;
   const auditEl = $("#adminAudit");
   if (auditEl) auditEl.innerHTML = currentUser?.role === "admin" && state.audit?.length
     ? `<ul class="dash-list">${state.audit.slice(0, 50).map((x) => `<li><b>${esc(x.action)}</b> · ${esc(x.actorRole)} · ${esc(x.target || "")}${x.details?.purpose ? ` · purpose: ${esc(x.details.purpose)}` : ""}${x.details?.reason ? ` · reason: ${esc(x.details.reason)}` : ""}<br><small>${esc(x.at)}</small></li>`).join("")}</ul>`
@@ -1213,11 +1213,11 @@ function render(state) {
     : mode === "demo-browser" ? "🟡 " + t().backendDemo : "⚪ " + t().backendLocal;
   $("#traceList").innerHTML = state.trace.length ? state.trace.map((x) =>
     `<li><span class="trace-seq">#${esc(x.seq ?? "")}</span><div><b>${esc(humanEvent(x))}</b> <span class="trace-tag">${esc((x.tag || (x.event === "chat_parsed" ? "ai-language" : "rules")) === "ai-language" ? t().traceAi : t().traceRules)}</span>
-     <small>${esc(x.service || "")}${x.counter ? ` · ${esc(x.counter)}` : ""}${x.artist ? ` · ${esc(x.artist)}` : ""}${x.vendor ? ` · ${esc(x.vendor)}` : ""}</small>
+     <small>${esc(publicActivityLabel(x))}${x.counter ? ` · ${esc(x.counter)}` : ""}${x.artist ? ` · ${esc(x.artist)}` : ""}${x.vendor ? ` · ${esc(x.vendor)}` : ""}</small>
      </div></li>`).join("")
     : `<li>${esc(t().noEvents)}</li>`;
   const authPool = $("#authLivePool");
-  if (authPool) { const lp = state.pools.find((x) => x.status === "open") || state.pools[0] || null;
+  if (authPool) { const lp = state.pools.find((x) => x.status === "open" && !x.expired) || state.pools.find((x) => !x.expired) || null;
     authPool.textContent = lp ? t().classicalLivePool(lp.counter, lp.threshold, Math.max(0, lp.threshold - lp.counter)) + (lp.demo ? ` · ${t().poolDemoLabel}` : "") + ` · ${lp.area} · ${fmtDate(lp.date)}` : t().poolEmpty; }
   renderOtpVisibility(state);
   renderVendors(state.vendors || []);
@@ -1225,9 +1225,9 @@ function render(state) {
   restoreDraft(false);
   if (typeof updateRoutePreview === "function") updateRoutePreview();
   const poolSource = $("#poolSourceLabel"); if (poolSource && (pool?.expired || pool?.status === "expired")) poolSource.textContent = "EXPIRED DEMO — date passed, not bookable. Start a current demo or join the pilot."; else if (poolSource) poolSource.textContent = t()[poolSourceKey(pool)];
-  const expiredPool = Boolean(pool?.expired || pool?.status === "expired");
-  const addBtnEl = $("#addBtn"); if (addBtnEl && expiredPool) addBtnEl.disabled = true;
-  const seatStampEl = $("#seatStamp"); if (seatStampEl && expiredPool) seatStampEl.textContent = "EXPIRED DEMO";
+  const invite = poolInviteCopy(pool);
+  const expiredPool = invite.expired;
+  const addBtnEl = $("#addBtn"); if (addBtnEl) addBtnEl.disabled = expiredPool;
   const poolTitle = $("#poolTitle");
   if (poolTitle) poolTitle.textContent = (pool ? t().ticketTitle(fmtDate(pool.date), pool.area) : t().ticketTitle(fmtDate(state.demoDate), "Hyderabad")) + (pool?.demo ? ` · ${t().poolDemoLabel}` : "");
   if (!pool) {
@@ -1246,21 +1246,22 @@ function render(state) {
   $("#bar").setAttribute("aria-valuemax", pool.threshold);
   $("#bar").setAttribute("aria-valuenow", pool.counter);
   $("#bar").setAttribute("aria-label", t().progressLabel(pool.counter, pool.threshold));
-  $("#counterText").textContent = pool.status === "open"
+  $("#counterText").textContent = expiredPool ? invite.headline
+    : pool.status === "open"
     ? t().needMore(pool.threshold - pool.counter, pool.area, fmtDate(pool.date), inr(4500))
     : t().poolStatusMap[pool.displayStatus || pool.status] || pool.status;
   $("#stickySummary").textContent = `${pool.counter}/${pool.threshold} · ${t().poolStatusMap[pool.displayStatus || pool.status] || pool.status}`;
-  $("#seatsLeftBig").textContent = t().seatsLeft(Math.max(0, pool.threshold - pool.counter));
+  $("#seatsLeftBig").textContent = expiredPool ? invite.stamp : t().seatsLeft(Math.max(0, pool.threshold - pool.counter));
   $("#poolMeta").textContent = t().poolMeta(fmtDate(pool.date), pool.area);
-  $("#moreNeeded").textContent = t().moreNeeded(Math.max(0, pool.threshold - pool.counter));
-  $("#artistStatus").textContent = [routeStateText(pool), artistStatusText(pool)].filter(Boolean).join(" · ");
+  $("#moreNeeded").textContent = expiredPool ? invite.subline : t().moreNeeded(Math.max(0, pool.threshold - pool.counter));
+  $("#artistStatus").textContent = expiredPool ? invite.headline : [routeStateText(pool), artistStatusText(pool)].filter(Boolean).join(" · ");
   const stage = pool.status === "confirmed" ? 3 : pool.assignment ? 2 : pool.counter >= pool.threshold ? 2 : 1;
   $("#timeline").innerHTML = [t().stepPoolCreated, t().stepSixBookings, t().stepArtistInvited, t().stepConfirmation, t().stepCompleted]
     .map((label, i) => `<li class="${i < stage ? "done" : i === stage ? "now" : ""}" ${i === stage ? 'aria-current="step"' : ""}>${i < stage ? "✓ " : ""}${label}</li>`).join("");
-  $("#cutoffNote").textContent = pool.cutoffAt ? t().cutoffNote(fmtDate(pool.cutoffAt.slice(0, 10))) : "";
-  $("#shareBtn").hidden = pool.status !== "open";
-  $("#leaveBtn").hidden = !(pool.status === "open" && pool.bookings.some((x) => x.vendorId === role));
-  $("#seatStamp").textContent = t().seatsLeft(Math.max(0, pool.threshold - pool.counter));
+  $("#cutoffNote").textContent = expiredPool ? "" : pool.cutoffAt ? t().cutoffNote(fmtDate(pool.cutoffAt.slice(0, 10))) : "";
+  $("#shareBtn").hidden = expiredPool || pool.status !== "open";
+  $("#leaveBtn").hidden = expiredPool || !(pool.status === "open" && pool.bookings.some((x) => x.vendorId === role));
+  $("#seatStamp").textContent = expiredPool ? invite.stamp : t().seatsLeft(Math.max(0, pool.threshold - pool.counter));
   $("#seats").innerHTML = ["10:00", "13:00", "16:00"].flatMap((slot, i) => {
     const taken = pool.bookings.filter((x) => x.slot === slot).reduce((n, x) => n + x.count, 0);
     const letter = "ABC"[i];
@@ -1270,7 +1271,9 @@ function render(state) {
   }).join("");
   $("#slots").innerHTML = ["10:00", "13:00", "16:00"].map((s) => {
     const b = pool.bookings.filter((x) => x.slot === s);
-    if (!b.length) return `<div class="stop open"><span class="time">${s}</span><span class="dot"></span><div><b>${t().yourSalon}</b><small>${t().addTwo}</small></div><span class="price">${inr(10000)}<small>${t().projectedGross}</small></span></div>`;
+    if (!b.length) return expiredPool
+      ? `<div class="stop"><span class="time">${s}</span><span class="dot"></span><div><b>EXPIRED DEMO</b><small>Not bookable — date passed</small></div></div>`
+      : `<div class="stop open"><span class="time">${s}</span><span class="dot"></span><div><b>${t().yourSalon}</b><small>${t().addTwo}</small></div><span class="price">${inr(10000)}<small>${t().projectedGross}</small></span></div>`;
     return b.map((x) => `<div class="stop"><span class="time">${s}</span><span class="dot"></span><div><b>${esc(x.vendor)}</b><small>${t().partyMakeups(x.count)}</small></div><span class="price">${inr(x.count * x.pricePer)}<small>${t().grossLabel}</small></span></div>`).join("");
   }).join("");
   const fee = pool.assignment ? pool.assignment.guaranteeFee : 4500;
@@ -1651,7 +1654,7 @@ if ("IntersectionObserver" in window) {
   new IntersectionObserver(([e]) => { $("#stickySummary").classList.toggle("hide", e.isIntersecting); }, { threshold: 0.25 }).observe($("#poolCard"));
 }
 $("#copyTraceBtn").onclick = async () => {
-  const text = (lastState?.trace || []).map((x) => `#${x.seq} ${humanEvent(x)} — ${x.service || ""} ${x.counter || ""} ${x.at || ""}`).join("\n");
+  const text = (lastState?.trace || []).map((x) => `#${x.seq} ${humanEvent(x)} — ${publicActivityLabel(x)} ${x.counter || ""}`).join("\n");
   try { await navigator.clipboard.writeText(text); setMsg(t().traceCopied); } catch { setMsg(text); }
 };
 document.querySelectorAll("[data-pool-mode]").forEach((b) => b.onclick = () => {

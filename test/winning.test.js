@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createApi } from "../src/api.js";
 import { createDemoApi, backendLooksUnreachable } from "../public/demo-engine.js";
 
-test("backend trace: seq + AWS service on every event, accept traced", () => {
+test("backend trace: seq + user-facing activity label on every event, accept traced", () => {
   const api = createApi({ mode: "aws" });
   const r = api.handle("POST", "/api/bookings",
     { vendorId: "demo-salon-c", date: DEMO_DATE, area: "Sector 12", category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000 }, { "x-demo-session": "11111111-1111-4111-8111-111111111111" });
@@ -19,7 +19,7 @@ test("backend trace: seq + AWS service on every event, accept traced", () => {
   const events = st.trace.map((x) => x.event);
   assert.ok(events.includes("threshold_triggered_once"));
   assert.ok(events.includes("artist_accepted"));
-  assert.match(st.trace.find((x) => x.event === "threshold_triggered_once").service, /DynamoDB/);
+  assert.match(st.trace.find((x) => x.event === "threshold_triggered_once").service, /Pool locked once at 6\/6/);
 });
 
 test("chat parse is traced as language-only", () => {
@@ -27,7 +27,7 @@ test("chat parse is traced as language-only", () => {
   const r = api.handle("POST", "/api/parse", { text: "25 Dec 2 extra makeup Sector 12 4pm 5000 each" }, {});
   assert.equal(r.body.slot, "16:00");
   const ev = api.handle("GET", "/api/state").body.trace.find((x) => x.event === "chat_parsed");
-  assert.ok(ev); assert.match(ev.service, /Bedrock/);
+  assert.ok(ev); assert.match(ev.service, /Message understood — local parser, rules decide/); assert.doesNotMatch(ev.service, /Bedrock|Brevo|Razorpay/i);
 });
 
 test("in-browser demo engine: judges can finish 4/6 -> 6/6 -> reject -> backup", () => {
