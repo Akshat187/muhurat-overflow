@@ -127,6 +127,12 @@ function seededState({ expired = false } = {}) {
     payoutUpiConsentAt: submitAt.toISOString(), payoutUpiUpdatedAt: submitAt.toISOString() });
   pool.assignment.artist = { ...pool.assignment.artist, id: artistUser.user.id,
     vendorId: artistVendor.id, name: "Neha Artist" };
+  // The real artist above replaces demo "neha" in this fixture. Record the
+  // demo alias as already rejected, otherwise cancelling the real Neha
+  // re-invites demo "neha" as her own backup: the pool then stays assigned
+  // with the proof still pending instead of going unfilled/refund_pending,
+  // which made the artist-cancel race outcome depend on who saved first.
+  pool.assignment.rejectedBy = [...new Set([...(pool.assignment.rejectedBy || []), "neha"])];
   const share = pool.assignment.split.find((x) => x.vendorId === "demo-salon-a");
   // PR14 seeded proof exercises the legacy pilot admin-verify/payout path;
   // the artist-direct explicit-env path is covered separately below.
@@ -371,8 +377,23 @@ test("dynamodb-local: pool/share modification (artist cancel) vs stale approval"
   const saved = state.payments.find((p) => p.id === payment.id);
   const savedPool = poolOf(state, pool.id);
   const payouts = state.payouts.filter((x) => x.paymentId === payment.id);
-  assert.notEqual(savedPool.status, "confirmed", "artist cancel always lands");
   assert.ok(Array.isArray(savedPool.ledger));
+  // Deterministic invariant, whichever handler wins the conditional save:
+  // Priya already rejected and Neha (real artist, demo alias recorded in
+  // seededState) is the cancelling artist, so no backup remains. The pool
+  // must end unfilled and the payment refund_pending exactly once — never
+  // left manual_upi_pending_verification against a dead pool, and never
+  // paid out to the withdrawn artist.
+  assert.equal(savedPool.status, "unfilled", "artist cancel always lands, no backup left");
+  assert.equal(saved.status, "refund_pending",
+    "unfilled pool closes the payment refund-pending in both race orders");
+  assert.equal(saved.seatStatus, "released_refund_pending");
+  const refunds = state.refunds.filter((x) => x.paymentId === payment.id);
+  assert.equal(refunds.length, 1, "exactly one refund record");
+  assert.equal(refunds[0].status, "refund_pending");
+  assert.equal(refunds[0].amount, payment.amount);
+  assert.ok(payouts.every((x) => x.status !== "pending_manual_payout" &&
+    x.status !== "paid_manual"), "no payable payout survives the cancel");
   if (approval.status === 200) {
     // Approval won the conditional save first; the retried cancel must then
     // block that payout instead of leaving it payable to the withdrawn artist.
@@ -380,23 +401,12 @@ test("dynamodb-local: pool/share modification (artist cancel) vs stale approval"
     assert.equal(payouts[0].amount, payment.amount);
     assert.equal(payouts[0].status, "cancelled_artist_withdrew");
     assert.equal(state.metrics.manualUpiVerified, 1);
-    if (savedPool.status === "unfilled") {
-      // No backup left: verified payment becomes refund-pending, exactly once.
-      assert.equal(saved.status, "refund_pending");
-      assert.equal(state.refunds.filter((x) => x.paymentId === payment.id).length, 1);
-    } else {
-      assert.equal(saved.status, "paid_manual_upi");
-      assert.equal(state.refunds.filter((x) => x.paymentId === payment.id).length, 0);
-    }
   } else {
     // Cancel won first; the retried approval re-reads the modified pool and
     // must refuse instead of approving against the stale confirmed share.
     assert.equal(approval.status, 409);
     assert.ok(["NOT_PENDING", "POOL_NOT_CONFIRMED", "SHARE_MISMATCH"].includes(approval.body.error),
       approval.body.error);
-    assert.equal(saved.status, "refund_pending",
-      "unfilled pool closes the pending proof refund-pending");
-    assert.equal(state.refunds.filter((x) => x.paymentId === payment.id).length, 1);
     assert.equal(payouts.length, 0);
     assert.equal(state.metrics.manualUpiVerified, 0);
   }
