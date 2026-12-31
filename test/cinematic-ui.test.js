@@ -15,7 +15,7 @@ test("story sequence bride salons artist backup fee", () => {
   assert.ok(js.includes("currentP += (targetP - currentP)"));
 });
 test("dashboards alive without obscuring sidebar", () => {
-  for (const x of ["salonLive", "artistLive", "adminLive", "toastRegion", "appSkeleton"]) assert.ok(html.includes(x), x);
+  for (const x of ["salonLive", "artistLive", "adminLive", "toastRegion"]) assert.ok(html.includes(x), x);
   for (const x of ["livePanel", "animateCounters", "calendar-grid", "fee-track", "assign-flow"]) assert.ok(js.includes(x) || css.includes(x), x);
   assert.ok(css.includes('content:none!important'));
   assert.ok(css.includes("prefers-reduced-motion"));

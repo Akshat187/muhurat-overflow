@@ -248,7 +248,10 @@ async function withBusy(btn, busyLabel, fn) {
   const old = btn.textContent; btn.disabled = true; btn.textContent = busyLabel;
   try { return await fn(); } finally { btn.disabled = false; btn.textContent = old; }
 }
+const isTestVendorName = (v) => /\b(test|delete|sample|dummy|fake)\b/i.test(String(v?.shopName || "")) && !v?.demo;
 function badgeFor(v) {
+  if (isTestVendorName(v)) return `<span class="vbadge rejected">TEST</span>`;
+  if (v.demo) return `<span class="vbadge demo">DEMO</span>`;
   if (v.status === "approved") return `<span class="vbadge verified">${t().badgeVerified}</span>`;
   if (v.status === "pending") return `<span class="vbadge pending">${t().badgePending}</span>`;
   if (v.status === "rejected") return `<span class="vbadge rejected">${t().badgeRejected}</span>`;
@@ -279,7 +282,7 @@ function setArtistError(message) {
   ["#artistError", "#artistDashError"].forEach((sel) => { const el = $(sel); if (el) { el.textContent = message || ""; el.hidden = !message; } });
 }
 function renderVendors(vendors) {
-  let bookable = vendors.filter((v) => v.status === "approved" || v.status === "demo");
+  let bookable = vendors.filter((v) => (v.status === "approved" || v.status === "demo") && !isTestVendorName(v));
   if (currentUser?.role === "salon") bookable = bookable.filter((v) => v.id === currentUser.vendorId);
   const sel = $("#vendorSelect"), keep = sel.value;
   const ownVendor = currentUser?.vendorId ? vendors.find((v) => v.id === currentUser.vendorId) : null;
@@ -300,7 +303,8 @@ function renderVendors(vendors) {
         : "";
   $("#adminHint").hidden = currentUser?.role === "admin";
   const vendorImgs=[["assets/salon-room.webp",736,515],["assets/bride-detail.webp",648,454],["assets/kit.webp",800,1000]];
-  $("#vendorList").innerHTML = vendors.map((v,i) => `
+  const visibleVendors = currentUser?.role === "admin" ? vendors : vendors.filter((v) => ((v.status === "approved" || v.status === "demo") && !isTestVendorName(v)) || (currentUser?.vendorId && v.id === currentUser.vendorId));
+  $("#vendorList").innerHTML = visibleVendors.map((v,i) => `
     <li class="salon-card"><img class="salon-photo" loading="lazy" width="${vendorImgs[i%vendorImgs.length][1]}" height="${vendorImgs[i%vendorImgs.length][2]}" src="${vendorImgs[i%vendorImgs.length][0]}" alt="Beauty salon and makeup work">
       <div class="vhead"><b>${esc(v.shopName)}</b>${badgeFor(v)}</div>
       <div class="vmeta">${esc(v.area)} · ${esc(v.type)} · ${esc(v.workType)}${v.dayRate ? ` · ${inr(v.dayRate)}${t().perDay}${v.type === "artist" ? (v.demo ? " (demo example only)" : " (artist-set pilot rate)") : ""}` : ""} · ${t().phoneMasked}: ${esc(v.phoneMasked)}
@@ -396,6 +400,11 @@ function accountHtml() {
 }
 function renderAccount() {
   ["#accountPanel", "#salonAccount", "#artistAccount", "#adminAccount"].forEach((sel) => { const el = $(sel); if (el) el.innerHTML = accountHtml(); });
+  const signedIn = Boolean(currentUser);
+  document.querySelectorAll(".join-pilot-cta,[data-register-real]").forEach((el) => { if (el.closest("header")) el.hidden = signedIn; });
+  const joinBtn = document.querySelector(".join-pilot-cta"); if (joinBtn) joinBtn.hidden = signedIn;
+  document.querySelectorAll(".auth-tabs,[data-auth-panel]").forEach((el) => { el.hidden = signedIn ? true : el.dataset.authPanel ? el.hidden && el.dataset.authPanel !== "login" : false; });
+  const authTitle = document.querySelector(".auth-title"); if (authTitle && signedIn) authTitle.textContent = "You are already signed in";
   const btn = $("#accountBtn");
   if (btn) btn.textContent = currentUser ? `${currentUser.name.split(" ")[0]} · ${currentUser.role}` : t().loginDemo;
   document.querySelectorAll("[data-account-go]").forEach((b) => b.onclick = () => showView(b.dataset.accountGo));
@@ -1086,7 +1095,7 @@ function renderDashboards(state) {
     : trustChecklist + (pending.length
       ? `<ul class="dash-list">${pending.map((v) => `<li><b>${esc(v.shopName)}</b> · ${esc(v.area)} · ${esc(v.type)} · ${esc(t().badgePending)}${vendorMeta(v)}${v.duplicateProof ? ` · <span class="status-badge bad">⚠ Duplicate proof link</span>` : ""} <button type="button" class="primary" data-admin-approve="${esc(v.id)}"${v.duplicateProof ? ` data-dup-proof="1"` : ""}>Approve → Verified (manual pilot)</button> <button type="button" class="danger" data-admin-reject="${esc(v.id)}">Reject</button> <span data-contact="${esc(v.id)}">••••••</span> <select aria-label="Contact reveal purpose" data-purpose="${esc(v.id)}"><option value="verification">Verification</option><option value="booking">Booking</option><option value="payment">Payment</option><option value="support">Support</option></select> <button type="button" data-reveal="${esc(v.id)}">Reveal contact</button> <button type="button" data-hide="${esc(v.id)}">Hide</button></li>`).join("")}</ul>`
       : `<p class="hint">No pending Hyderabad pilot applications.</p>`) + `<h4>Approved vendors</h4>` + (approvedVendors.length
-      ? `<ul class="dash-list">${approvedVendors.map((v) => `<li><b>${esc(v.shopName)}</b> · ${esc(v.area)} · ${esc(v.type)}${vendorMeta(v)} <span data-contact="${esc(v.id)}">••••••</span> <select aria-label="Contact reveal purpose" data-purpose="${esc(v.id)}"><option value="verification">Verification</option><option value="booking">Booking</option><option value="payment">Payment</option><option value="support">Support</option></select> <button type="button" data-reveal="${esc(v.id)}">Reveal contact</button> <button type="button" data-hide="${esc(v.id)}">Hide</button></li>`).join("")}</ul>`
+      ? `<ul class="dash-list">${approvedVendors.map((v) => `<li>${isTestVendorName(v) ? `<span class="status-badge bad">TEST</span> ` : v.demo ? `<span class="status-badge pending">DEMO</span> ` : ""}<b>${esc(v.shopName)}</b> · ${esc(v.area)} · ${esc(v.type)}${vendorMeta(v)} <span data-contact="${esc(v.id)}">••••••</span> <select aria-label="Contact reveal purpose" data-purpose="${esc(v.id)}"><option value="verification">Verification</option><option value="booking">Booking</option><option value="payment">Payment</option><option value="support">Support</option></select> <button type="button" data-reveal="${esc(v.id)}">Reveal contact</button> <button type="button" data-hide="${esc(v.id)}">Hide</button></li>`).join("")}</ul>`
       : `<p class="hint">No approved vendors yet.</p>`);
   document.querySelectorAll("[data-admin-approve]").forEach((b) => b.onclick = () => {
     if (b.dataset.dupProof === "1" && !confirm("This vendor shares a proof link with another non-rejected vendor. Confirm you manually verified both businesses?")) return;
@@ -1153,14 +1162,13 @@ function render(state) {
   const mode = state.backend?.mode || (demoApi ? "demo-browser" : "local");
   const prov = state.backend?.providers;
   const provEl = $("#providerStatusText");
-  if (provEl && prov) provEl.textContent = [prov.otp, prov.razorpay, prov.whatsapp, prov.bedrock, prov.mehndi]
-    .filter(Boolean).map((x) => x.label).join(" · ");
+  if (provEl && prov) provEl.textContent = "Manual UPI with admin verification. Email verification and automatic messages are shown only when available. Mehndi is coming next — waitlist only.";
   $("#backendMode").textContent = mode === "aws" || mode === "aws-lambda-memory" ? "🟢 " + t().backendLive
     : mode === "demo-browser" ? "🟡 " + t().backendDemo : "⚪ " + t().backendLocal;
   $("#traceList").innerHTML = state.trace.length ? state.trace.map((x) =>
     `<li><span class="trace-seq">#${esc(x.seq ?? "")}</span><div><b>${esc(humanEvent(x))}</b> <span class="trace-tag">${esc((x.tag || (x.event === "chat_parsed" ? "ai-language" : "rules")) === "ai-language" ? t().traceAi : t().traceRules)}</span>
      <small>${esc(x.service || "")}${x.counter ? ` · ${esc(x.counter)}` : ""}${x.artist ? ` · ${esc(x.artist)}` : ""}${x.vendor ? ` · ${esc(x.vendor)}` : ""}</small>
-     <small>${esc(x.at || "")}</small></div></li>`).join("")
+     </div></li>`).join("")
     : `<li>${esc(t().noEvents)}</li>`;
   const authPool = $("#authLivePool");
   if (authPool) { const lp = state.pools.find((x) => x.status === "open") || state.pools[0] || null;
@@ -1170,9 +1178,12 @@ function render(state) {
   renderDashboards(state);
   restoreDraft(false);
   if (typeof updateRoutePreview === "function") updateRoutePreview();
-  const poolSource = $("#poolSourceLabel"); if (poolSource) poolSource.textContent = t()[poolSourceKey(pool)];
+  const poolSource = $("#poolSourceLabel"); if (poolSource && (pool?.expired || pool?.status === "expired")) poolSource.textContent = "EXPIRED DEMO — date passed, not bookable. Start a current demo or join the pilot."; else if (poolSource) poolSource.textContent = t()[poolSourceKey(pool)];
+  const expiredPool = Boolean(pool?.expired || pool?.status === "expired");
+  const addBtnEl = $("#addBtn"); if (addBtnEl && expiredPool) addBtnEl.disabled = true;
+  const seatStampEl = $("#seatStamp"); if (seatStampEl && expiredPool) seatStampEl.textContent = "EXPIRED DEMO";
   const poolTitle = $("#poolTitle");
-  if (poolTitle) poolTitle.textContent = (pool ? t().ticketTitle(fmtDate(pool.date), pool.area) : t().ticketTitle(fmtDate(state.demoDate), "Sector 12")) + (pool?.demo ? ` · ${t().poolDemoLabel}` : "");
+  if (poolTitle) poolTitle.textContent = (pool ? t().ticketTitle(fmtDate(pool.date), pool.area) : t().ticketTitle(fmtDate(state.demoDate), "Hyderabad")) + (pool?.demo ? ` · ${t().poolDemoLabel}` : "");
   if (!pool) {
     $("#seatStamp").textContent = t().seatsLeft(6);
     $("#seats").innerHTML = ["A", "B", "C"].flatMap((L) => [1, 2].map((n) => `<div class="seat empty">${L}·${n}</div>`)).join("");
@@ -1281,7 +1292,7 @@ function poolLink() {
   const u = new URL(location.href);
   const openSlot = (pool?.openSlots || [])[0] || "16:00";
   u.hash = "pool";
-  u.search = new URLSearchParams({ area: (pool?.area || "Sector 12").replace(/\s+/g, "-"), date: pool?.date || lastState?.demoDate || futureLocalDate(14), slot: openSlot, count: String(Math.min(2, Math.max(1, pool?.seatsLeft ?? 2))), session: demoSession }).toString();
+  u.search = new URLSearchParams({ area: (pool?.area || "Hyderabad").replace(/\s+/g, "-"), date: pool?.date || lastState?.demoDate || futureLocalDate(14), slot: openSlot, count: String(Math.min(2, Math.max(1, pool?.seatsLeft ?? 2))), session: demoSession }).toString();
   return u.toString();
 }
 $("#copyPoolLinkBtn").onclick = async () => {
@@ -1532,7 +1543,9 @@ function renderFindMap(shown) {
 function renderFind(vendors) {
   lastFind = vendors;
   const svc = $("#findService")?.value || "party-makeup";
-  const shown = vendors.filter((v) => (v.workType || "party-makeup") === svc && (!$("#verifiedOnly")?.checked || v.status === "approved"));
+  const comingNext = svc !== "party-makeup";
+  const shown = comingNext ? [] : vendors.filter((v) => !isTestVendorName(v) && (v.workType || "party-makeup") === svc && (!$("#verifiedOnly")?.checked || v.status === "approved"));
+  if (comingNext) { const m = $("#findMsg"); if (m) m.textContent = (svc === "mehndi" ? "Mehndi is coming next. Join the waitlist to be notified when it becomes available." : "This category is coming next. Join the waitlist to be notified when it becomes available."); }
   const findImgs=[["assets/salon-room.webp",736,515],["assets/party.webp",800,1000],["assets/artist-close.webp",736,560]];
   $("#findResults").innerHTML = shown.length ? shown.map((v,i) => `
     <li class="salon-card"><img class="salon-photo" loading="lazy" width="${findImgs[i%3][1]}" height="${findImgs[i%3][2]}" src="${findImgs[i%3][0]}" alt="Salon, party makeup guests and makeup artist">
@@ -1546,7 +1559,7 @@ function renderFind(vendors) {
         <button type="button" data-show-map="${esc(v.id)}">${t().showOnMap}</button>
         <button type="button" data-shortlist="${esc(v.id)}" aria-pressed="${shortlist.includes(v.id)}">${shortlist.includes(v.id) ? t().shortlisted : t().shortlist}</button>
       </div>
-    </li>`).join("") : `<li>${t().noVendors}</li>`;
+    </li>`).join("") : `<li>${comingNext ? "Coming next — waitlist only. Only Party Makeup can be booked in this pilot." : t().noVendors}</li>`;
   document.querySelectorAll("[data-choose]").forEach((b) => b.onclick = () => {
     showView("pool");
     if ([...$("#vendorSelect").options].some((o) => o.value === b.dataset.choose)) $("#vendorSelect").value = b.dataset.choose;
@@ -1615,7 +1628,7 @@ document.querySelectorAll("[data-pool-mode]").forEach((b) => b.onclick = () => {
   if (count === 1 || count === 2) form.elements.count.value = String(count);
   if (area || date) {
     const chat = $("#chat");
-    if (chat) chat.value = `${date || "25 Dec"} ${count === 1 || count === 2 ? count : 2} extra makeup ${area || "Sector 12"} ${slot || "16:00"} 5000 each`;
+    if (chat) chat.value = `${date || "25 Dec"} ${count === 1 || count === 2 ? count : 2} extra makeup ${area || "Banjara Hills"} ${slot || "16:00"} 5000 each`;
   }
 })();
 // Savings + route calculators: same formulas as src/rules.js pure functions.
