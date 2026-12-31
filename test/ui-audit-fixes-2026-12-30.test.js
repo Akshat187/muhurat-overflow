@@ -26,7 +26,7 @@ test("P0.4 one Find salons in header nav; signed-in hides join/auth", () => {
   assert.match(app, /You are already signed in/);
 });
 test("P0.5 Mehndi coming-next, clear filters resets all, no Sector 12 default", () => {
-  assert.match(app, /Mehndi is coming next\. Join the waitlist/);
+  assert.match(read("public/ui-state.js"), /Mehndi is coming next\. Join the waitlist/);
   assert.match(redesign, /findService.*party-makeup/s);
   assert.match(redesign, /verified.*checked = false/s);
   assert.doesNotMatch(html, /value="Sector 12"/);
@@ -40,4 +40,62 @@ test("P1 images contain, centred container, clickable contact, no internal publi
   assert.match(css, /max-width:1280px/);
   assert.match(html, /mailto:muhuratoverflow\.hyd@gmail\.com/);
   assert.doesNotMatch(i18n, /Bedrock OFF/);
+});
+
+import { retryTransient, findServiceMessage, FIND_CLEARED_MESSAGE } from "../public/ui-state.js";
+
+test("P0.3 transient backend failure then success: checking, never offline", async () => {
+  const states = ["checking"];
+  let calls = 0;
+  const result = await retryTransient(async () => {
+    calls++;
+    if (calls === 1) { const e = new Error("unreachable"); e.transientBackend = true; throw e; }
+    return { ok: true };
+  }, {
+    sleep: async () => {},
+    isTransient: (e) => Boolean(e.transientBackend),
+    onRetry: () => states.push("checking"),
+    onConfirmedFailure: () => states.push("offline"),
+  });
+  assert.deepEqual(result, { ok: true });
+  assert.equal(calls, 2);
+  assert.deepEqual(states, ["checking", "checking"]);
+  assert.match(app, /onRetry: \(\) => setBackendChecking\(\)/);
+  assert.match(app, /p === "\/api\/state"/);
+});
+
+test("P0.3 persistent backend failure: offline only after retries exhausted", async () => {
+  const states = ["checking"];
+  let calls = 0;
+  await assert.rejects(retryTransient(async () => {
+    calls++;
+    const e = new Error("unreachable"); e.transientBackend = true; throw e;
+  }, {
+    sleep: async () => {},
+    isTransient: (e) => Boolean(e.transientBackend),
+    onRetry: () => states.push("checking"),
+    onConfirmedFailure: () => states.push("offline"),
+  }), /unreachable/);
+  assert.equal(calls, 3);
+  assert.deepEqual(states, ["checking", "checking", "checking", "offline"]);
+});
+
+test("P0.5 Find message: Mehndi -> Party -> Mehndi -> Clear consistent, errors preserved", () => {
+  let msg = { text: "", kind: "" };
+  msg = findServiceMessage(msg, "mehndi");
+  assert.match(msg.text, /Mehndi is coming next/);
+  assert.equal(msg.kind, "coming-next");
+  msg = findServiceMessage(msg, "party-makeup");
+  assert.deepEqual(msg, { text: "", kind: "" });
+  msg = findServiceMessage(msg, "mehndi");
+  assert.match(msg.text, /Mehndi is coming next/);
+  // Clear filters (redesign.js) replaces it with the cleared info message,
+  // and the following Party Makeup render must not wipe that info.
+  msg = { text: FIND_CLEARED_MESSAGE, kind: "info" };
+  assert.deepEqual(findServiceMessage(msg, "party-makeup"), msg);
+  assert.match(redesign, /Filters cleared — showing Party Makeup in Hyderabad\."; findMsg\.dataset\.kind = "info"/);
+  // Genuine errors survive a service switch back to Party Makeup.
+  const err = { text: "⚠ Search failed", kind: "error" };
+  assert.deepEqual(findServiceMessage(err, "party-makeup"), err);
+  assert.match(app, /m\.dataset\.kind = "error"/);
 });

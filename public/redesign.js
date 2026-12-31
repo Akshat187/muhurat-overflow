@@ -117,9 +117,11 @@
       const show = (!q || text.includes(q)) && (Number.isNaN(maxKm) || km === null || km <= maxKm);
       li.hidden = !show; if (show) visible++;
     });
-    if (findMsg && (q || !Number.isNaN(maxKm)))
+    if (findMsg && (q || !Number.isNaN(maxKm))) {
       findMsg.textContent = visible ? visible + " salon(s) match your filters."
         : "No salon matches. Clear filters to see all results.";
+      findMsg.dataset.kind = "info";
+    }
   }
   if (findName) findName.addEventListener("input", applyFindFilters);
   if (distInput) distInput.addEventListener("input", applyFindFilters);
@@ -146,7 +148,7 @@
     const budgetBtn = document.querySelector('[data-budget="15000"]'); if (budgetBtn) budgetBtn.click();
     restoreOriginalOrder();
     applyFindFilters();
-    if (findMsg) findMsg.textContent = "Filters cleared — showing Party Makeup in Hyderabad.";
+    if (findMsg) { findMsg.textContent = "Filters cleared — showing Party Makeup in Hyderabad."; findMsg.dataset.kind = "info"; }
   };
 
   /* ---- OTP resend countdown (UI mirror; server rate limit is truth) ---- */

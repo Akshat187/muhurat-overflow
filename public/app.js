@@ -4,6 +4,7 @@ const backendLooksUnreachable = (path, status, body) =>
   [403, 404, 405, 501].includes(status) || status >= 500 ||
   (path === "/api/state" && !(body && Array.isArray(body.pools) && Array.isArray(body.vendors)));
 import { deriveSalonNextAction } from "./journey-state.js";
+import { retryTransient, findServiceMessage } from "./ui-state.js";
 import { derivePoolStage, deriveFee, deriveSalonMoney, deriveNextAppointment, deriveArtistBlocks, deriveLedger, sortedBookings, poolSourceKey } from "./classical-state.js";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -106,6 +107,23 @@ function setOfflineDemo(on) {
   document.body.classList.toggle("offline-demo", offlineDemo);
   syncTopBanner();
 }
+function setBackendChecking() {
+  // Transient/pending is not confirmed offline: keep the offline banner
+  // hidden until retries are exhausted.
+  offlineDemo = false;
+  backendStatus = "checking";
+  const b = $("#offlineBanner"); if (b) b.hidden = true;
+  document.body.classList.remove("offline-demo");
+  syncTopBanner();
+}
+function setBackendLive() {
+  demoApi = null;
+  offlineDemo = false;
+  backendStatus = "live";
+  const b = $("#offlineBanner"); if (b) b.hidden = true;
+  document.body.classList.remove("offline-demo");
+  syncTopBanner();
+}
 // Session-expiry draft safety: booking/payment inputs are kept only in this
 // browser tab (sessionStorage), restored after re-login, never auto-submitted.
 const DRAFT_KEY = "muhurat-form-draft";
@@ -185,7 +203,7 @@ function handleSessionExpired() {
   if (typeof showView === "function") showView("auth");
   if (typeof setAuthTab === "function") setAuthTab("login");
 }
-const api = async (p, body, opts = {}, attempt = 0) => {
+const apiOnce = async (p, body, opts = {}, attempt = 0) => {
   if (demoApi && !needsLiveBackend(p)) return demoCall(p, body);
   // Real accounts never act on demo data, but a slow first load must not
   // trap login in demo mode forever: auth/admin always retry the live
@@ -203,7 +221,7 @@ const api = async (p, body, opts = {}, attempt = 0) => {
     // Static hosting (Amplify zip, no backend yet): /api/* is 403/404/405,
     // or 200 with index.html. Switch once to the labelled demo engine and
     // replay THIS request so the first click also works, not only refresh.
-    if (backendLooksUnreachable(p, r.status, d)) { if (needsLiveBackend(p)) { if (attempt < 2 && /^\/api\/(auth|admin)\//.test(p)) { await new Promise((res) => setTimeout(res, 1200)); return api(p, body, opts, attempt + 1); } throw new Error("Live backend required for real accounts. Please retry when it is reachable."); } setOfflineDemo(true); setOfflineDemo(true); return demoCall(p, body); }
+    if (backendLooksUnreachable(p, r.status, d)) { if (p === "/api/state") { const err = new Error("Backend unreachable"); err.transientBackend = true; throw err; } if (needsLiveBackend(p)) { if (attempt < 2 && /^\/api\/(auth|admin)\//.test(p)) { await new Promise((res) => setTimeout(res, 1200)); return apiOnce(p, body, opts, attempt + 1); } throw new Error("Live backend required for real accounts. Please retry when it is reachable."); } { const err = new Error("Backend unreachable"); err.transientBackend = true; throw err; } }
     if (!r.ok) { const err = new Error(d?.message || d?.error || "Request failed");
       err.status = r.status; err.code = d?.error || "";
       const sessionExpired = r.status === 401 && authToken &&
@@ -214,13 +232,31 @@ const api = async (p, body, opts = {}, attempt = 0) => {
         : r.status >= 500 ? "backend" : "domain";
       if (sessionExpired) handleSessionExpired();
       throw err; }
-    if (demoApi) { demoApi = null; setOfflineDemo(false); }
+    setBackendLive();
     return d;
   } catch (e) {
     if (e.name === "AbortError" || e instanceof TypeError) {
-      if (needsLiveBackend(p)) { if (attempt < 2 && /^\/api\/(auth|admin)\//.test(p)) { await new Promise((res) => setTimeout(res, 1200)); return api(p, body, opts, attempt + 1); } const err = new Error(e.name === "AbortError" ? "Slow network" : "Backend unavailable");
+      if (p === "/api/state") { e.transientBackend = true; throw e; }
+      if (needsLiveBackend(p)) { if (attempt < 2 && /^\/api\/(auth|admin)\//.test(p)) { await new Promise((res) => setTimeout(res, 1200)); return apiOnce(p, body, opts, attempt + 1); } const err = new Error(e.name === "AbortError" ? "Slow network" : "Backend unavailable");
         err.kind = e.name === "AbortError" ? "slow" : "backend"; throw err; }
-      setOfflineDemo(true); return demoCall(p, body); }
+      e.transientBackend = true; throw e; }
+    throw e;
+  }
+};
+const api = async (p, body, opts = {}) => {
+  if (demoApi && !needsLiveBackend(p)) return demoCall(p, body);
+  // Retry only safe/read-only requests: GETs and vendor search. Mutating
+  // POSTs are never replayed automatically.
+  const retryable = !body || p === "/api/vendors/find";
+  try {
+    return await retryTransient(() => apiOnce(p, body, opts), {
+      maxAttempts: retryable ? 3 : 1,
+      delays: [500, 1200],
+      isTransient: (e) => Boolean(e?.transientBackend),
+      onRetry: () => setBackendChecking(),
+    });
+  } catch (e) {
+    if (e?.transientBackend) { setOfflineDemo(true); if (needsLiveBackend(p)) throw e; return demoCall(p, body); }
     throw e;
   }
 };
@@ -1275,6 +1311,7 @@ function render(state) {
   bindFeeApproval();
 }
 async function refresh() {
+  if (!demoApi) setBackendChecking();
   const next = await api("/api/state");
   setOfflineDemo(Boolean(demoApi));
   render(next);
@@ -1526,8 +1563,8 @@ function renderCompare() {
 $("#shareShortlistBtn").onclick = async () => {
   const picked = shortlist.map((id) => (lastFind || []).find((v) => v.id === id)).filter(Boolean);
   const text = picked.map((v) => `${v.shopName} — ${v.area} — ${inr(v.dayRate)}${t().perDay}`).join("\n");
-  try { await navigator.clipboard.writeText(text); $("#findMsg").textContent = t().shortlistCopied; }
-  catch { $("#findMsg").textContent = text; }
+  try { await navigator.clipboard.writeText(text); const m = $("#findMsg"); m.textContent = t().shortlistCopied; m.dataset.kind = "info"; }
+  catch { const m = $("#findMsg"); m.textContent = text; m.dataset.kind = "info"; }
 };
 
 function renderFindMap(shown) {
@@ -1545,7 +1582,7 @@ function renderFind(vendors) {
   const svc = $("#findService")?.value || "party-makeup";
   const comingNext = svc !== "party-makeup";
   const shown = comingNext ? [] : vendors.filter((v) => !isTestVendorName(v) && (v.workType || "party-makeup") === svc && (!$("#verifiedOnly")?.checked || v.status === "approved"));
-  if (comingNext) { const m = $("#findMsg"); if (m) m.textContent = (svc === "mehndi" ? "Mehndi is coming next. Join the waitlist to be notified when it becomes available." : "This category is coming next. Join the waitlist to be notified when it becomes available."); }
+  { const m = $("#findMsg"); if (m) { const next = findServiceMessage({ text: m.textContent, kind: m.dataset.kind || "" }, svc); m.textContent = next.text; m.dataset.kind = next.kind; } }
   const findImgs=[["assets/salon-room.webp",736,515],["assets/party.webp",800,1000],["assets/artist-close.webp",736,560]];
   $("#findResults").innerHTML = shown.length ? shown.map((v,i) => `
     <li class="salon-card"><img class="salon-photo" loading="lazy" width="${findImgs[i%3][1]}" height="${findImgs[i%3][2]}" src="${findImgs[i%3][0]}" alt="Salon, party makeup guests and makeup artist">
@@ -1566,7 +1603,7 @@ function renderFind(vendors) {
     setMsg(t().chosen(b.dataset.name));
     $("#addCard").scrollIntoView({ behavior: "smooth" });
   });
-  document.querySelectorAll("[data-call]").forEach((b) => b.onclick = () => { $("#findMsg").textContent = b.dataset.call === "login" ? t().contactLoginNote : t().sampleCallNote; });
+  document.querySelectorAll("[data-call]").forEach((b) => b.onclick = () => { const m = $("#findMsg"); m.textContent = b.dataset.call === "login" ? t().contactLoginNote : t().sampleCallNote; m.dataset.kind = "info"; });
   document.querySelectorAll("[data-shortlist]").forEach((b) => b.onclick = () => {
     const id = b.dataset.shortlist;
     shortlist = shortlist.includes(id) ? shortlist.filter((x) => x !== id) : [...shortlist, id].slice(-3);
@@ -1583,7 +1620,7 @@ async function runFind() {
 }
 $("#verifiedOnly").onchange = () => { if (lastFind) renderFind(lastFind); };
 $("#findService").onchange = () => { if (lastFind) renderFind(lastFind); };
-$("#findBtn").onclick = () => runFind().catch((e) => { $("#findMsg").textContent = "⚠ " + e.message; });
+$("#findBtn").onclick = () => runFind().catch((e) => { const m = $("#findMsg"); m.textContent = "⚠ " + e.message; m.dataset.kind = "error"; });
 $("#stickySummary").onclick = () => { showView("pool"); $("#poolCard").scrollIntoView({ behavior: "smooth" }); };
 $("#adminSeedBtn").onclick = () => seed().catch((e) => setMsg("⚠ " + e.message));
 $("#adminResetBtn").onclick = async () => { try { render(await api("/api/reset", {})); setMsg(""); } catch (e) { setMsg("⚠ " + humanError(e)); } };
