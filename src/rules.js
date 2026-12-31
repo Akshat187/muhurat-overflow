@@ -309,7 +309,8 @@ export function joinVendor(store, input) {
       if (maxGuestsPerDay>maxPossible) throw new RuleError("BAD_CAPACITY","Max guests per day exceeds working hours capacity");
     }
   }
-  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null, artistProfile, contactVault: input.contactVault||null };
+  const appliedAt = new Date().toISOString();
+  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null, artistProfile, contactVault: input.contactVault||null, appliedAt, listingConsentAt: appliedAt };
   store.vendors.set(id, vendor);
   pushTrace(store, "vendor_applied_pending", { vendor: id });
   return publicVendor(vendor, store, INTERNAL_VIEWER);

@@ -91,13 +91,13 @@ async function makeTable(t) {
 }
 
 // --- Seeded confirmed pool + pending manual-UPI proof (as in PR #14 test) -
-const env = { MANUAL_UPI_ID: "test-pilot@upi", MANUAL_UPI_PAYEE_NAME: "Test Only" };
+const env = { MANUAL_UPI_ID: "test-pilot@upi", MANUAL_UPI_PAYEE_NAME: "Test Only", MUHURAT_ENV: "development", FEATURE_DEMO: "1", FEATURE_MANUAL_UPI: "1" };
 const admin = { id: "admin-ddb-local", role: "admin" };
 const dayMs = 24 * 3600e3;
 const submitAt = new Date(new Date(DEMO_DATE + "T00:00:00Z").getTime() - 10 * dayMs);
 
 function seededState({ expired = false } = {}) {
-  const api = createApi();
+  const api = createApi({ env });
   const poolId = `${DEMO_DATE}|sector 12|party-makeup`;
   commitShare(api.store, poolId, "demo-salon-a", { customerConsent: true });
   addBooking(api.store, {

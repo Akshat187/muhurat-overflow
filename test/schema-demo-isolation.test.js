@@ -117,3 +117,62 @@ test("seed/reset 403 in production and unset env, no demo seed", async () => {
     assert.ok(!JSON.stringify(state.body).includes("Priya (demo artist)"));
   }
 });
+
+test("API boundary: public artist listing only with server evidence", async () => {
+  const mkArtist = (id, extra = {}) => ({ id, shopName: `Artist ${id}`, ownerName: "Owner", area: "Madhapur",
+    type: "artist", workType: "party-makeup", dayRate: 6000, proofLink: "https://instagram.com/x",
+    status: "approved", demo: false, ownerUserId: `u-${id}`, phone: "9811111111",
+    appliedAt: "2026-12-01T00:00:00Z", listingConsentAt: "2026-12-01T00:00:00Z", ...extra });
+  const api = createApi({ env: { MUHURAT_ENV: "production", NODE_ENV: "production" }, now: "2027-01-01T00:00:00Z" });
+  const now = "2026-12-20T00:00:00Z";
+  // Forged: caller/vendor fields only, no server evidence/audit.
+  api.store.vendors.set("forged", mkArtist("forged", { dataClass: "REAL_VERIFIED", verified: true,
+    reviewedBy: "admin-1", verifiedAt: now, evidence: { status: "approved", artistId: "forged", reviewerId: "admin-1", proofRefs: ["x"], consentAt: now, decidedAt: now } }));
+  // Missing evidence entirely.
+  api.store.vendors.set("missing", mkArtist("missing"));
+  // Expired server evidence.
+  api.store.vendors.set("expired", mkArtist("expired"));
+  api.store.verificationEvidence.expired = { status: "approved", vendorId: "expired", artistId: "expired",
+    reviewerId: "admin-1", proofRefs: ["https://instagram.com/x"], consentAt: "2026-12-01T00:00:00Z",
+    decidedAt: "2026-12-20T00:00:00Z", expiresAt: "2026-12-31T00:00:00Z" };
+  // Mismatched subject in server evidence.
+  api.store.vendors.set("mismatch", mkArtist("mismatch"));
+  api.store.verificationEvidence.mismatch = { status: "approved", vendorId: "other", artistId: "other",
+    reviewerId: "admin-1", proofRefs: ["https://instagram.com/x"], consentAt: "2026-12-01T00:00:00Z", decidedAt: now };
+  // Genuine server evidence.
+  api.store.vendors.set("genuine", mkArtist("genuine"));
+  api.store.verificationEvidence.genuine = { status: "approved", vendorId: "genuine", artistId: "genuine",
+    reviewerId: "admin-1", proofRefs: ["https://instagram.com/x"], consentAt: "2026-12-01T00:00:00Z", decidedAt: now };
+  // Legacy: server audit approval only.
+  api.store.vendors.set("legacy", mkArtist("legacy"));
+  api.store.audit.push({ seq: 1, at: now, actorId: "admin-1", actorRole: "admin", action: "vendor_approved", target: "legacy", details: {} });
+
+  const state = await api.handle("GET", "/api/state", {}, {});
+  const artistIds = state.body.artists.map((a) => a.vendorId);
+  assert.deepEqual(artistIds.sort(), ["genuine", "legacy"]);
+  assert.ok(state.body.artists.every((a) => a.dataClass === "REAL_VERIFIED"));
+  const vendorIds = state.body.vendors.map((v) => v.id);
+  for (const hidden of ["forged", "missing", "expired", "mismatch"]) assert.ok(!vendorIds.includes(hidden), hidden);
+  const found = await api.handle("POST", "/api/vendors/find", { budget: 10000, area: "Madhapur" }, {});
+  assert.deepEqual(found.body.vendors.map((v) => v.id).sort(), ["genuine", "legacy"]);
+});
+
+test("API boundary: admin approval writes server evidence, then public", async () => {
+  const api = createApi({ env: { MUHURAT_ENV: "production", NODE_ENV: "production" } });
+  const reg = async (role, email, phone) => (await api.handle("POST", "/api/auth/register",
+    { role, name: role, email, phone, area: "Madhapur", password: "password1234", dayRate: 6000, shopName: "Trust Artist", proofLink: "https://instagram.com/trust" }, {})).body;
+  const admin = await reg("admin", "trust-admin@test.in", "9811111142");
+  const artist = await reg("artist", "trust-artist@test.in", "9811111143");
+  const vendorId = artist.user.vendorId;
+  assert.ok(vendorId, "artist registration creates pending vendor");
+  let state = await api.handle("GET", "/api/state", {}, {});
+  assert.ok(!state.body.artists.some((a) => a.vendorId === vendorId), "pending hidden");
+  const approved = await api.handle("POST", `/api/vendors/${vendorId}/approve`, {},
+    { authorization: `Bearer ${admin.token}` });
+  assert.equal(approved.status, 200);
+  assert.equal(api.store.verificationEvidence[vendorId].reviewerId, admin.user?.id || api.store.verificationEvidence[vendorId].reviewerId);
+  state = await api.handle("GET", "/api/state", {}, {});
+  const listed = state.body.artists.find((a) => a.vendorId === vendorId);
+  assert.ok(listed, "approved with server evidence is public");
+  assert.equal(listed.dataClass, "REAL_VERIFIED");
+});

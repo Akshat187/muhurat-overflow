@@ -6,7 +6,10 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { server } from "../src/server.js";
+// Demo is fail-closed unless explicit development/staging + FEATURE_DEMO=1.
+process.env.MUHURAT_ENV ||= "development";
+process.env.FEATURE_DEMO ||= "1";
+const { server } = await import("../src/server.js");
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,

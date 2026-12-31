@@ -23,6 +23,7 @@ export function serializeStore(store) {
     webhookEvents: store.webhookEvents || [], backupRecords: store.backupRecords || [], metrics: store.metrics || null,
     rateLimits: store.rateLimits || {},
     waitlist: store.waitlist || [],
+    verificationEvidence: store.verificationEvidence || {},
   });
 }
 export function restoreStore(payload) {
@@ -46,6 +47,7 @@ export function restoreStore(payload) {
     webhookEvents: data.webhookEvents || [], backupRecords: data.backupRecords || [], metrics: data.metrics || undefined,
     rateLimits: data.rateLimits && typeof data.rateLimits === "object" ? data.rateLimits : {},
     waitlist: Array.isArray(data.waitlist) ? data.waitlist : [],
+    verificationEvidence: data.verificationEvidence && typeof data.verificationEvidence === "object" && !Array.isArray(data.verificationEvidence) ? data.verificationEvidence : {},
   };
 }
 

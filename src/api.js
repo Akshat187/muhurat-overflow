@@ -17,7 +17,7 @@ import { REVEAL_PURPOSES, decryptContactKms, encryptContactKms } from "./contact
 import { RATE_LIMITS, checkRateLimit, ensureRateLimitStore, requestIdentity } from "./ratelimit.js";
 import { derivePaymentState, paymentReconciliation } from "./lifecycle.js";
 import { demoEnabled, featureEnabled, legacyPilot, publicConfig } from "./config.js";
-import { classifyRecord } from "./schema.js";
+import { classifyRecord, createTrustVerifier, isPublicRealRecord } from "./schema.js";
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markManualRefundPaid, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
   automaticRouteTravelLegs, providerStatus, requestOtp, requestOtpAsync, reviewManualUpiProof, scheduledBackupRecord, setWhatsappOptIn, submitManualUpiProof, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
@@ -38,10 +38,10 @@ export function createApi(options = {}) {
   let store;
   function seed() {
     const prior = store ? ensureAuthStore(store) : null;
-    const users = prior?.users, sessions = prior?.sessions, auditLog = prior?.audit, userSeq = prior?.userSeq;
+    const users = prior?.users, sessions = prior?.sessions, auditLog = prior?.audit, userSeq = prior?.userSeq, evidence = prior?.verificationEvidence;
     const prod = prior ? { rateLimits: prior.rateLimits, otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
     store = seedDemoVendors(createStore());
-    if (users) { store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; Object.assign(store, prod); }
+    if (users) { store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod); }
     const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", pricePer: 5000 };
     addBooking(store, { ...base, vendorId: "demo-salon-a", vendor: "Salon A (demo)", slot: "10:00", count: 2 }, "seed-a");
     addBooking(store, { ...base, vendorId: "demo-salon-b", vendor: "Salon B (demo)", slot: "13:00", count: 2 }, "seed-b");
@@ -59,6 +59,33 @@ export function createApi(options = {}) {
   // Injected env overrides process env key-by-key (Lambda passes its env
   // explicitly; tests inject mock provider keys). Never the reverse.
   const envOf = () => ({ ...process.env, ...(options.env || {}) });
+  // PR28 trust boundary wired live: REAL_VERIFIED/public listing requires
+  // server-loaded evidence. Evidence is written server-side on admin
+  // approval (store.verificationEvidence, persisted in snapshot) or, for
+  // legacy approvals, derived only from the server audit log + the
+  // vendor's submitted proof link. Caller/vendor-supplied dataClass,
+  // evidence, reviewedBy/verifiedAt fields are never read here.
+  store.verificationEvidence ||= {};
+  const loadEvidence = (subjectId) => {
+    const stored = store.verificationEvidence[subjectId];
+    if (stored) return stored; // expired/mismatched stored evidence fails in verifier, no fallback
+    const vendor = store.vendors.get(subjectId);
+    if (!vendor || vendor.demo || !vendor.proofLink) return null;
+    const entry = [...(store.audit || [])].reverse().find((a) =>
+      a.action === "vendor_approved" && a.target === subjectId && a.actorRole === "admin" && a.actorId);
+    if (!entry) return null;
+    return { status: "approved", vendorId: subjectId, artistId: subjectId,
+      reviewerId: entry.actorId, proofRefs: [vendor.proofLink],
+      consentAt: vendor.listingConsentAt || vendor.appliedAt || null, decidedAt: entry.at };
+  };
+  const trustVerifier = createTrustVerifier({ source: "server_verification", actorRole: "system",
+    lookup: loadEvidence, now: options.now || null });
+  const trust = { verifier: trustVerifier };
+  const publicReal = (v) => isPublicRealRecord(v, trust);
+  const visibleVendor = (v, actor) => actor?.role === "admin" ||
+    (!!actor && v.ownerUserId === actor.id) ||
+    ((v.status === "demo" && v.demo) && !/\b(test|delete|sample|dummy|fake)\b/i.test(String(v.shopName || ""))) ||
+    publicReal(v);
 
   // Step 1 allowlist: a real artist's account id is only exposed to that
   // artist and admins; everyone else sees the public vendor id.
@@ -67,11 +94,11 @@ export function createApi(options = {}) {
     { id: "priya", name: "Priya (demo artist)", guaranteeFee: 4500, demo: true, dataClass: "DEMO", rateLabel: "Demo example only — ₹4,500" },
     { id: "neha", name: "Neha (demo backup)", guaranteeFee: 4800, demo: true, dataClass: "DEMO", rateLabel: "Demo example only — ₹4,800" }] : []),
     ...[...store.vendors.values()]
-      .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId)
+      .filter((v) => v.type === "artist" && v.status === "approved" && v.ownerUserId && publicReal(v))
       .map((v) => {
         const own = actor?.role === "admin" || actor?.id === v.ownerUserId;
         return { id: own ? v.ownerUserId : v.id, ...(own ? { userId: v.ownerUserId } : {}),
-          vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate, demo: false, dataClass: classifyRecord(v), rateLabel: "Artist-set pilot day rate" };
+          vendorId: v.id, name: v.shopName, area: v.area, guaranteeFee: v.dayRate, demo: false, dataClass: classifyRecord(v, trust), rateLabel: "Artist-set pilot day rate" };
       }),
   ];
   // Trace events carry pool/artist/vendor ids; non-admins only get the
@@ -95,7 +122,7 @@ export function createApi(options = {}) {
   const state = (actor = null) => ({
     mode: (options.mode || "local").startsWith("aws") ? "live-aws" : "demo",
     pools: [...store.pools.values()].map((p) => publicPool(p, undefined, actor)),
-    vendors: [...store.vendors.values()].filter((v) => isPublicVendor(v, actor)).map((v) => publicVendor(v, store, actor)),
+    vendors: [...store.vendors.values()].filter((v) => visibleVendor(v, actor)).map((v) => publicVendor(v, store, actor)),
     trace: publicTrace(actor),
     me: publicUser(actor, store),
     audit: actor?.role === "admin" ? store.audit.slice(-100).reverse() : [],
@@ -390,9 +417,9 @@ export function createApi(options = {}) {
         if (!normalizedHeaders["x-demo-session"] || actor) requireRole(actor, ["admin"]);
         if (path === "/api/seed") seed();
         else {
-          const users = store.users, sessions = store.sessions, auditLog = store.audit, userSeq = store.userSeq, prod = { otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
+          const users = store.users, sessions = store.sessions, auditLog = store.audit, userSeq = store.userSeq, evidence = store.verificationEvidence, prod = { otps: store.otps, payments: store.payments, payouts: store.payouts, refunds: store.refunds, notifications: store.notifications, productionSeq: store.productionSeq, webhookEvents: store.webhookEvents, backupRecords: store.backupRecords, metrics: store.metrics };
           store = seedDemoVendors(createStore());
-          store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; Object.assign(store, prod);
+          store.users = users; store.sessions = sessions; store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod);
         }
         audit(store, actor, path === "/api/seed" ? "demo_seed_reset" : "demo_reset", null, { demo: true });
         return ok(200, state(actor));
@@ -443,7 +470,7 @@ export function createApi(options = {}) {
         return ok(200, { lead: adminWaitlistLead(lead) });
       }
       if (path === "/api/vendors/find")
-        return ok(200, { vendors: findVendors([...store.vendors.values()], { budget: Number(body.budget) || 0, area: body.area || "", lat: body.lat ?? null, lng: body.lng ?? null, viewerAuthenticated: !!actor }) });
+        return ok(200, { vendors: findVendors([...store.vendors.values()].filter((v) => visibleVendor(v, null)), { budget: Number(body.budget) || 0, area: body.area || "", lat: body.lat ?? null, lng: body.lng ?? null, viewerAuthenticated: !!actor }) });
       if (path === "/api/vendors") {
         rateLimit("vendorJoin", actor ? actor.id : String(body.phone || "").replace(/\D/g, ""));
         let ownerUserId = null;
@@ -464,6 +491,15 @@ export function createApi(options = {}) {
         const vendorId = decodeURIComponent(vendorReview[1]);
         const vendor = reviewVendor(store, vendorId, vendorReview[2] === "approve");
         audit(store, actor, vendorReview[2] === "approve" ? "vendor_approved" : "vendor_rejected", vendorId);
+        if (vendorReview[2] === "approve") {
+          const raw = store.vendors.get(vendorId);
+          // Server-written evidence only; incomplete proof/consent stays
+          // REAL_UNVERIFIED and hidden publicly (fail closed).
+          store.verificationEvidence[vendorId] = { status: "approved", vendorId, artistId: vendorId,
+            reviewerId: actor.id, proofRefs: raw?.proofLink ? [raw.proofLink] : [],
+            consentAt: raw?.listingConsentAt || raw?.appliedAt || null,
+            decidedAt: new Date().toISOString() };
+        } else delete store.verificationEvidence[vendorId];
         const owner = [...store.users.values()].find((u) => u.vendorId === vendorId);
         if (owner) enqueueWhatsapp(store, { user: owner, template: "vendor_review",
           message: `Muhurat Overflow: your ${vendor.type} profile is ${vendor.status}. Open https://muhurat.amplify.app`, target: vendorId });
