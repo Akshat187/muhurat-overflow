@@ -489,6 +489,7 @@
 <div class="pair"><label>Bridal price (₹)<input name="bridalPrice" type="number" min="1"></label><label>Areas covered<input name="areasCovered" placeholder="All Hyderabad"></label></div>
 <div class="pair"><label>Languages<input name="languages" placeholder="Telugu, Hindi, English"></label><label>Specialisations<input name="specialisations" placeholder="Bridal, Arabic, HD"></label></div>
 <p class="hint">Artist Trust &amp; Earning Profile: set your own time and price. Smart helper: pooled earning = 6 x guest price + bridal price. Time helper: work + setup + break + travel. Verified badges only after admin proof review. No fake stars.</p>
+<label class="check"><input type="checkbox" name="listingConsent"> I agree Muhurat may publicly list my salon/artist name, area, proof link and artist-set rate after admin approval. Without this tick, my profile stays hidden even if approved.</label>
 <label class="check"><input type="checkbox" name="whatsappOptIn"> WhatsApp updates opt-in (manual send only, no spam). Expect a message only about your pool, only if you tick this.</label>
             <label>Password (10+ characters)<input name="password" type="password" autocomplete="new-password" required minlength="10" placeholder="Create a password"></label>
             <button type="submit" class="primary auth-submit">Create account</button>
@@ -553,7 +554,8 @@
       </div>
       <label><span data-i18n="proofLink"></span>
         <input name="proofLink" type="url" required placeholder="https://www.instagram.com/yourshop"><small class="hint">Proof of work required. Certificate not required.</small></label>
-      <input type="hidden" name="workType" value="party-makeup">
+      <label class="check"><input type="checkbox" name="listingConsent"> I agree Muhurat may publicly list my salon/artist name, area, proof link and artist-set rate after admin approval. Without this tick, my profile stays hidden even if approved.</label>
+<input type="hidden" name="workType" value="party-makeup">
       <button type="submit" class="primary" id="joinBtn" data-i18n="joinBtn"></button>
     </form>
     <h3 data-i18n="vendorsTitle"></h3>

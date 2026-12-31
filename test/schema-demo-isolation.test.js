@@ -122,7 +122,7 @@ test("API boundary: public artist listing only with server evidence", async () =
   const mkArtist = (id, extra = {}) => ({ id, shopName: `Artist ${id}`, ownerName: "Owner", area: "Madhapur",
     type: "artist", workType: "party-makeup", dayRate: 6000, proofLink: "https://instagram.com/x",
     status: "approved", demo: false, ownerUserId: `u-${id}`, phone: "9811111111",
-    appliedAt: "2026-12-01T00:00:00Z", listingConsentAt: "2026-12-01T00:00:00Z", ...extra });
+    appliedAt: "2026-11-30T00:00:00Z", listingConsent: true, listingConsentAt: "2026-12-01T00:00:00Z", listingConsentVersion: "listing-consent-v1", ...extra });
   const api = createApi({ env: { MUHURAT_ENV: "production", NODE_ENV: "production" }, now: "2027-01-01T00:00:00Z" });
   const now = "2026-12-20T00:00:00Z";
   // Forged: caller/vendor fields only, no server evidence/audit.
@@ -139,6 +139,13 @@ test("API boundary: public artist listing only with server evidence", async () =
   api.store.vendors.set("mismatch", mkArtist("mismatch"));
   api.store.verificationEvidence.mismatch = { status: "approved", vendorId: "other", artistId: "other",
     reviewerId: "admin-1", proofRefs: ["https://instagram.com/x"], consentAt: "2026-12-01T00:00:00Z", decidedAt: now };
+  // Approved + server evidence but NO explicit listing consent: hidden.
+  api.store.vendors.set("noconsent", mkArtist("noconsent", { listingConsent: false, listingConsentAt: null, listingConsentVersion: null }));
+  api.store.verificationEvidence.noconsent = { status: "approved", vendorId: "noconsent", artistId: "noconsent",
+    reviewerId: "admin-1", proofRefs: ["https://instagram.com/x"], consentAt: "2026-11-30T00:00:00Z", decidedAt: now };
+  // Approved + audit approval but consent only implied by appliedAt: hidden.
+  api.store.vendors.set("appliedonly", mkArtist("appliedonly", { listingConsent: undefined, listingConsentAt: undefined, listingConsentVersion: undefined }));
+  api.store.audit.push({ seq: 2, at: now, actorId: "admin-1", actorRole: "admin", action: "vendor_approved", target: "appliedonly", details: {} });
   // Genuine server evidence.
   api.store.vendors.set("genuine", mkArtist("genuine"));
   api.store.verificationEvidence.genuine = { status: "approved", vendorId: "genuine", artistId: "genuine",
@@ -152,17 +159,17 @@ test("API boundary: public artist listing only with server evidence", async () =
   assert.deepEqual(artistIds.sort(), ["genuine", "legacy"]);
   assert.ok(state.body.artists.every((a) => a.dataClass === "REAL_VERIFIED"));
   const vendorIds = state.body.vendors.map((v) => v.id);
-  for (const hidden of ["forged", "missing", "expired", "mismatch"]) assert.ok(!vendorIds.includes(hidden), hidden);
+  for (const hidden of ["forged", "missing", "expired", "mismatch", "noconsent", "appliedonly"]) assert.ok(!vendorIds.includes(hidden), hidden);
   const found = await api.handle("POST", "/api/vendors/find", { budget: 10000, area: "Madhapur" }, {});
   assert.deepEqual(found.body.vendors.map((v) => v.id).sort(), ["genuine", "legacy"]);
 });
 
 test("API boundary: admin approval writes server evidence, then public", async () => {
   const api = createApi({ env: { MUHURAT_ENV: "production", NODE_ENV: "production" } });
-  const reg = async (role, email, phone) => (await api.handle("POST", "/api/auth/register",
-    { role, name: role, email, phone, area: "Madhapur", password: "password1234", dayRate: 6000, shopName: "Trust Artist", proofLink: "https://instagram.com/trust" }, {})).body;
+  const reg = async (role, email, phone, listingConsent) => (await api.handle("POST", "/api/auth/register",
+    { role, name: role, email, phone, area: "Madhapur", password: "password1234", dayRate: 6000, shopName: "Trust Artist", proofLink: "https://instagram.com/trust", listingConsent }, {})).body;
   const admin = await reg("admin", "trust-admin@test.in", "9811111142");
-  const artist = await reg("artist", "trust-artist@test.in", "9811111143");
+  const artist = await reg("artist", "trust-artist@test.in", "9811111143", true);
   const vendorId = artist.user.vendorId;
   assert.ok(vendorId, "artist registration creates pending vendor");
   let state = await api.handle("GET", "/api/state", {}, {});
@@ -175,4 +182,23 @@ test("API boundary: admin approval writes server evidence, then public", async (
   const listed = state.body.artists.find((a) => a.vendorId === vendorId);
   assert.ok(listed, "approved with server evidence is public");
   assert.equal(listed.dataClass, "REAL_VERIFIED");
+  const raw = api.store.vendors.get(vendorId);
+  assert.equal(raw.listingConsent, true);
+  assert.ok(raw.appliedAt && raw.listingConsentAt && raw.listingConsentVersion === "listing-consent-v1");
+  assert.equal(api.store.verificationEvidence[vendorId].consentAt, raw.listingConsentAt);
+  // Approved but no explicit consent: evidence consentAt null, hidden in
+  // artists, vendors/state and find.
+  const noConsent = await reg("artist", "noconsent-artist@test.in", "9811111144", false);
+  const ncId = noConsent.user.vendorId;
+  assert.equal(api.store.vendors.get(ncId).listingConsent, false);
+  assert.equal(api.store.vendors.get(ncId).listingConsentAt, null);
+  assert.ok(api.store.vendors.get(ncId).appliedAt);
+  assert.equal((await api.handle("POST", `/api/vendors/${ncId}/approve`, {}, { authorization: `Bearer ${admin.token}` })).status, 200);
+  assert.equal(api.store.verificationEvidence[ncId].consentAt, null);
+  state = await api.handle("GET", "/api/state", {}, {});
+  assert.ok(!state.body.artists.some((a) => a.vendorId === ncId), "approved no-consent artist hidden");
+  assert.ok(!state.body.vendors.some((v) => v.id === ncId), "approved no-consent vendor hidden in state");
+  const found = await api.handle("POST", "/api/vendors/find", { budget: 10000, area: "Madhapur" }, {});
+  assert.ok(!found.body.vendors.some((v) => v.id === ncId), "approved no-consent hidden in find");
+  assert.ok(found.body.vendors.some((v) => v.id === vendorId), "consented approved visible in find");
 });

@@ -10,19 +10,19 @@ function seedRealPool(api, ownerUserId) {
   api.store.vendors.set("vendor-real-salon", {
     id: "vendor-real-salon", shopName: "Real Salon", area: "Madhapur", city: "Hyderabad",
     type: "salon", workType: "party-makeup", dayRate: 9000, proofLink: "https://instagram.com/realsalon",
-    status: "approved", demo: false, ownerUserId, phone: "9812345678", lat: 17.44, lng: 78.39,
+    status: "approved", demo: false, ownerUserId, phone: "9812345678", lat: 17.44, lng: 78.39, appliedAt: "2026-11-30T00:00:00Z", listingConsent: true, listingConsentAt: "2026-12-01T00:00:00Z", listingConsentVersion: "listing-consent-v1",
   });
   api.store.vendors.set("vendor-real-artist", {
     id: "vendor-real-artist", shopName: "Real Artist", area: "Madhapur", city: "Hyderabad",
     type: "artist", workType: "party-makeup", dayRate: 4500, proofLink: "https://instagram.com/realartist",
-    status: "approved", demo: false, ownerUserId: "artist-user-secret", phone: "9812345679", lat: 17.44, lng: 78.39,
+    status: "approved", demo: false, ownerUserId: "artist-user-secret", phone: "9812345679", lat: 17.44, lng: 78.39, appliedAt: "2026-11-30T00:00:00Z", listingConsent: true, listingConsentAt: "2026-12-01T00:00:00Z", listingConsentVersion: "listing-consent-v1",
   });
   // Server-written verification evidence (PR28 trust boundary).
   api.store.verificationEvidence ||= {};
   for (const id of ["vendor-real-salon", "vendor-real-artist"])
     api.store.verificationEvidence[id] = { status: "approved", vendorId: id, artistId: id,
       reviewerId: "admin-1", proofRefs: ["https://instagram.com/x"],
-      consentAt: new Date(Date.now() - 86400e3).toISOString(), decidedAt: new Date().toISOString() };
+      consentAt: "2026-12-01T00:00:00Z", decidedAt: new Date().toISOString() };
   const pool = {
     id: "2099-01-01|madhapur|party-makeup", date: "2099-01-01", area: "Madhapur",
     category: "party-makeup", status: "confirmed", triggerCount: 1,

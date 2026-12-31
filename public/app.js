@@ -1404,6 +1404,7 @@ $("#joinForm").onsubmit = async (e) => {
   const body = Object.fromEntries(["shopName", "ownerName", "area", "phone", "type", "workType", "proofLink"].map((k) => [k, f.get(k)]));
   const rawRate = String(f.get("dayRate") ?? "").trim();
   body.dayRate = rawRate === "" ? null : Number(rawRate);
+  body.listingConsent = f.get("listingConsent") === "on";
   try {
     const r = await withBusy($("#joinBtn"), t().joining, () => api("/api/vendors", body));
     render(r.state); setMsg(t().joined); e.target.reset();
@@ -1750,7 +1751,7 @@ $("#recoverAdminBtn") && ($("#recoverAdminBtn").onclick = async (e) => {
 });
 $("#registerForm").onsubmit = async (e) => {
   e.preventDefault(); const f = new FormData(e.target);
-  const body = Object.fromEntries(["role", "name", "email", "phone", "area", "shopName", "proofLink", "password"].map((k) => [k, f.get(k)])); body.whatsappOptIn = f.get("whatsappOptIn") === "on";
+  const body = Object.fromEntries(["role", "name", "email", "phone", "area", "shopName", "proofLink", "password"].map((k) => [k, f.get(k)])); body.whatsappOptIn = f.get("whatsappOptIn") === "on"; body.listingConsent = f.get("listingConsent") === "on";
   const rawRate = String(f.get("dayRate") ?? "").trim();
   body.dayRate = rawRate === "" ? null : Number(rawRate);
   const numOrNull = (v) => { const s = String(v ?? "").trim(); return s === "" ? null : Number(s); };

@@ -185,7 +185,7 @@
     };
     const stepsDef = [
       ["1 · Basic profile", ["name", "email", "phone", "area", "shopName"]],
-      ["2 · Experience & verification", ["proofLink", "artistCategory", "experienceYears", "languages", "specialisations", "whatsappOptIn"]],
+      ["2 · Experience & verification", ["proofLink", "artistCategory", "experienceYears", "languages", "specialisations", "listingConsent", "whatsappOptIn"]],
       ["3 · Availability, capacity & pricing", ["guestMinutes", "bridalMinutes", "guestsPerHour", "maxGuestsPerDay", "teamSize", "areasCovered", "dayRate", "perGuestPrice", "bridalPrice"]],
       ["4 · Review & submit", ["password"]],
     ];

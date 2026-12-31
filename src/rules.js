@@ -255,7 +255,10 @@ export function publicVendor(v, store = null, viewer = null) {
     verifiedLabel: v.status === "approved" ? "Verified (manual pilot)" : null,
     artistProfile: publicArtistProfile(v.artistProfile), categories: vendorCategories(v),
     lat: coordsVisible ? (v.lat ?? null) : null, lng: coordsVisible ? (v.lng ?? null) : null,
-    phoneMasked: v.phone ? maskPhone(v.phone) : (v.phoneMasked || "—") };
+    phoneMasked: v.phone ? maskPhone(v.phone) : (v.phoneMasked || "—"),
+    ...(privileged ? { appliedAt: v.appliedAt || null, listingConsent: v.listingConsent === true,
+      listingConsentAt: v.listingConsent === true ? (v.listingConsentAt || null) : null,
+      listingConsentVersion: v.listingConsent === true ? (v.listingConsentVersion || null) : null } : {}) };
 }
 export function joinVendor(store, input) {
   const shopName = String(input.shopName || "").trim();
@@ -310,7 +313,12 @@ export function joinVendor(store, input) {
     }
   }
   const appliedAt = new Date().toISOString();
-  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null, artistProfile, contactVault: input.contactVault||null, appliedAt, listingConsentAt: appliedAt };
+  // Explicit listing consent is separate from applying: only a literal
+  // true from the vendor checkbox/API field records consent. Applying,
+  // proofLink, or admin approval alone never implies it.
+  const listingConsent = input.listingConsent === true;
+  const listingConsentAt = listingConsent ? new Date().toISOString() : null;
+  const vendor = { id, shopName, ownerName, area, city: "Hyderabad", phone, type, workType, categories: vendorCategories({workType,categories:input.categories}), dayRate, proofLink, lat, lng, status: "pending", demo: false, ownerUserId: input.ownerUserId || null, artistProfile, contactVault: input.contactVault||null, appliedAt, listingConsent, listingConsentAt, listingConsentVersion: listingConsent ? "listing-consent-v1" : null };
   store.vendors.set(id, vendor);
   pushTrace(store, "vendor_applied_pending", { vendor: id });
   return publicVendor(vendor, store, INTERNAL_VIEWER);

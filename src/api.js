@@ -67,16 +67,20 @@ export function createApi(options = {}) {
   // evidence, reviewedBy/verifiedAt fields are never read here.
   store.verificationEvidence ||= {};
   const loadEvidence = (subjectId) => {
-    const stored = store.verificationEvidence[subjectId];
-    if (stored) return stored; // expired/mismatched stored evidence fails in verifier, no fallback
     const vendor = store.vendors.get(subjectId);
-    if (!vendor || vendor.demo || !vendor.proofLink) return null;
+    // Evidence is valid only with BOTH explicit vendor listing consent
+    // (separate from appliedAt) and admin approval. No consent = hidden,
+    // even if stored/legacy evidence exists.
+    if (!vendor || vendor.demo || !vendor.proofLink || vendor.listingConsent !== true || !vendor.listingConsentAt) return null;
+    const stored = store.verificationEvidence[subjectId];
+    if (stored) return stored.consentAt === vendor.listingConsentAt ? stored : null;
+
     const entry = [...(store.audit || [])].reverse().find((a) =>
       a.action === "vendor_approved" && a.target === subjectId && a.actorRole === "admin" && a.actorId);
     if (!entry) return null;
     return { status: "approved", vendorId: subjectId, artistId: subjectId,
       reviewerId: entry.actorId, proofRefs: [vendor.proofLink],
-      consentAt: vendor.listingConsentAt || vendor.appliedAt || null, decidedAt: entry.at };
+      consentAt: vendor.listingConsentAt, decidedAt: entry.at };
   };
   const trustVerifier = createTrustVerifier({ source: "server_verification", actorRole: "system",
     lookup: loadEvidence, now: options.now || null });
@@ -497,7 +501,7 @@ export function createApi(options = {}) {
           // REAL_UNVERIFIED and hidden publicly (fail closed).
           store.verificationEvidence[vendorId] = { status: "approved", vendorId, artistId: vendorId,
             reviewerId: actor.id, proofRefs: raw?.proofLink ? [raw.proofLink] : [],
-            consentAt: raw?.listingConsentAt || raw?.appliedAt || null,
+            consentAt: raw?.listingConsent === true ? (raw.listingConsentAt || null) : null,
             decidedAt: new Date().toISOString() };
         } else delete store.verificationEvidence[vendorId];
         const owner = [...store.users.values()].find((u) => u.vendorId === vendorId);
