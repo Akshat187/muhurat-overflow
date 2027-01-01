@@ -192,6 +192,9 @@ test("PR17 previews: honest terms, per-sample labels, complete founding offer", 
       assert.ok(foundingComplete(visibleText(block)) || /Sample founding state/.test(block),
         `incomplete founding block: ${visibleText(block).slice(0, 120)}`);
   assert.match(visible, /Certificate not required, proof of work required/);
+  assert.ok(visible.includes(
+    "Party makeup includes skin preparation, base application, eye makeup and finishing."),
+    "literal Party Makeup service description missing");
   assert.match(visible, /Mehndi — coming later|Mehndi \(waitlist only\)/);
   assert.match(visible, /Hyderabad first/);
   assert.match(visible, /not a booking/);
@@ -255,6 +258,8 @@ test("PR17 previews: isolated guard regressions catch every failure mode", () =>
   // Exact positive: ordinary descriptive copy is not praise, a rating or a testimonial.
   assert.deepEqual(honestyOffences(
     "Sample artist Priya offers Party Makeup in Hyderabad."), []);
+  assert.deepEqual(honestyOffences(
+    "Party makeup includes skin preparation, base application, eye makeup and finishing."), []);
   // Removing an individual sample label is caught.
   assert.ok(sampleLabelled('<article><span>Sample card</span>Verified artist</article>'));
   assert.ok(!sampleLabelled("<article>Verified artist</article>"));
