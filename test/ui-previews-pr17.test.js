@@ -57,6 +57,45 @@ function walk(dir) {
   }).sort();
 }
 
+
+function visibleText(fragment) {
+  return fragment.replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+}
+// Alternate-format dishonesty: invented amounts/ratings/testimonials/counts/
+// guarantees/scarcity in any common spelling. Legitimate 6/6, 10%, 90 days,
+// first 3 completed bookings and first 10 artists must not trip it.
+function honestyOffences(text) {
+  const patterns = [
+    /₹\s*\d/, /\bINR\s*\d/i, /\b\d[\d,]*\s*(?:rupees?|rs\b)/i, /\b\d[\d,]*\s*\/-/,
+    /(?:Rs\.?|\$)\s*\d/, /\bprice\s*(?:is|:)?\s*\d/i,
+    /★|☆/, /\d(?:\.\d)?\s*(?:\/|out of)\s*5\b/i, /\d(?:\.\d)?\s*stars?\b/i,
+    /\brated\s+\d/i, /\b\d+\s*(?:reviews?|ratings?)\b/i, /\btestimonials?\b/i,
+    /\b(?:customers?|clients?)\s+(?:say|says|love|loved)\b/i,
+    /\b(?:best|amazing|wonderful|fantastic)\b[^.]{0,50}\b(?:ever|experience|service)\b/i,
+    /[“"][^”"]{10,}[”"]\s*[—-]\s*[A-Z][a-z]+/,
+    /\d[\d,]*\+?\s+(?:happy\s+)?(?:customers|clients|artists|salons)\s+(?:joined|trust|booked|served)/i,
+    /guaranteed?\s+(?:bookings?|income|customers?|earnings?)/i, /\bearn\s+(?:₹|INR|Rs\.?|\d)/i,
+    /only\s+\d+\s+(?:seats?|slots?|spots?)\s+left/i, /\bhurry\b|limited[- ]time|offer ends in/i,
+  ];
+  return patterns.filter((re) => re.test(text)).map(String);
+}
+const FOUNDING_PARTS = [/first 10 verified Hyderabad Party Makeup artists only/i,
+  /0% commission on the first 3 completed bookings or 90 days/i, /whichever comes first/i,
+  /then standard 10%/i, /No salon\/team founding slots/i];
+function foundingComplete(text) { return FOUNDING_PARTS.every((re) => re.test(text)); }
+function sampleLabelled(fragment) { return /\bsample\b/i.test(visibleText(fragment)); }
+function publicLeakage(paths, bodies = {}) {
+  const bad = [];
+  for (const rel of paths) {
+    if (/preview/i.test(rel)) bad.push(rel);
+    if (bodies[rel] && /ui-previews-pr17|PR17 PREVIEW|screen-(home|quote|pool)"/.test(bodies[rel]))
+      bad.push(rel);
+  }
+  return bad;
+}
+
 test("PR17 previews: all 12 screens present, preview-only location", () => {
   for (const s of SCREENS)
     assert.ok(html.includes(`id="screen-${s}"`), `missing screen ${s}`);
@@ -79,6 +118,9 @@ test("PR17 previews: production public/ tree untouched, no preview leakage", () 
     "public/google-map.js", "public/i18n.js", "public/index.html", "public/journey-state.js",
     "public/redesign.css", "public/redesign.js", "public/style.css", "public/ui-state.js",
   ]);
+  assert.deepEqual(publicLeakage(walk(join(root, "public")),
+    Object.fromEntries(walk(join(root, "public")).filter((r) => /\.(html|css|js|svg)$/.test(r))
+      .map((r) => [r, readFileSync(join(root, r), "utf8")]))), []);
   // No preview file, marker or route anywhere in the shipped tree.
   for (const rel of walk(join(root, "public"))) {
     assert.doesNotMatch(rel, /preview/i, `preview file in production: ${rel}`);
@@ -116,36 +158,75 @@ test("PR17 previews: locked classical palette, no blue anywhere in styles", () =
   // Detector regression: every blue spelling must be caught, palette must pass.
   for (const blue of ["color:#2563eb", "color:#00f", "background:rgb(37, 99, 235)",
     "background:rgba(14,165,233,.5)", "color:hsl(217 91% 60%)", "border:1px solid blue",
-    "color:navy", "color:teal"])
+    "color:navy", "color:teal", "color:#0066CC", "color:rgb(0,102,204)", "color:hsl(210,100%,40%)", "color:dodgerblue"])
     assert.ok(blueOffences(blue).length > 0, `blue detector missed: ${blue}`);
   for (const ok of ["color:#5B0F1D", "background:#FFF8EE", "color:#C99A3C",
     "background:#EDF5EE", "color:#2E6B3E", "color:#fff"])
     assert.deepEqual(blueOffences(ok), [], `false blue positive: ${ok}`);
 });
 
-test("PR17 previews: honest terms, no invented price/rating/review/count", () => {
-  // Locked terms stay visible.
+test("PR17 previews: honest terms, per-sample labels, complete founding offer", () => {
   assert.match(visible, /10% commission|commission is 10%/);
-  assert.match(visible, /0% on first 3 completed bookings/);
+  assert.ok(foundingComplete(visible), "complete founding terms missing");
+  // Every founding mention carries the complete terms in its own block.
+  for (const block of html.split(/(?=<div class="(?:card|notice)|<p class="small muted">)/))
+    if (/founding/i.test(visibleText(block)) && !/data-note|screen-artist/.test(block.slice(0, 200)))
+      assert.ok(foundingComplete(visibleText(block)) || /Sample founding state/.test(block),
+        `incomplete founding block: ${visibleText(block).slice(0, 120)}`);
   assert.match(visible, /Certificate not required, proof of work required/);
   assert.match(visible, /Mehndi — coming later|Mehndi \(waitlist only\)/);
   assert.match(visible, /Hyderabad first/);
   assert.match(visible, /not a booking/);
-  // Every rupee sign is a placeholder (₹—) or a field label (₹), never an amount.
   for (const m of visible.matchAll(/₹\s*(.)/g))
     assert.ok(m[1] === "—" || m[1] === ")", `invented amount near: ₹${m[1]}`);
-  assert.doesNotMatch(visible, /(?:Rs\.?|\$)\s*\d/);
-  // No ratings, reviews, testimonials or social-proof counts.
-  assert.doesNotMatch(visible, /★|☆|\d(?:\.\d)?\s*\/\s*5|\d(?:\.\d)?\s*stars?\b/i);
-  assert.doesNotMatch(visible, /testimonial|\d+\s*(?:reviews?|ratings?)\b|rated\s+\d/i);
-  assert.doesNotMatch(visible, /\d[\d,]*\+?\s+(?:happy\s+)?(?:customers|clients|artists|salons)\s+(?:joined|trust|booked|served)/i);
-  // No guarantees, scarcity or countdown pressure.
-  assert.doesNotMatch(visible, /guaranteed?\s+(?:bookings?|income|customers?|earnings?)/i);
-  assert.doesNotMatch(visible, /only\s+\d+\s+(?:seats?|slots?|spots?)\s+left|hurry|limited[- ]time|offer ends in/i);
-  // Sample screens must label themselves as samples, not real supply.
-  for (const s of ["find", "profile", "quote", "pool", "artist", "salon"]) {
-    const start = html.indexOf(`id="screen-${s}"`);
-    const section = html.slice(start, html.indexOf("</section>", start));
-    assert.match(section, /[Ss]ample/, `screen ${s} shows unlabelled sample data`);
-  }
+  assert.deepEqual(honestyOffences(visible), [], "dishonest alternate-format copy");
+  // Per displayed sample, not one generic label per screen.
+  const slice = (from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
+  const findCards = [...html.matchAll(/<article class="card">[\s\S]*?<\/article>/g)].map((m) => m[0]);
+  assert.equal(findCards.length, 2);
+  const samples = {
+    "home pool": slice('aria-label="Sample pool', "</div>\n  </div>"),
+    "find card 1": findCards[0], "find card 2": findCards[1],
+    profile: slice('id="screen-profile"', 'Ask for a quote'),
+    quote: slice("Sample quote amounts", "Before you accept"),
+    "pool card": slice("<h3>Pool ", "Artist route"),
+    "route card": slice("<h3>Artist route", "state-board"),
+    "pool steps": slice('aria-label="Booking progress"', "</ol>"),
+    "artist offer": slice("<h3>New pool offer", "<h3>Your price"),
+    "artist state": slice('id="screen-artist"', "New pool offer"),
+    "salon approval": slice("<h3>Pool needing your approval", "</section>"),
+    "admin tickets": slice("<h3>Support tickets", "<h3>System health"),
+  };
+  for (const [name, fragment] of Object.entries(samples))
+    assert.ok(sampleLabelled(fragment), `unlabelled displayed sample: ${name}`);
+});
+
+test("PR17 previews: isolated guard regressions catch every failure mode", () => {
+  // Preview copied into production under another path / marker in a real file.
+  assert.ok(publicLeakage(["public/previews/index.html"]).length);
+  assert.ok(publicLeakage(["public/app.js"], { "public/app.js": "x PR17 PREVIEW y" }).length);
+  assert.deepEqual(publicLeakage(["public/app.js"], { "public/app.js": "clean" }), []);
+  // Each blue form.
+  for (const blue of ["color:#0066CC", "color:#00f", "background:rgb(37,99,235)",
+    "color:hsl(217 91% 60%)", "color:blue", "color:navy", "color:teal"])
+    assert.ok(blueOffences(blue).length, `blue missed ${blue}`);
+  // Each alternate honesty format; legitimate terms pass.
+  for (const bad of ["INR 500", "500 rupees", "500/-", "₹500", "Rs. 500", "$20",
+    "4.8 out of 5", "4.8/5", "5 stars", "rated 4.8", "120 reviews", "Testimonial",
+    "Customers say we are great", "Best makeup experience ever", "“Loved it so much” — Priya",
+    "1000+ happy customers joined", "Guaranteed income", "Earn ₹5000", "Only 2 seats left", "Hurry"])
+    assert.ok(honestyOffences(bad).length, `honesty missed: ${bad}`);
+  assert.deepEqual(honestyOffences(
+    "Pool 6/6, 10% commission, first 10 artists, 0% first 3 completed bookings or 90 days"), []);
+  // Removing an individual sample label is caught.
+  assert.ok(sampleLabelled('<article><span>Sample card</span>Verified artist</article>'));
+  assert.ok(!sampleLabelled("<article>Verified artist</article>"));
+  // Removing the 90-day or three-booking limit breaks founding completeness.
+  const full = "first 10 verified Hyderabad Party Makeup artists only, 0% commission on the " +
+    "first 3 completed bookings or 90 days, whichever comes first, then standard 10%. " +
+    "No salon/team founding slots";
+  assert.ok(foundingComplete(full));
+  assert.ok(!foundingComplete(full.replace(" or 90 days", "")));
+  assert.ok(!foundingComplete(full.replace("first 3 completed bookings or ", "")));
+  assert.ok(!foundingComplete(full.replace("first 10 verified Hyderabad Party Makeup artists only", "artists")));
 });
