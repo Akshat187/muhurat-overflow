@@ -176,3 +176,53 @@ test("PR18-20 production copy: PR17 honesty guards on visible text", () => {
   assert.ok(foundingComplete(full));
   assert.ok(!foundingComplete(full.replace(" or 90 days", "")));
 });
+
+test("PR34 per-sample production amounts: every sample amount labelled, bare 5000 example-only", () => {
+  const i18n = read("public/i18n.js");
+  const app = read("public/app.js");
+  const LABEL = /\b(demo|sample|example|illustrative|illustration)\b|डेमो|उदाहरण|नमूना/i;
+  // A segment carrying a sample amount must carry its own label in the same
+  // segment — a label in a neighbouring heading/chunk does not count.
+  const segmentOffences = (segments) => segments.filter((s) =>
+    /(?:₹\s*[\d,]+|\b5000\s+each\b)/.test(s) && !LABEL.test(s));
+  const grab = (re) => [...html.matchAll(re)].map((m) => m[0]);
+  const segments = [
+    ...grab(/<div class="story-card[^>]*>[\s\S]*?<\/div>/g),
+    ...grab(/<div class="story-backup">[\s\S]*?<\/div>/g),
+    ...grab(/<div class="story-money">[\s\S]*?<\/div>/g)[0]
+      .match(/<span>[\s\S]*?<\/span>/g),
+    ...grab(/<div><b id="money(?:Gross|Pays|Keeps)"[\s\S]*?<\/div>/g),
+    ...grab(/<li><b>₹1,500<\/b>[\s\S]*?<\/li>/g),
+  ];
+  assert.equal(segments.length, 3 + 1 + 3 + 3 + 1, "sample amount segments changed");
+  assert.deepEqual(segmentOffences(segments), [],
+    "sample amount without its own demo/example label");
+  // Isolated regressions: unlabelled sample caught, labelled passes, and
+  // removing one real label is caught.
+  assert.equal(segmentOffences(["<div>Salon A ₹5,000 each</div>"]).length, 1);
+  assert.deepEqual(segmentOffences(["<div>Salon A ₹5,000 each · demo</div>"]), []);
+  assert.equal(segmentOffences(segments.map((s, i) =>
+    i === 0 ? s.replace(/demo/i, "") : s)).length, 1);
+  // Bare "5000 each" is allowed only as a labelled example on the same line.
+  const bareOffences = (src) => src.split("\n").filter((line) =>
+    /\b5000\s+each\b/.test(line) && !/example|उदाहरण/i.test(line));
+  for (const [name, src] of [["index.html", html], ["i18n.js", i18n], ["app.js", app]])
+    assert.deepEqual(bareOffences(src), [], `bare 5000 each in ${name}`);
+  assert.equal(bareOffences("2 extra makeup Banjara Hills 4pm 5000 each").length, 1);
+  assert.deepEqual(bareOffences("Example: 2 extra makeup Banjara Hills 4pm 5000 each"), []);
+  // The example is a placeholder, never a prefilled/submittable price.
+  assert.match(html, /<textarea id="chat"[^>]*placeholder="Example:[^"]*5000 each/);
+  assert.doesNotMatch(html, /<textarea id="chat"[^>]*>[^<]*5000 each/);
+  assert.match(html, /name="pricePer"[^>]*placeholder="Example: 5000/);
+  assert.match(html, /id="calcPrice"[^>]*placeholder="Example: 5000/);
+  assert.doesNotMatch(html, /(?:name="pricePer"|id="calcPrice")[^>]*value="5000"/);
+  assert.doesNotMatch(app, /5000\s+each/, "share-link prefill invents a price");
+  // Every i18n/app string carrying a sample amount labels it in that string
+  // (dynamic calculator results from user inputs are not sample amounts).
+  for (const [name, src] of [["i18n.js", i18n], ["app.js", app]]) {
+    for (const line of src.split("\n")) {
+      if (!/₹\s*[\d,]+/.test(line) || /savingsResult/.test(line)) continue;
+      assert.ok(LABEL.test(line), `unlabelled sample amount in ${name}: ${line.trim().slice(0, 140)}`);
+    }
+  }
+});

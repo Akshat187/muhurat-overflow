@@ -1129,7 +1129,7 @@ function renderDashboards(state) {
     try { const r = await withBusy(b, "…", () => api("/api/pools/cancel", { poolId: pid, reason })); render(r.state); setMsg("Pool cancelled (" + (r.pool?.cancellation?.feePolicy || "review") + "). Linked payouts blocked."); }
     catch (e) { setMsg("⚠ " + e.message); }
   });
-  const trustChecklist = `<details class="queue-item" open><summary><b>Manual verification checklist (pilot — not automated KYC) — all 6 steps</b></summary><ol class="checklist-steps"><li>Call / WhatsApp video-call the registered number; confirm shop or artist name, area and owner.</li><li>Open the Maps/Instagram proof link; it must match the claimed business/work. ⚠ Duplicate proof link = check carefully before approving.</li><li>Same phone/email cannot register twice (blocked in code). One person cannot be salon + artist in the same pool (blocked in code).</li><li>Artist: confirm payout UPI belongs to the artist (₹1 penny-drop or statement name) before first payout.</li><li>Before pool lock: call each salon — real customers? Agree the split?</li><li>Approve only then: badge reads “Verified (manual pilot)”.</li></ol></details>`;
+  const trustChecklist = `<details class="queue-item" open><summary><b>Manual verification checklist (pilot — not automated KYC) — all 6 steps</b></summary><ol class="checklist-steps"><li>Call / WhatsApp video-call the registered number; confirm shop or artist name, area and owner.</li><li>Open the Maps/Instagram proof link; it must match the claimed business/work. ⚠ Duplicate proof link = check carefully before approving.</li><li>Same phone/email cannot register twice (blocked in code). One person cannot be salon + artist in the same pool (blocked in code).</li><li>Artist: confirm payout UPI belongs to the artist (example: ₹1 penny-drop or statement name) before first payout.</li><li>Before pool lock: call each salon — real customers? Agree the split?</li><li>Approve only then: badge reads “Verified (manual pilot)”.</li></ol></details>`;
   const safeProofHref = (url) => /^https:\/\//i.test(String(url || "").trim()) ? String(url).trim() : "";
   const vendorMeta = (v) => {
     const proof = safeProofHref(v.proofLink);
@@ -1679,7 +1679,7 @@ document.querySelectorAll("[data-pool-mode]").forEach((b) => b.onclick = () => {
   if (count === 1 || count === 2) form.elements.count.value = String(count);
   if (area || date) {
     const chat = $("#chat");
-    if (chat) chat.value = `${date || "25 Dec"} ${count === 1 || count === 2 ? count : 2} extra makeup ${area || "Banjara Hills"} ${slot || "16:00"} 5000 each`;
+    if (chat) chat.value = `${date || "25 Dec"} ${count === 1 || count === 2 ? count : 2} extra makeup ${area || "Banjara Hills"} ${slot || "16:00"}`;
   }
 })();
 // Savings + route calculators: same formulas as src/rules.js pure functions.
@@ -1839,7 +1839,7 @@ refresh().catch((e) => { document.body.classList.remove("is-loading"); setOfflin
     [0.6, "Salon C adds 2 at 4 PM. Pool full — 6/6."],
     [0.68, "Priya is assigned. One artist, one full-day route."],
     [0.82, "Priya rejects? Backup Neha is ready."],
-    [0.93, "₹4,500 shared fairly. Every salon keeps its guests."],
+    [0.93, "₹4,500 shared fairly (demo example). Every salon keeps its guests."],
   ];
   let ticking = false, currentP = 0, targetP = 0;
   const render = () => {

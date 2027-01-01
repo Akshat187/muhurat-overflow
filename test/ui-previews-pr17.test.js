@@ -151,15 +151,15 @@ test("PR17 previews: production public/ tree deliberate, no preview leakage", ()
   }
   // Production UI source pinned: any further public/ change must update hashes deliberately.
   const pinned = {
-    "public/index.html": "08415537c4604be32cae539294be7299c106b9d850e8ca379219e2b85b0a5d41",
+    "public/index.html": "a0b3effe22efe00d5a8abf627eee4b4268fc45587d90ac5f3b272656dc65a07d",
     "public/production-ui.css": "08885827433db385048ca10be2e3ccf9522972c4c96344899adbf71d7bffc0c1",
     "public/production-ui.js": "f2d3cc68d5226cd89351e77a4214825b4877001039c47175be499f81459d39e8",
     "public/style.css": "1ae4a26369ccd0b0088c5a952e06b12cab40fb26e44bfbf12100b52de39bfe1b",
     "public/redesign.css": "3e615f745aeda331fe6979373e233de9bea4944948d1b981d3a04be150f496b9",
-    "public/app.js": "6d4edc453399b1cbfbd15b3571d97648d55cf125ff92a637925e5f378a693c17",
+    "public/app.js": "5530f3b530f8cdafac4e8ccf06f5d2907a2e7a13c7202b166ab1cc99f8f75aad",
     "public/redesign.js": "0e488001d08e7ac571f13cb5adcc75a25a249c4021241315c4474d3ea03ccce4",
     "public/classical-state.js": "1a16d372b1fc0ac36fc2d58d84e9104709b9d03b713e327ea2f54108162b82ce",
-    "public/i18n.js": "d9be93a79d7e602b5f4f4ce29f0b49a3a98f1c5a400dd4ad81da992518154571",
+    "public/i18n.js": "59a6fab20bd9870cd02b45885a89fe5e49dc20be029752d240f801b2cbfeabb6",
     "public/ui-state.js": "b8f206127a919c6881a8bc91b6f1fddf7806869d5e70e45eac922f7aab68fd35",
     "public/journey-state.js": "9bf1e8dd000674e8dfb77efcc9bff9dc0fda7d485d0e1cd54e41af47d1884b19",
     "public/demo-engine.js": "62412f8dfbfe6a22749e2c06299887fb5790a3fe167ba614044ef67433ddd869",

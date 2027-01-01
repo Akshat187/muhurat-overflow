@@ -165,8 +165,8 @@
         <div class="story-counter"><span id="storyCount">0/6</span><small>bookings pooled</small></div>
         <svg class="story-route" viewBox="0 0 600 120" aria-hidden="true"><path d="M40 90 C180 10, 300 110, 420 40 S 540 70, 565 45"/><circle cx="40" cy="90" r="9"/><circle cx="300" cy="72" r="9"/><circle cx="565" cy="45" r="9"/></svg>
         <div class="story-artist"><span>Artist assigned</span><b>Priya</b><small>10 AM → 1 PM → 4 PM · full-day route</small></div>
-        <div class="story-backup"><b>Priya rejects?</b><span>Backup Neha steps in · +₹100 per salon · fee approval first</span></div>
-        <div class="story-money"><span>Artist fee <b>₹4,500</b><small>demo example</small></span><span>Salon contribution <b>₹1,500</b><small>demo per salon</small></span><span>Salon retained <b>₹8,500</b><small>₹10,000 − ₹1,500</small></span></div>
+        <div class="story-backup"><b>Priya rejects?</b><span>Backup Neha steps in · +₹100 per salon (demo example) · fee approval first</span></div>
+        <div class="story-money"><span>Artist fee <b>₹4,500</b><small>demo example</small></span><span>Salon contribution <b>₹1,500</b><small>demo per salon</small></span><span>Salon retained <b>₹8,500</b><small>demo example · ₹10,000 − ₹1,500</small></span></div>
       </div>
       <div class="demo-controls"><button type="button" class="primary" id="demoStartBtn">Start Demo</button><button type="button" id="demoResetBtn">Reset Demo</button><button type="button" id="demoRejectBtn">What if artist rejects?</button></div><div class="flow-dots" id="demoFlowDots" aria-hidden="true"><i>A</i><i>A</i><i>B</i><i>B</i><i>C</i><i>C</i></div><ol class="demo-stages" id="demoStages" aria-label="Pooling demo stages"><li data-stage="collecting">1 Collecting bookings</li><li data-stage="ready">2 Ready for approval (6/6)</li><li data-stage="match">3 Artist match + capacity check</li><li data-stage="route">4 Route generated</li><li data-stage="fee">5 Fee split</li><li data-stage="awaiting">6 Awaiting artist acceptance + admin lock</li></ol><p class="hint" id="demoFlowMsg" role="status">Illustrative demo counter (starts 0/6) — separate from the sample pool card below. 6/6 is not confirmed until artist accepts and admin checks the route.</p>
       <div class="story-progress" aria-hidden="true"><i></i></div>
@@ -202,7 +202,7 @@
       <button type="button" data-pool-mode="with" aria-pressed="true" data-i18n="withPool"></button>
     </div>
     <div class="pool-mode-panel" id="withoutPoolPanel" hidden>
-      <b>₹0</b><p data-i18n="withoutPoolText"></p>
+      <b>₹0</b> <span class="hint">example</span><p data-i18n="withoutPoolText"></p>
     </div>
     <p class="hint" id="withPoolText" data-i18n="withPoolText"></p>
     <ol class="wow-strip" aria-label="How pooling works">
@@ -251,10 +251,10 @@
     </div>
     <div class="money reveal" id="moneyStrip">
       <p class="hint">Demo example amounts (real price set by the artist):</p>
-      <div><b id="moneyGross" data-count="10000">₹10,000</b><span data-i18n="moneyGross"></span></div>
+      <div><b id="moneyGross" data-count="10000">₹10,000</b><span data-i18n="moneyGross"></span><small>demo example</small></div>
       <div><b id="moneyArtist">Artist price pending</b><span data-i18n="moneyArtist"></span></div>
-      <div><b id="moneyPays">₹1,500</b><span data-i18n="moneyPays"></span></div>
-      <div><b id="moneyKeeps" data-count="8500">₹8,500</b><span data-i18n="moneyKeeps"></span></div>
+      <div><b id="moneyPays">₹1,500</b><span data-i18n="moneyPays"></span><small>demo example</small></div>
+      <div><b id="moneyKeeps" data-count="8500">₹8,500</b><span data-i18n="moneyKeeps"></span><small>demo example</small></div>
     </div>
     <p class="hint money-note"><span id="totalsNote"></span> <span data-i18n="moneyNote"></span> <b data-i18n="artistRateDemoExample"></b> <span data-i18n="artistRateOwn"></span></p>
     <div id="poolReceipt" class="pool-receipt" aria-label="Pool receipt"></div>
@@ -264,8 +264,8 @@
     <h2 data-i18n="addBookings"></h2>
     <p class="journey-steps" data-i18n="salonJourneySteps"></p>
     <label for="chat"><span data-i18n="chatLabel"></span></label>
-    <textarea id="chat" rows="2" maxlength="500">2 extra makeup Banjara Hills 4pm 5000 each</textarea>
-    <p class="hint" data-i18n="chatHint"></p>
+    <textarea id="chat" rows="2" maxlength="500" placeholder="Example: 2 extra makeup Banjara Hills 4pm 5000 each — replace with your actual bookings and price"></textarea>
+    <p class="hint" data-i18n="chatHint">Example format: date · 2 extra makeup · Banjara Hills, Hyderabad · 4pm · 5000 each (example price — enter your actual price)</p>
     <button type="button" id="parseBtn" data-i18n="readChat"></button>
     <form id="form">
       <label><span data-i18n="vendor"></span>
@@ -285,7 +285,7 @@
           <input name="count" type="number" min="1" max="2" value="2" required></label>
       </div>
       <label><span data-i18n="priceEach"></span>
-        <input name="pricePer" type="number" min="1" max="100000" value="5000" required></label>
+        <input name="pricePer" type="number" min="1" max="100000" placeholder="Example: 5000 — enter your actual price each" required></label>
       <details class="advanced-timing">
         <summary data-i18n="advancedTiming">Advanced timing &amp; location (optional — defaults work)</summary>
       <section class="route-panel" aria-labelledby="routePanelTitle">
@@ -358,7 +358,7 @@
       <h3 data-i18n="savingsTitle"></h3><p class="hint" data-i18n="savingsSub"></p>
       <div class="pair">
         <label><span data-i18n="calcBookings"></span><input id="calcBookings" type="number" min="1" max="6" value="2"></label>
-        <label><span data-i18n="calcPrice"></span><input id="calcPrice" type="number" min="1" value="5000"></label>
+        <label><span data-i18n="calcPrice"></span><input id="calcPrice" type="number" min="1" placeholder="Example: 5000 — enter your price each"></label>
       </div>
       <div class="pair">
         <label><span data-i18n="calcFeeAlone"></span><input id="calcFeeAlone" type="number" min="1" placeholder="Artist price"></label>
