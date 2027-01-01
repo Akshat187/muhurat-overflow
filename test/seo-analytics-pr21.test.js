@@ -40,7 +40,7 @@ test("PR21 runtime title: actual public/app.js sets EN/HI/invalid titles", async
   const app = read("public/app.js").replace(/^import[\s\S]*?;$/gm, "");
   assert.doesNotMatch(app, /^import /m);
 
-  const boot = ({ search = "", storedLang = null } = {}) => {
+  const boot = ({ search = "", storedLang = null, strings = STRINGS } = {}) => {
     const cache = new Map();
     const makeEl = (selector = "") => {
       const el = {
@@ -78,7 +78,7 @@ test("PR21 runtime title: actual public/app.js sets EN/HI/invalid titles", async
       addEventListener() {}, createElement: () => makeEl(),
     };
     const sandbox = {
-      console, STRINGS, document,
+      console, STRINGS: strings, document,
       localStorage: storage,
       sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
       location: { search, hash: "", hostname: "localhost", origin: "http://localhost" },
@@ -134,6 +134,34 @@ test("PR21 runtime title: actual public/app.js sets EN/HI/invalid titles", async
   assert.equal(document.title, STRINGS.en.title);
   assert.equal(document.documentElement.lang, "en");
   assert.deepEqual(langButtons.map((b) => b["aria-pressed"]), ["true", "false"]);
+
+  // Title guard: an invalid/undefined/empty i18n title must never blank the
+  // tab, show "undefined", or leave the stale previous title in place.
+  const clone = () => JSON.parse(JSON.stringify(STRINGS));
+  for (const bad of [undefined, null, "", "   ", 0, 123, {}, []]) {
+    const strings = clone(); strings.hi.title = bad;
+    const booted = boot({ search: "?lang=hi", strings });
+    assert.equal(booted.document.title, STRINGS.en.title, `hi title ${String(bad)}`);
+    assert.ok(booted.document.title.trim(), "nonempty");
+    assert.notEqual(booted.document.title, "stale title");
+  }
+  // Missing language entry entirely also falls back, not stale/undefined.
+  const missing = clone(); delete missing.hi.title;
+  assert.equal(boot({ search: "?lang=hi", strings: missing }).document.title, STRINGS.en.title);
+  // Both titles invalid: static preparing fallback replaces the stale title.
+  const bothBad = clone(); bothBad.en.title = ""; bothBad.hi.title = undefined;
+  for (const search of ["?lang=en", "?lang=hi"]) {
+    const booted = boot({ search, strings: bothBad });
+    assert.equal(booted.document.title,
+      "Muhurat Overflow — Preparing Party Makeup pooling, Hyderabad first", search);
+  }
+  // Switching language onto an invalid title replaces a stale title too.
+  const switchBad = clone(); switchBad.hi.title = "";
+  const switched = boot({ search: "?lang=en", strings: switchBad });
+  switched.document.title = "stale title";
+  switched.langButtons[1].onclick();
+  assert.equal(switched.document.title, STRINGS.en.title);
+  assert.equal(switched.document.documentElement.lang, "hi");
   await new Promise((resolve) => setImmediate(resolve));
 });
 

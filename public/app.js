@@ -46,7 +46,14 @@ function applyLang(next) {
   lang = next === "hi" ? "hi" : "en";
   localStorage.setItem("muhurat-lang", lang);
   document.documentElement.lang = lang;
-  document.title = t().title;
+  // Title guard: never assign an invalid/empty i18n title (that would blank
+  // the tab or show "undefined"), and never leave a stale previous title in
+  // place either — fall back to the English title, then to the static
+  // preparing title, so document.title is always valid and current.
+  const validTitle = (v) => (typeof v === "string" && v.trim() ? v : null);
+  document.title = validTitle(STRINGS[lang]?.title)
+    || validTitle(STRINGS.en?.title)
+    || "Muhurat Overflow — Preparing Party Makeup pooling, Hyderabad first";
   document.querySelectorAll("[data-i18n]").forEach((el) => { const v = t()[el.dataset.i18n]; if (typeof v === "string") el.textContent = v; });
   if (typeof syncTopBanner === "function") syncTopBanner();
   document.querySelectorAll("[data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
