@@ -221,9 +221,16 @@ test("PR34 per-sample production amounts: every sample amount labelled, bare 500
   // its amount belongs to the parent component, which must carry a label
   // outside any heading (real markup: "<b>₹10,000</b><small>demo</small>").
   // Exact budget-filter chips are the only unlabelled amounts allowed
-  // (filter thresholds, not prices).
+  // (filter thresholds, not prices). HTML comments are stripped first:
+  // a label inside a comment is not rendered and covers nothing.
   const AMOUNT = /(?:₹\s*[\d,]+|\b\d[\d,]*\s*(?:per\s+(?:guest|booking|person|client|salon)|each)\b)/i;
   const componentOffences = (src) => {
+    // HTML comments (and bogus-comment declarations) are not rendered:
+    // a label inside one must not excuse a real amount, and an amount
+    // inside one is not production copy. Strip before tokenising, so a
+    // ">" inside a comment cannot leak its text into the scan either.
+    src = src.replace(/<!--[\s\S]*?(?:--!>|-->|$)/g, " ")
+      .replace(/<![^>]*>/g, " ").replace(/<\?[^>]*>/g, " ");
     const offences = [], stack = [], pendingInline = [];
     const VOID = new Set(["img", "input", "br", "hr", "meta", "link", "source", "wbr", "col", "area", "base", "embed", "track"]);
     const SKIP = new Set(["script", "style", "head", "title", "template", "noscript"]);
@@ -386,6 +393,21 @@ test("PR34 per-sample production amounts: every sample amount labelled, bare 500
   assert.equal(componentOffences(
     "<section><b>₹5,000 per guest</b></section>").length, 1);
   assert.equal(componentOffences("<b>₹5,000 per guest</b>").length, 1);
+  // HTML-comment bypass: comments are not rendered, so a demo/sample label
+  // inside one (before, after, or splitting the amount) does not cover a
+  // real unlabelled amount; an amount inside a comment is not copy.
+  assert.equal(componentOffences(
+    "<div><!-- demo -->₹5,000 per guest</div>").length, 1);
+  assert.equal(componentOffences(
+    "<div>₹5,000 per guest<!-- sample --></div>").length, 1);
+  assert.equal(componentOffences(
+    "<div>₹5,000 <!-- demo --> per guest</div>").length, 1);
+  assert.equal(componentOffences(
+    "<div><!-- demo > still comment -->₹5,000 per guest</div>").length, 1);
+  assert.deepEqual(componentOffences(
+    "<div><!-- ₹5,000 per guest demo --></div>"), []);
+  assert.deepEqual(componentOffences(
+    "<div>₹5,000 per guest · demo example<!-- note --></div>"), []);
   // Bare "5000 each" is allowed only as a labelled example on the same line.
   const bareOffences = (src) => src.split("\n").filter((line) =>
     /\b5000\s+each\b/.test(line) && !/example|उदाहरण/i.test(line));
