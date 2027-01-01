@@ -1,24 +1,26 @@
 /* Muhurat privacy analytics (PR21). OFF by default.
    No cookies, no localStorage, no fingerprinting, no third-party script.
-   Nothing is sent unless ALL are true: the browser flag
-   window.MUHURAT_ANALYTICS_ENABLED is exactly boolean true (set at
-   deploy time only when server FEATURE_ANALYTICS=1 in an explicit
-   environment; absent/false/"1"/1 fail closed), the visitor granted
-   analytics consent via MuhuratAnalytics.setConsent(true), and a
-   FIRST-PARTY endpoint is configured in
-   window.MUHURAT_ANALYTICS_ENDPOINT.
-   First-party means same-origin only: a root-relative path such as
-   "/api/analytics", or an absolute URL whose origin is exactly this
-   page's origin. Any other host (including the API host, a CDN or a
-   third-party analytics domain), protocol-relative URLs, credentials
-   in the URL, and non-HTTPS absolute URLs are rejected.
-   Events tracked before consent are dropped, never queued or flushed
-   after consent is granted later. Do Not Track always wins.
-   Events are allowlisted and every property value is enum-only:
-   city/category/status/source accept only the fixed values below, so
-   free text can never smuggle a name, phone, email, id or amount out
-   through an allowed key. Unknown city becomes "other"; any other
-   unknown value is dropped. */
+   Enablement is derived only from the server public config (/healthz):
+   explicit valid environment + flags.analytics true +
+   analytics.enabled true + a server-published first-party endpoint.
+   There is no deploy-time browser switch; setting any
+   window.MUHURAT_ANALYTICS_* value cannot enable sending. Until the
+   server config loads successfully, and whenever it is absent, invalid
+   or OFF, events are dropped (never queued). The visitor must also
+   grant consent via MuhuratAnalytics.setConsent(true). Do Not Track
+   always wins.
+   First-party means same-origin only: the server publishes a
+   root-relative path such as "/api/analytics" and the browser
+   re-validates it against this page's origin. Any other host
+   (including the API host, a CDN or a third-party analytics domain),
+   protocol-relative URLs, credentials, query/fragment and non-HTTPS
+   absolute URLs are rejected.
+   Events tracked before consent or before server config resolves are
+   dropped, never flushed later. Events are allowlisted and every
+   property value is enum-only: city/category/status/source accept only
+   the fixed values below, so free text can never smuggle a name,
+   phone, email, id or amount out through an allowed key. Unknown city
+   becomes "other"; any other unknown value is dropped. */
 (function () {
   "use strict";
   var EVENTS = ["page_view", "city_check", "enquiry_submit", "waitlist_submit", "artist_apply_click", "salon_apply_click"];
@@ -38,6 +40,8 @@
     "calcutta": "kolkata", "new-delhi": "delhi"
   };
   var consent = false;
+  var serverEnabled = false;
+  var serverEndpoint = "";
 
   function dnt() {
     return navigator.doNotTrack === "1" || window.doNotTrack === "1";
@@ -60,23 +64,58 @@
     return out;
   }
   function endpoint() {
-    var e = String(window.MUHURAT_ANALYTICS_ENDPOINT || "").trim();
-    if (!e) return "";
+    var e = String(serverEndpoint || "").trim();
+    if (!/^\/[A-Za-z0-9][A-Za-z0-9/_-]*$/.test(e) || e.indexOf("//") !== -1) return "";
     var origin = String((window.location && window.location.origin) || "");
     try {
-      // Root-relative path ("/api/analytics") resolves on this origin;
-      // protocol-relative "//host/..." resolves off-origin and fails
-      // the exact-origin comparison below.
       var url = new URL(e, origin || undefined);
       if (!origin || url.origin !== origin) return "";
-      if (url.username || url.password) return "";
+      if (url.username || url.password || url.search || url.hash) return "";
       var local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
       if (url.protocol !== "https:" && !(local && url.protocol === "http:")) return "";
       return url.href;
     } catch (err) { return ""; }
   }
   function enabled() {
-    return window.MUHURAT_ANALYTICS_ENABLED === true;
+    return serverEnabled === true && !!endpoint();
+  }
+  function deriveServerConfig(data) {
+    serverEnabled = false;
+    serverEndpoint = "";
+    if (!data || typeof data !== "object") return false;
+    var envOk = ["development", "staging", "production"].indexOf(data.environment) !== -1 &&
+      data.environmentExplicit === true && data.environmentValid === true;
+    var flagOk = !!(data.flags && data.flags.analytics === true);
+    var analytics = data.analytics;
+    if (!envOk || !flagOk || !analytics || analytics.enabled !== true) return false;
+    serverEndpoint = String(analytics.endpoint || "");
+    serverEnabled = !!endpoint();
+    if (!serverEnabled) serverEndpoint = "";
+    return serverEnabled;
+  }
+  function apiBase() {
+    var configured = String(window.MUHURAT_API_BASE || "").trim().replace(/\/$/, "");
+    return window.location && window.location.hostname === "muhurat.amplify.app"
+      ? "https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com"
+      : configured;
+  }
+  var ready = Promise.resolve(false);
+  try {
+    ready = fetch(apiBase() + "/healthz", {
+      method: "GET", credentials: "omit", cache: "no-store",
+      headers: { accept: "application/json" }
+    }).then(function (r) {
+      if (!r || r.ok !== true) return false;
+      return r.json();
+    }).then(function (data) {
+      return deriveServerConfig(data);
+    }).catch(function () {
+      serverEnabled = false;
+      serverEndpoint = "";
+      return false;
+    });
+  } catch (err) {
+    ready = Promise.resolve(false);
   }
   function send(event) {
     var url = endpoint();
@@ -93,12 +132,12 @@
       return consent;
     },
     track: function (name, props) {
-      // Pre-consent (or no first-party endpoint / DNT): drop the event.
-      // It is never buffered, so granting consent later cannot flush
-      // earlier activity.
+      // Pre-consent, pre-server-config, server OFF, no first-party
+      // endpoint or DNT: drop the event. It is never buffered.
       if (EVENTS.indexOf(name) === -1 || !enabled() || dnt() || !consent || !endpoint()) return false;
       return send({ event: name, props: sanitise(props) });
     },
+    _ready: ready,
     _queueLength: function () { return 0; },
     _enabled: enabled,
     _sanitise: sanitise,

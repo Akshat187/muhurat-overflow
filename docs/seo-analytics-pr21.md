@@ -28,18 +28,16 @@ prices and launch gates pass.
 ## Analytics (OFF by default)
 - `FEATURE_ANALYTICS` defaults OFF; only exact `1` in an explicit
   environment enables the flag server-side.
-- `public/analytics.js` sends nothing unless the browser flag
-  `window.MUHURAT_ANALYTICS_ENABLED` is exactly boolean `true`, the
-  visitor granted analytics consent
-  (`MuhuratAnalytics.setConsent(true)`) **and** a first-party
-  (same-origin) endpoint is configured — see the
-  first-party endpoint rule below. Do Not Track always wins.
-  Events tracked before consent are dropped, never queued or flushed
-  when consent is granted later. The shipped `public/config.js` sets
-  the browser flag `false` and endpoint empty; deploy may set exactly
-  `true` only when server `FEATURE_ANALYTICS=1` in an explicit
-  environment plus consent UI/retention gates pass. Absent, `false`,
-  `"1"` and `1` all fail closed in the browser.
+- `public/analytics.js` derives enablement only from the server
+  public config (`GET /healthz`): explicit valid environment,
+  `flags.analytics` true (server `FEATURE_ANALYTICS` exact `1`),
+  `analytics.enabled` true and a server-published first-party
+  `ANALYTICS_ENDPOINT`. There is no deploy-time browser switch;
+  setting any `window.MUHURAT_ANALYTICS_*` value cannot enable
+  sending. Until server config resolves, and whenever it is absent,
+  invalid or OFF, events are dropped, never queued. The visitor must
+  also grant analytics consent
+  (`MuhuratAnalytics.setConsent(true)`). Do Not Track always wins.
 - No cookies, no localStorage, no fingerprinting, no third-party script.
 - Allowlisted events only: `page_view`, `city_check`, `enquiry_submit`,
   `waitlist_submit`, `artist_apply_click`, `salon_apply_click`.
@@ -78,14 +76,16 @@ Any other key or value is dropped before sending, so PII cannot be
 smuggled through an allowed key.
 
 ## First-party endpoint rule
-`window.MUHURAT_ANALYTICS_ENDPOINT` must be same-origin: a
-root-relative path such as `/api/analytics`, or an absolute HTTPS URL
-on exactly this page's origin. Any other host — the API host, a CDN,
-or a third-party analytics domain — protocol-relative `//host` URLs,
-URLs with embedded credentials, and non-HTTPS URLs are rejected and
-nothing is sent. If the collector lives on the API host, expose it
-through a same-origin path (proxy/rewrite) before enabling; do not
-point the browser at a cross-origin collector.
+Server `ANALYTICS_ENDPOINT` must be a root-relative path such as
+`/api/analytics`. The server publishes it in public config only when
+analytics is enabled, and the browser re-validates it against the
+page origin. Absolute URLs (even same-origin), any other host — the
+API host, a CDN, or a third-party analytics domain —
+protocol-relative `//host` URLs, embedded credentials, query strings
+and fragments are rejected and nothing is sent. If the collector
+lives on the API host, expose it through a same-origin path
+(proxy/rewrite) before enabling; do not point the browser at a
+cross-origin collector.
 
 ## SentinelTrace is separate from analytics
 The page also loads the SentinelTrace security-telemetry script

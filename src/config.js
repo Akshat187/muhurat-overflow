@@ -56,15 +56,30 @@ export function buildSha(env = process.env) {
   return /^[0-9a-f]{7,40}$/.test(candidate) ? candidate : "unknown";
 }
 
-// Public-safe summary: environment, build identity and flag booleans only.
+// Analytics collector must stay first-party. The server publishes only a
+// root-relative path (never an absolute/cross-origin URL, credentials, query
+// or fragment); the browser re-validates it against the page origin.
+export function analyticsEndpoint(env = process.env) {
+  const raw = String(env.ANALYTICS_ENDPOINT || "").trim();
+  return /^\/[A-Za-z0-9][A-Za-z0-9/_-]*$/.test(raw) && !raw.includes("//") ? raw : "";
+}
+
+// Public-safe summary: environment, build identity, flag booleans and the
+// server-derived analytics switch/endpoint only. The browser must derive
+// analytics enablement from this response, never from deploy-time JS config.
 export function publicConfig(env = process.env) {
   const environment = resolveEnvironment(env);
+  const analyticsOn = featureEnabled(env, "analytics");
   return {
     environment: environment.name,
     environmentExplicit: environment.explicit,
     environmentValid: environment.valid,
     buildSha: buildSha(env),
     flags: resolveFlags(env),
+    analytics: {
+      enabled: analyticsOn,
+      endpoint: analyticsOn ? analyticsEndpoint(env) : "",
+    },
   };
 }
 

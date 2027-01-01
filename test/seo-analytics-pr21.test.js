@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { resolveFlags, featureEnabled } from "../src/config.js";
+import { resolveFlags, featureEnabled, publicConfig, analyticsEndpoint } from "../src/config.js";
+import { STRINGS } from "../public/i18n.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => readFileSync(join(root, rel), "utf8");
@@ -23,6 +24,12 @@ test("PR21 SEO: honest title/description/canonical/OG, Hyderabad first", () => {
   // Honest tense: booking is not open yet; no present-tense pooling claim.
   assert.match(html, /Booking is not open yet/);
   assert.doesNotMatch(html, /Muhurat pools compatible|Nearby salons pool compatible|Party Makeup booking pooling/);
+  // Runtime title: applyLang overwrites document.title from i18n, so the
+  // EN/HI runtime titles must carry the same preparing qualification.
+  assert.equal(STRINGS.en.title, "Muhurat Overflow — Preparing Party Makeup pooling, Hyderabad first");
+  assert.equal(STRINGS.hi.title, "Muhurat Overflow — पार्टी मेकअप पूलिंग की तैयारी, पहले हैदराबाद");
+  assert.match(read("public/app.js"), /document\.title = t\(\)\.title;/);
+  assert.doesNotMatch(read("public/i18n.js"), /peak wedding date, no booking wasted|शादी की सबसे व्यस्त तारीख/);
 });
 
 test("PR21 SEO: sitemap one URL, robots points to it, no thin city pages", () => {
@@ -50,44 +57,87 @@ test("PR21 analytics: flag OFF by default, exact 1 + explicit env only", () => {
   assert.equal(featureEnabled({ FEATURE_ANALYTICS: "1" }, "analytics"), false);
   assert.equal(featureEnabled({ MUHURAT_ENV: "production", FEATURE_ANALYTICS: "1" }, "analytics"), true);
   assert.match(read(".env.example"), /^FEATURE_ANALYTICS=$/m);
+  assert.match(read(".env.example"), /^ANALYTICS_ENDPOINT=$/m);
+  // Server public config is the browser source of truth.
+  assert.deepEqual(publicConfig({}).analytics, { enabled: false, endpoint: "" });
+  assert.deepEqual(publicConfig({ FEATURE_ANALYTICS: "1", ANALYTICS_ENDPOINT: "/api/analytics" }).analytics,
+    { enabled: false, endpoint: "" });
+  assert.deepEqual(publicConfig({ MUHURAT_ENV: "production", FEATURE_ANALYTICS: "1", ANALYTICS_ENDPOINT: "/api/analytics" }).analytics,
+    { enabled: true, endpoint: "/api/analytics" });
+  for (const bad of ["https://evil.example.com/collect", "//evil.example.com/collect",
+    "/api/analytics?x=1", "/api/analytics#x", "api/analytics", "/api//analytics", ""])
+    assert.equal(analyticsEndpoint({ ANALYTICS_ENDPOINT: bad }), "", bad);
 });
 
+const SERVER_ON = {
+  environment: "production", environmentExplicit: true, environmentValid: true,
+  flags: { analytics: true }, analytics: { enabled: true, endpoint: "/api/analytics" },
+};
 function loadAnalytics(extra = {}) {
   const sent = [];
+  const serverConfig = "serverConfig" in extra ? extra.serverConfig : SERVER_ON;
   const sandbox = {
-    window: { location: { origin: "https://muhurat.amplify.app" }, MUHURAT_ANALYTICS_ENABLED: true }, navigator: {}, URL,
-    fetch: (url, opts) => { sent.push({ url, body: JSON.parse(opts.body) }); return Promise.resolve({}); },
+    window: { location: { origin: "https://muhurat.amplify.app", hostname: "muhurat.amplify.app" } },
+    navigator: {}, URL, Promise,
+    fetch: (url, opts = {}) => {
+      if (String(url).endsWith("/healthz")) {
+        if (serverConfig instanceof Error) return Promise.reject(serverConfig);
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(serverConfig) });
+      }
+      sent.push({ url, body: JSON.parse(opts.body) });
+      return Promise.resolve({ ok: true });
+    },
     ...extra,
   };
+  delete sandbox.serverConfig;
   sandbox.window = sandbox.window || {};
   vm.createContext(sandbox);
   vm.runInContext(read("public/analytics.js"), sandbox);
   return { api: sandbox.window.MuhuratAnalytics, sent, sandbox };
 }
 
-test("PR21 analytics: browser flag fail-closed unless exactly boolean true", () => {
-  const { api, sent, sandbox } = loadAnalytics();
-  sandbox.window.MUHURAT_ANALYTICS_ENDPOINT = "/api/analytics";
-  api.setConsent(true);
-  for (const flag of [undefined, false, "1", 1, "true", null]) {
-    sandbox.window.MUHURAT_ANALYTICS_ENABLED = flag;
-    assert.equal(api._enabled(), false, String(flag));
-    assert.equal(api.track("page_view", {}), false, String(flag));
+test("PR21 analytics: browser derives enablement only from server config", async () => {
+  // Manual deploy-time browser values cannot enable sending.
+  const manual = loadAnalytics({ serverConfig: { ...SERVER_ON, flags: { analytics: false }, analytics: { enabled: false, endpoint: "" } } });
+  manual.sandbox.window.MUHURAT_ANALYTICS_ENABLED = true;
+  manual.sandbox.window.MUHURAT_ANALYTICS_ENDPOINT = "/api/analytics";
+  manual.api.setConsent(true);
+  assert.equal(await manual.api._ready, false);
+  assert.equal(manual.api._enabled(), false);
+  assert.equal(manual.api.track("page_view", {}), false);
+  assert.equal(manual.sent.length, 0);
+
+  // Absent/invalid/non-explicit server config all fail closed, even with consent.
+  const invalid = [null, {}, { ...SERVER_ON, environmentExplicit: false },
+    { ...SERVER_ON, environmentValid: false }, { ...SERVER_ON, environment: "pilot-legacy" },
+    { ...SERVER_ON, flags: { analytics: "1" } },
+    { ...SERVER_ON, analytics: { enabled: "true", endpoint: "/api/analytics" } },
+    { ...SERVER_ON, analytics: { enabled: true, endpoint: "" } }, new Error("offline")];
+  for (const serverConfig of invalid) {
+    const { api, sent } = loadAnalytics({ serverConfig });
+    api.setConsent(true);
+    assert.equal(await api._ready, false);
+    assert.equal(api.track("page_view", {}), false);
+    assert.equal(sent.length, 0);
   }
-  assert.equal(sent.length, 0);
-  sandbox.window.MUHURAT_ANALYTICS_ENABLED = true;
+
+  // Valid server config enables only after it resolves; pre-config events drop.
+  const { api, sent } = loadAnalytics();
+  api.setConsent(true);
+  assert.equal(api.track("page_view", {}), false);
+  assert.equal(await api._ready, true);
   assert.equal(api._enabled(), true);
   assert.equal(api.track("page_view", {}), true);
   assert.equal(sent.length, 1);
-  // Shipped deploy config defaults OFF with no endpoint.
+  // Shipped browser config has no analytics switch/endpoint to drift.
   const config = read("public/config.js");
-  assert.match(config, /window\.MUHURAT_ANALYTICS_ENABLED = false;/);
-  assert.match(config, /window\.MUHURAT_ANALYTICS_ENDPOINT = "";/);
+  assert.doesNotMatch(config, /MUHURAT_ANALYTICS_ENABLED|MUHURAT_ANALYTICS_ENDPOINT/);
+  assert.doesNotMatch(read("public/analytics.js"), /window\.MUHURAT_ANALYTICS_ENABLED ===|window\.MUHURAT_ANALYTICS_ENDPOINT/);
 });
 
-test("PR21 analytics: pre-consent events dropped, never flushed; PII stripped", () => {
-  const { api, sent, sandbox } = loadAnalytics();
-  sandbox.window.MUHURAT_ANALYTICS_ENDPOINT = "https://muhurat.amplify.app/api/analytics";
+test("PR21 analytics: pre-consent events dropped, never flushed; PII stripped", async () => {
+  const { api, sent } = loadAnalytics();
+  await api._ready;
   // Before consent: dropped, not queued.
   assert.equal(api.track("city_check", { city: "Pune", phone: "9999999999", name: "X" }), false);
   assert.equal(api.track("enquiry_submit", { city: "Pune" }), false);
@@ -121,8 +171,9 @@ test("PR21 analytics: enquiry/waitlist submit use their own event names", () => 
   assert.match(ui, /city: body\.city/);
 });
 
-test("PR21 analytics: Do Not Track wins over consent", () => {
+test("PR21 analytics: Do Not Track wins over consent", async () => {
   const { api, sent } = loadAnalytics({ navigator: { doNotTrack: "1" } });
+  await api._ready;
   assert.equal(api.setConsent(true), false);
   assert.equal(api.track("page_view", {}), false);
   assert.equal(sent.length, 0);
@@ -130,35 +181,35 @@ test("PR21 analytics: Do Not Track wins over consent", () => {
   assert.doesNotMatch(src, /document\.cookie\s*=|localStorage\.|sessionStorage\.|window\.localStorage/);
 });
 
-test("PR21 analytics: endpoint must be first-party same-origin", () => {
-  const { api, sent, sandbox } = loadAnalytics();
-  api.setConsent(true);
+test("PR21 analytics: server endpoint must be first-party same-origin", async () => {
   const rejected = [
     "https://evil.example.com/collect",
     "https://1eopxtx3pi.execute-api.ap-southeast-2.amazonaws.com/analytics",
+    "https://muhurat.amplify.app/api/analytics",
     "//evil.example.com/collect",
     "http://muhurat.amplify.app/api/analytics",
     "https://user:pass@muhurat.amplify.app/api/analytics",
-    "javascript:alert(1)",
-    "",
+    "/api/analytics?phone=9999999999", "/api/analytics#x", "javascript:alert(1)", "",
   ];
   for (const endpoint of rejected) {
-    sandbox.window.MUHURAT_ANALYTICS_ENDPOINT = endpoint;
+    const { api, sent } = loadAnalytics({
+      serverConfig: { ...SERVER_ON, analytics: { enabled: true, endpoint } } });
+    api.setConsent(true);
+    assert.equal(await api._ready, false, endpoint);
     assert.equal(api._endpoint(), "", endpoint);
     assert.equal(api.track("page_view", {}), false, endpoint);
+    assert.equal(sent.length, 0, endpoint);
   }
-  assert.equal(sent.length, 0);
-  for (const endpoint of ["/api/analytics", "https://muhurat.amplify.app/api/analytics"]) {
-    sandbox.window.MUHURAT_ANALYTICS_ENDPOINT = endpoint;
-    assert.equal(api.track("page_view", {}), true, endpoint);
-  }
-  assert.equal(sent.length, 2);
-  assert.ok(sent.every((r) => r.url.startsWith("https://muhurat.amplify.app/")));
+  const { api, sent } = loadAnalytics();
+  api.setConsent(true);
+  assert.equal(await api._ready, true);
+  assert.equal(api.track("page_view", {}), true);
+  assert.equal(sent[0].url, "https://muhurat.amplify.app/api/analytics");
 });
 
-test("PR21 analytics: enum-only properties, PII cannot smuggle via allowed keys", () => {
-  const { api, sent, sandbox } = loadAnalytics();
-  sandbox.window.MUHURAT_ANALYTICS_ENDPOINT = "/api/analytics";
+test("PR21 analytics: enum-only properties, PII cannot smuggle via allowed keys", async () => {
+  const { api, sent } = loadAnalytics();
+  await api._ready;
   api.setConsent(true);
   // PII typed into allowed keys: city collapses to other, rest dropped.
   assert.equal(api.track("city_check", {
@@ -193,7 +244,8 @@ test("PR21 doc: events table, first-party rule, SentinelTrace separation", () =>
   assert.match(doc, /same-origin/);
   assert.match(doc, /SentinelTrace is separate from analytics/);
   assert.match(doc, /do \*\*not\*\* enable, disable or govern/);
-  assert.match(doc, /MUHURAT_ANALYTICS_ENABLED/);
+  assert.match(doc, /server\s+public config/);
+  assert.match(doc, /ANALYTICS_ENDPOINT/);
   assert.match(doc, /do\s+not claim it is consent-first/);
   // Truth gate: script tag loads async, so copy must not claim consent-first.
   assert.match(html, /SentinelTrace security telemetry script loads async/);
