@@ -28,8 +28,63 @@ test("PR21 SEO: honest title/description/canonical/OG, Hyderabad first", () => {
   // EN/HI runtime titles must carry the same preparing qualification.
   assert.equal(STRINGS.en.title, "Muhurat Overflow — Preparing Party Makeup pooling, Hyderabad first");
   assert.equal(STRINGS.hi.title, "Muhurat Overflow — पार्टी मेकअप पूलिंग की तैयारी, पहले हैदराबाद");
-  assert.match(read("public/app.js"), /document\.title = t\(\)\.title;/);
   assert.doesNotMatch(read("public/i18n.js"), /peak wedding date, no booking wasted|शादी की सबसे व्यस्त तारीख/);
+});
+
+test("PR21 runtime title: applyLang sets document.title EN/HI at runtime", () => {
+  // Execute the real applyLang from public/app.js (not a source regex), so
+  // removing/hard-coding the document.title assignment fails this guard.
+  const app = read("public/app.js");
+  const start = app.indexOf("function applyLang(next) {");
+  const end = app.indexOf('\ndocument.querySelectorAll("[data-lang]")', start);
+  assert.ok(start >= 0 && end > start, "applyLang found in public/app.js");
+  const applyLangSrc = app.slice(start, end);
+
+  const stored = {};
+  const i18nEl = { dataset: { i18n: "howTitle" }, textContent: "" };
+  const langButtons = ["en", "hi"].map((l) => ({
+    dataset: { lang: l }, pressed: null,
+    setAttribute(name, value) { if (name === "aria-pressed") this.pressed = value; },
+  }));
+  const sandbox = {
+    STRINGS,
+    localStorage: { setItem: (k, v) => { stored[k] = v; } },
+    document: {
+      title: "stale title",
+      documentElement: { lang: "" },
+      querySelectorAll: (sel) =>
+        sel === "[data-i18n]" ? [i18nEl] : sel === "[data-lang]" ? langButtons : [],
+    },
+    updateDateHint: () => {},
+    renderRoles: () => {},
+    lastState: null,
+    lastFind: null,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    `let lang = "en"; const t = () => STRINGS[lang];\n${applyLangSrc}\nthis.applyLang = applyLang;`,
+    sandbox);
+
+  sandbox.applyLang("en");
+  assert.equal(sandbox.document.title,
+    "Muhurat Overflow — Preparing Party Makeup pooling, Hyderabad first");
+  assert.equal(sandbox.document.documentElement.lang, "en");
+  assert.equal(stored["muhurat-lang"], "en");
+  assert.equal(i18nEl.textContent, STRINGS.en.howTitle);
+  assert.deepEqual(langButtons.map((b) => b.pressed), ["true", "false"]);
+
+  sandbox.applyLang("hi");
+  assert.equal(sandbox.document.title,
+    "Muhurat Overflow — पार्टी मेकअप पूलिंग की तैयारी, पहले हैदराबाद");
+  assert.equal(sandbox.document.documentElement.lang, "hi");
+  assert.equal(stored["muhurat-lang"], "hi");
+  assert.equal(i18nEl.textContent, STRINGS.hi.howTitle);
+  assert.deepEqual(langButtons.map((b) => b.pressed), ["false", "true"]);
+
+  // Unknown language falls back to English title, never a stale/blank title.
+  sandbox.applyLang("xx");
+  assert.equal(sandbox.document.title, STRINGS.en.title);
+  assert.equal(sandbox.document.documentElement.lang, "en");
 });
 
 test("PR21 SEO: sitemap one URL, robots points to it, no thin city pages", () => {
