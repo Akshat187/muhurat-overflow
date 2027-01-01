@@ -91,7 +91,8 @@ function honestyOffences(text) {
     /[“"][^”"]{10,}[”"]\s*(?:[—–~-]|by)\s*[A-Z][a-z]+/,
     /\b[A-Z][a-z]+\s+says?\s*:\s*[“"]/,
     /\b[A-Z][a-z]+\s*:\s*[“"][^”"]*\b(?:loved|love|amazing|wonderful|fantastic|excellent|perfect|great|recommend|book again)\b/i,
-    /\bwill\s+book\s+again\b/i,
+    /\b(?:will|would)\s+book\s+again\b/i,
+    /\b[A-Z][a-z]+\s*:\s*I\s+(?:loved|love|recommend)\b/i,
     /\d[\d,]*\+?\s+(?:happy\s+)?(?:customers|clients|artists|salons)\s+(?:joined|trust|booked|served)/i,
     /guaranteed?\s+(?:bookings?|income|customers?|earnings?)/i, /\bearn\s+(?:₹|INR|Rs\.?|\d)/i,
     /only\s+\d+\s+(?:seats?|slots?|spots?)\s+left/i, /\bhurry\b|limited[- ]time|offer ends in/i,
@@ -242,7 +243,8 @@ test("PR17 previews: isolated guard regressions catch every failure mode", () =>
     "I loved my makeup", "Highly recommend her", "My makeup was amazing",
     "She did an amazing job", "Excellent makeup artist", "Great experience",
     "“My party look stayed perfect all evening” by Priya", "Priya says: “Wonderful work”",
-    "Priya: “Loved my makeup, will book again”"])
+    "Priya: “Loved my makeup, will book again”",
+    "Priya: I loved the makeup and would book again"])
     assert.ok(honestyOffences(bad).length, `honesty missed: ${bad}`);
   assert.deepEqual(honestyOffences(
     "Pool 6/6, 10% commission, first 10 artists, 0% first 3 completed bookings or 90 days"), []);
