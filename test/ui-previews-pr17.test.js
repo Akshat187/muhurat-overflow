@@ -126,7 +126,7 @@ test("PR17 previews: production public/ tree deliberate, no preview leakage", ()
   // PR18-20 production UI updated this list + hashes deliberately in the same
   // PR that changed public/ (approved previews implemented, preview file stays in docs/).
   assert.deepEqual(walk(join(root, "public")), [
-    "public/app.js", "public/assets/artist-close.webp", "public/assets/artist-makeup.webp",
+    "public/analytics.js", "public/app.js", "public/assets/artist-close.webp", "public/assets/artist-makeup.webp",
     "public/assets/artist.webp", "public/assets/bride-arch.webp", "public/assets/bride-detail.webp",
     "public/assets/bride-hero.webp", "public/assets/bride-story.webp", "public/assets/find-map-real.png",
     "public/assets/hero.webp", "public/assets/kit.webp", "public/assets/party.webp",
@@ -135,7 +135,8 @@ test("PR17 previews: production public/ tree deliberate, no preview leakage", ()
     "public/config.js", "public/demo-engine.js", "public/favicon.ico", "public/favicon.svg",
     "public/google-map.js", "public/i18n.js", "public/index.html", "public/journey-state.js",
     "public/production-ui.css", "public/production-ui.js",
-    "public/redesign.css", "public/redesign.js", "public/style.css", "public/ui-state.js",
+    "public/redesign.css", "public/redesign.js", "public/robots.txt", "public/sitemap.xml", "public/style.css",
+    "public/ui-state.js",
   ]);
   assert.deepEqual(publicLeakage(walk(join(root, "public")),
     Object.fromEntries(walk(join(root, "public")).filter((r) => /\.(html|css|js|svg)$/.test(r))
@@ -151,19 +152,20 @@ test("PR17 previews: production public/ tree deliberate, no preview leakage", ()
   }
   // Production UI source pinned: any further public/ change must update hashes deliberately.
   const pinned = {
-    "public/index.html": "a0b3effe22efe00d5a8abf627eee4b4268fc45587d90ac5f3b272656dc65a07d",
+    "public/index.html": "6fc56f95d347b5b767368b4c7949528c7e17a3d02e01214c0078893e25d12742",
     "public/production-ui.css": "08885827433db385048ca10be2e3ccf9522972c4c96344899adbf71d7bffc0c1",
-    "public/production-ui.js": "f2d3cc68d5226cd89351e77a4214825b4877001039c47175be499f81459d39e8",
+    "public/production-ui.js": "340cbb8088ea4b2343df00eb695749df22f6a5d2fc6c97b65c8badaef1c2f0e0",
+    "public/analytics.js": "a013d87c12ce86b93b22d4523fd30e42234108a354843d352112a69dc31b07b9",
     "public/style.css": "1ae4a26369ccd0b0088c5a952e06b12cab40fb26e44bfbf12100b52de39bfe1b",
     "public/redesign.css": "3e615f745aeda331fe6979373e233de9bea4944948d1b981d3a04be150f496b9",
-    "public/app.js": "5530f3b530f8cdafac4e8ccf06f5d2907a2e7a13c7202b166ab1cc99f8f75aad",
+    "public/app.js": "0bb92eb64b32326bd9f0bc18573d54332e700ebf37d12ece7d81a6f80a41288f",
     "public/redesign.js": "0e488001d08e7ac571f13cb5adcc75a25a249c4021241315c4474d3ea03ccce4",
     "public/classical-state.js": "1a16d372b1fc0ac36fc2d58d84e9104709b9d03b713e327ea2f54108162b82ce",
-    "public/i18n.js": "59a6fab20bd9870cd02b45885a89fe5e49dc20be029752d240f801b2cbfeabb6",
+    "public/i18n.js": "8e377406d2b3ab1da17924078c4c43e2885a8a59d5749bdf3d2466aa96d0dcaf",
     "public/ui-state.js": "b8f206127a919c6881a8bc91b6f1fddf7806869d5e70e45eac922f7aab68fd35",
     "public/journey-state.js": "9bf1e8dd000674e8dfb77efcc9bff9dc0fda7d485d0e1cd54e41af47d1884b19",
     "public/demo-engine.js": "62412f8dfbfe6a22749e2c06299887fb5790a3fe167ba614044ef67433ddd869",
-    "public/config.js": "904486afea9ec11717ec8ea8b75f91970e952e1e02a8d55ca709b0464480a538",
+    "public/config.js": "36df1b50876e20f6b72f5de9370b06cf007d39f3df6586d0bcd766acf42c71fc",
     "public/google-map.js": "7584521a4de3e63cdd916ca6baf65aadf398c141573c08de7f23f67f785122c6",
     "public/favicon.svg": "db309e98da8b0e926fa808906a814a7acfb530e63f5d24d652e2654cbf4690ee",
   };
