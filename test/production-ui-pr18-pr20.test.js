@@ -36,6 +36,8 @@ function honestyOffences(text) {
   const patterns = [
     /₹\s*\d/, /\bINR\s*\d/i, /\b\d[\d,]*\s*(?:rupees?|rs\b)/i, /\b\d[\d,]*\s*\/-/,
     /(?:Rs\.?|\$)\s*\d/, /\bprice\s*(?:is|:)?\s*\d/i,
+    // Bare amount with a unit is a price even without ₹: "5000 per guest".
+    /\b\d[\d,]*\s*(?:per\s+(?:guest|booking|person|client|salon)|each)\b/i,
     /★|☆/, /\d(?:\.\d)?\s*(?:\/|out of)\s*5\b/i, /\d(?:\.\d)?\s*stars?\b/i,
     /\brated\s+\d/i, /\b\d+\s*(?:reviews?|ratings?)\b/i, /\btestimonials?\b/i,
     // Qualitative ratings: praise with no number is still an invented rating.
@@ -144,7 +146,7 @@ test("PR18-20 production copy: PR17 honesty guards on visible text", () => {
   // Every other offence (ratings, testimonials, guarantees, scarcity,
   // alternate-format amounts) fails anywhere in production visible copy.
   const amountOnly = (o) => o.every((x) => x.includes("₹") || x.includes("INR") ||
-    x.includes("rupees") || x.includes("price"));
+    x.includes("rupees") || x.includes("price") || x.includes("per\\s+"));
   for (const chunk of visible.split(/(?<=[.!?])\s+|✦|◆/)) {
     const offences = honestyOffences(chunk);
     if (!offences.length) continue;
@@ -157,6 +159,7 @@ test("PR18-20 production copy: PR17 honesty guards on visible text", () => {
   assert.ok(foundingComplete(visible), "complete founding terms missing in production copy");
   // Detector regressions: alternate formats + qualitative praise must be caught.
   for (const bad of ["INR 500", "500 rupees", "500/-", "₹500", "Rs. 500", "$20",
+    "5000 per guest", "5,000 per guest", "₹5000 per guest", "5000 each", "5000 per booking",
     "4.8 out of 5", "4.8/5", "5 stars", "rated 4.8", "120 reviews", "Testimonial",
     "Highly rated artist", "Top-rated artist", "Rated excellent", "Excellent reviews",
     "Five-star artist", "Loved by Hyderabad brides", "Happy customers",
@@ -203,6 +206,47 @@ test("PR34 per-sample production amounts: every sample amount labelled, bare 500
   assert.deepEqual(segmentOffences(["<div>Salon A ₹5,000 each · demo</div>"]), []);
   assert.equal(segmentOffences(segments.map((s, i) =>
     i === 0 ? s.replace(/demo/i, "") : s)).length, 1);
+  // Component-level scan: EVERY div/li/p/tr/button carrying an amount must
+  // carry its own demo/sample/example label inside that same component.
+  // A label in a neighbouring heading/sibling/ancestor chunk does NOT count
+  // (that was the bypass: "<h2>Demo</h2><div>₹5,000 per guest</div>" passed
+  // the sentence-chunk check). Exact budget-filter chips are the only
+  // unlabelled amounts allowed (filter thresholds, not prices).
+  const AMOUNT = /(?:₹\s*[\d,]+|\b\d[\d,]*\s*(?:per\s+(?:guest|booking|person|client|salon)|each)\b)/i;
+  const componentOffences = (src) => {
+    const offences = [], stack = [];
+    const VOID = new Set(["img", "input", "br", "hr", "meta", "link", "source"]);
+    for (const tok of src.split(/(<[^>]+>)/)) {
+      const tag = tok.match(/^<\s*(\/?)\s*([a-z][a-z0-9-]*)([^>]*)>$/i);
+      if (!tag) { for (const el of stack) el.text += tok; continue; }
+      const [, closing, name, attrs] = tag;
+      const tagName = name.toLowerCase();
+      if (VOID.has(tagName) || /\/\s*$/.test(attrs)) continue;
+      if (!closing) { stack.push({ tagName, attrs, text: "" }); continue; }
+      const idx = stack.map((e) => e.tagName).lastIndexOf(tagName);
+      if (idx < 0) continue;
+      const [el] = stack.splice(idx, 1);
+      if (!["div", "li", "p", "tr", "button"].includes(el.tagName)) continue;
+      if (!AMOUNT.test(el.text) || LABEL.test(el.text)) continue;
+      if (el.attrs.includes('id="budgetChips"')) continue;
+      if (el.tagName === "button" && /data-budget="(?:10000|15000|25000|40000)"/.test(el.attrs)) continue;
+      offences.push(`<${el.tagName}> ${el.text.replace(/\s+/g, " ").trim().slice(0, 100)}`);
+    }
+    return offences;
+  };
+  assert.deepEqual(componentOffences(html), [],
+    "amount component without its own demo/example label");
+  // Bypass regressions: neighbour/ancestor label must not cover the amount.
+  assert.equal(componentOffences(
+    "<section><h2>Demo</h2><div>₹5,000 per guest</div></section>").length, 1);
+  assert.equal(componentOffences(
+    "<div>Demo example</div><div>5000 per guest</div>").length, 1);
+  assert.equal(componentOffences(
+    "<div class=\"card\"><small>demo</small><p>₹5,000 per guest</p></div>").length, 1);
+  assert.deepEqual(componentOffences(
+    "<div>₹5,000 per guest · demo example</div>"), []);
+  assert.deepEqual(componentOffences(
+    "<p>Example: 5000 per guest — enter your actual price</p>"), []);
   // Bare "5000 each" is allowed only as a labelled example on the same line.
   const bareOffences = (src) => src.split("\n").filter((line) =>
     /\b5000\s+each\b/.test(line) && !/example|उदाहरण/i.test(line));
