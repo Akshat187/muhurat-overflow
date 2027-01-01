@@ -38,7 +38,7 @@ function confirmedManualUpiApi() {
   });
   api.handle("POST", "/api/accept", { poolId, artistId: "priya" });
   const payment = submitManualUpiProof(api.store, admin.user, {
-    poolId, vendorId: "demo-salon-a", amount: 1500, utr: "PAYUTR112233",
+    poolId, vendorId: "demo-salon-a", amount: 1500, amountPaise: 1500 * 100, utr: "PAYUTR112233",
   }, env, new Date("2026-12-20T00:00:00Z"));
   reviewManualUpiProof(api.store, admin.user, { paymentId: payment.id, decision: "verify" });
   const payout = api.store.payouts.find((p) => p.paymentId === payment.id);
@@ -312,7 +312,7 @@ test("P0-3 polish: cancelBooking { all: true }, cancelPool feeNote, verified pri
   // Priority refund notice when verified salon payment is impacted by another salon's expired UPI.
   const api3 = confirmedManualUpiApi();
   const pB = submitManualUpiProof(api3.api.store, api3.admin.user, {
-    poolId: api3.poolId, vendorId: "demo-salon-b", amount: 1500, utr: "PENDUTR445566",
+    poolId: api3.poolId, vendorId: "demo-salon-b", amount: 1500, amountPaise: 1500 * 100, utr: "PENDUTR445566",
   }, api3.env, new Date("2026-12-20T00:00:00Z"));
   const { runScheduledJobs, poolCutoffAt } = await import("../src/rules.js");
   const cutoff = poolCutoffAt(api3.api.store.pools.get(api3.poolId));

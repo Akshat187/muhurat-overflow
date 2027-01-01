@@ -2,13 +2,13 @@
 // travel matching, backup export and monitoring. Provider keys are read from
 // env only; absent keys mean honestly disabled, never fake sent/paid claims.
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, markPaymentsRefundPending, markPoolUnfilled, poolCutoffAt, provisionalTravelEstimate, routeLegs } from "./rules.js";
+import { RuleError, appointmentInterval, AREA_COORDS, addPoolNotice, coordsFor, markPaymentsRefundPending, markPoolUnfilled, poolCutoffAt, provisionalTravelEstimate, routeLegs, touchPool, assertPoolVersion } from "./rules.js";
 import { audit, beginMfaChallenge, createSession } from "./auth.js";
 import { mfaEnabled } from "./mfa.js";
 import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, sendOtpEmail, sendOtpSms, verifyCheckoutSignature } from "./providers.js";
 import { SNAPSHOT_MIGRATION_PLAN, snapshotSizeInfo } from "./persistence.js";
 import { derivePaymentState, stampPaymentState, paymentReconciliation } from "./lifecycle.js";
-import { featureEnabled, legacyPilot, publicConfig } from "./config.js";
+import { featureEnabled, legacyPilot, publicConfig, resolveEnvironment } from "./config.js";
 export { paymentReconciliation, derivePaymentState } from "./lifecycle.js";
 
 export function ensureProductionStore(store) {
@@ -22,6 +22,33 @@ const id = (store, p) => `${p}-${++store.productionSeq}`;
 const sha = (v) => createHash("sha256").update(String(v)).digest("hex");
 const phoneOf = (v) => String(v || "").replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
 const err = (code, msg, status = 422) => { const e = new RuleError(code, msg); e.status = status; return e; };
+// expectedPoolVersion is honoured on every pool/payment mutation, not
+// only booking join. Strict integer: strings/booleans are not versions.
+export function assertExpectedPoolVersion(store, input, poolId) {
+  if (!input || input.expectedPoolVersion == null) return null;
+  if (!Number.isInteger(input.expectedPoolVersion))
+    throw err("BAD_POOL_VERSION", "expectedPoolVersion must be a whole number");
+  const pool = poolId ? store.pools.get(poolId) : null;
+  if (pool) assertPoolVersion(pool, input.expectedPoolVersion);
+  return pool;
+}
+const touchPaymentPool = (store, payment) => {
+  const pool = payment?.poolId ? store.pools.get(payment.poolId) : null;
+  if (pool) touchPool(pool);
+  return pool;
+};
+// Explicit payment lifecycleState always mirrors status after a mutation.
+export function syncPaymentLifecycle(payment, reason = "payment_mutation", now = new Date()) {
+  if (!payment) return payment;
+  const to = derivePaymentState({ status: payment.status });
+  const from = derivePaymentState(payment);
+  if (payment.lifecycleState !== to || from !== to) {
+    try { stampPaymentState(payment, to, { from, reason, now }); }
+    catch { payment.lifecycleState = to; payment.lifecycleHistory ||= [];
+      payment.lifecycleHistory.push({ from, to, reason, at: now.toISOString() }); }
+  }
+  return payment;
+}
 
 const referencePart = (v) => String(v || "").trim().toUpperCase()
   .replace(/[^A-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
@@ -34,16 +61,50 @@ export function manualUpiPaymentLink({ upiId, payeeName, amount, reference }) {
     am: Number(amount).toFixed(2), cu: "INR", tn: reference });
   return `upi://pay?${q.toString()}`;
 }
+const UPI_ID_RE = /^[\w.\-]{2,}@[a-zA-Z][\w.\-]{1,}$/;
 export function manualUpiConfig(env = process.env) {
-  // Explicit staging/production requires FEATURE_MANUAL_UPI=1 as well as
-  // a valid UPI id; unset MUHURAT_ENV keeps supervised-pilot behaviour.
-  if (!legacyPilot(env) && !featureEnabled(env, "manualUpi"))
-    return { configured: false, upiId: null, payeeName: "Muhurat Overflow", mode: "manual_upi_proof_admin_verify_not_gateway" };
+  // PR12: explicit staging/production manual payment is ARTIST-DIRECT.
+  // FEATURE_MANUAL_UPI=1 enables proof submission, but the payee is the
+  // booked artist's own UPI id from their profile — never a platform /
+  // owner UPI id, so Muhurat never holds the booking money. A platform
+  // MANUAL_UPI_ID in explicit env is ignored for recipient purposes.
+  if (!legacyPilot(env)) {
+    const enabled = featureEnabled(env, "manualUpi");
+    return { configured: enabled, enabled, upiId: null, payeeName: null,
+      recipientType: "artist_direct", platformHeld: false,
+      mode: "manual_upi_artist_direct_proof_not_gateway" };
+  }
+  // Unset MUHURAT_ENV keeps supervised-pilot behaviour (owner UPI +
+  // admin verify), clearly labelled platform-pilot money.
   const upiId = String(env.MANUAL_UPI_ID || env.UPI_VPA || "").trim();
-  const valid = /^[\w.\-]{2,}@[a-zA-Z][\w.\-]{1,}$/.test(upiId);
-  return { configured: valid, upiId: valid ? upiId : null,
+  const valid = UPI_ID_RE.test(upiId);
+  return { configured: valid, enabled: valid, upiId: valid ? upiId : null,
     payeeName: String(env.MANUAL_UPI_PAYEE_NAME || "Muhurat Overflow").slice(0, 80),
+    recipientType: "platform_pilot", platformHeld: valid,
     mode: "manual_upi_proof_admin_verify_not_gateway" };
+}
+// Artist owner records their own payout UPI id + explicit consent to
+// show it to a confirmed pool's paying salons. The id is not a secret,
+// but it is never exposed in public vendor/state serializers.
+export function setArtistPayoutUpi(vendor, input = {}, now = new Date()) {
+  if (!vendor || vendor.type !== "artist" || vendor.demo)
+    throw err("NOT_ARTIST", "Only a real artist profile can set a payout UPI id", 403);
+  if (input.consent !== true)
+    throw err("PAYOUT_UPI_CONSENT_REQUIRED",
+      "Explicit consent required to show your UPI id to confirmed paying salons");
+  const upiId = String(input.upiId || "").trim();
+  if (!UPI_ID_RE.test(upiId))
+    throw err("BAD_UPI_ID", "Enter a valid UPI id (for example name@bank)");
+  const payeeName = String(input.payeeName || vendor.shopName || "").trim().slice(0, 80);
+  if (!payeeName) throw err("BAD_PAYEE_NAME", "Payee name required");
+  vendor.payoutUpiId = upiId;
+  vendor.payoutPayeeName = payeeName;
+  vendor.payoutUpiConsentAt = now.toISOString();
+  vendor.payoutUpiUpdatedAt = now.toISOString();
+  return { payoutUpiId: upiId, payeeName,
+    payoutUpiMasked: `${upiId.slice(0, 2)}•••@${upiId.split("@")[1] || ""}`,
+    recipientType: "artist_direct", platformHeld: false,
+    updatedAt: vendor.payoutUpiUpdatedAt };
 }
 export function providerStatus(env = process.env) {
   // Named staging/production: provider keys alone are not enough; the
@@ -73,12 +134,16 @@ export function providerStatus(env = process.env) {
     manualUpi: { ...manualUpi,
       qrAvailable: false,
       qrLabel: manualUpi.configured
-        ? "No QR image is generated; use the configured UPI ID or UPI app link shown for your exact share. No fake QR is shown."
-        : "No QR is shown because no real UPI ID is configured.",
-      state: manualUpi.configured ? "configured_manual_verify" : "owner_upi_id_pending",
-      label: manualUpi.configured
-        ? "Manual UPI proof + admin verification (not a payment gateway; no auto-confirmation)"
-        : "Manual UPI disabled — owner sets MANUAL_UPI_ID to enable proof submission" },
+        ? "No QR image is generated; use the payee UPI ID shown for your exact share. No fake QR is shown."
+        : "No QR is shown because manual UPI is disabled.",
+      state: manualUpi.configured
+        ? (manualUpi.recipientType === "artist_direct" ? "artist_direct_manual_verify" : "configured_manual_verify")
+        : "manual_upi_off",
+      label: manualUpi.configured && manualUpi.recipientType === "artist_direct"
+        ? "Manual UPI artist-direct proof (pay the booked artist, not Muhurat; artist confirms receipt; not a gateway)"
+        : manualUpi.configured
+          ? "Manual UPI proof + admin verification (supervised pilot; not a payment gateway; no auto-confirmation)"
+          : "Manual UPI disabled — FEATURE_MANUAL_UPI is OFF" },
     whatsapp: { mode: "manual_wa_me_opt_in_only", autoSend: false, maxAttempts: 3,
       state: "manual_opt_in_only", label: "WhatsApp manual opt-in only — no auto-send; admin retry queue tracks failed manual sends" },
     routing: { provider: env.OSRM_ENABLED === "0" ? "area-coordinates-fallback" : "osrm-road-no-traffic", fallback: "area-coordinates-fallback",
@@ -264,6 +329,7 @@ export function loginWithOtp(store, input, now = new Date()) {
 export function createPaymentOrder(store, actor, input, env = process.env) {
   ensureProductionStore(store);
   const pool = store.pools.get(input?.poolId);
+  assertExpectedPoolVersion(store, input, input?.poolId);
   if (!pool?.assignment) throw err("NO_ASSIGNMENT", "No assignment for this pool");
   if (pool.status !== "confirmed") throw err("NOT_CONFIRMED", "Payment opens only after assignment is CONFIRMED");
   const share = pool.assignment.split.find((x) => x.vendorId === input.vendorId);
@@ -302,7 +368,8 @@ export function createPaymentOrder(store, actor, input, env = process.env) {
     keyId: configured ? env.RAZORPAY_KEY_ID : null,
     message: configured ? "Create this order with Razorpay checkout." : "Razorpay keys not configured — no payment was taken.",
     createdAt: new Date().toISOString(), createdBy: actor?.id || null };
-  store.payments.push(payment);
+  syncPaymentLifecycle(payment, "payment_order_created");
+  store.payments.push(payment); touchPool(pool);
   audit(store, actor, "payment_order_created", payment.id, { poolId: pool.id, amount: payment.amount, status: payment.status });
   return payment;
 }
@@ -327,6 +394,7 @@ export async function createPaymentOrderAsync(store, actor, input, env = process
     payment.status = "provider_error"; payment.message = "Razorpay order could not be created or validated. No payment was taken.";
     store.metrics.ordersFailed++;
   }
+  syncPaymentLifecycle(payment, "razorpay_order_api"); touchPaymentPool(store, payment);
   audit(store, actor, "razorpay_order_api", payment.id, { status: payment.status });
   return payment;
 }
@@ -334,6 +402,7 @@ export function verifyCheckoutPayment(store, actor, input, env = process.env) {
   ensureProductionStore(store);
   const payment = store.payments.find((p) => p.id === input?.paymentId);
   if (!payment) throw err("NO_PAYMENT", "Payment not found", 404);
+  assertExpectedPoolVersion(store, input, payment.poolId);
   if (actor && actor.role !== "admin" && payment.createdBy !== actor.id)
     throw err("FORBIDDEN", "You can only verify your own payment", 403);
   if (!verifyCheckoutSignature({ orderId: input.razorpay_order_id, paymentId: input.razorpay_payment_id,
@@ -356,6 +425,7 @@ export function verifyCheckoutPayment(store, actor, input, env = process.env) {
     store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
       artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
       amount: payment.amount, status: "pending_manual_payout", createdAt: payment.paidAt });
+  syncPaymentLifecycle(payment, "razorpay_checkout_verified"); touchPaymentPool(store, payment);
   audit(store, actor, "razorpay_checkout_verified", payment.id, { status: payment.status });
   return payment;
 }
@@ -462,6 +532,7 @@ export function handleRazorpayWebhook(store, body, signature, env = process.env,
       payment.status = fallback;
     } else if (payment.status === "paid") payment.status = "refund_pending";
   }
+  syncPaymentLifecycle(payment, "razorpay_webhook"); touchPaymentPool(store, payment);
   audit(store, null, "razorpay_webhook", payment.id, { event, status: payment.status });
   return payment;
 }
@@ -469,6 +540,7 @@ export function createRefundRecord(store, actor, input, env = process.env) {
   ensureProductionStore(store);
   const payment = store.payments.find((p) => p.id === input?.paymentId);
   if (!payment) throw err("NO_PAYMENT", "Payment not found", 404);
+  assertExpectedPoolVersion(store, input, payment.poolId);
   if (payment.provider === "manual_upi")
     throw err("USE_MANUAL_REFUND", "Manual UPI payments cannot be refunded via Razorpay. Refund manually and record the refund UTR via /api/refunds/mark-refunded.");
   if (!["paid", "partially_refunded", "refund_pending"].includes(payment.status))
@@ -490,7 +562,7 @@ export function createRefundRecord(store, actor, input, env = process.env) {
     message: configured ? "Refund requested from Razorpay." :
       "Razorpay keys not configured — refund was NOT sent to Razorpay.",
     reason: String(input.reason || "").slice(0, 200), createdAt: new Date().toISOString(), createdBy: actor.id };
-  store.refunds.push(refund);
+  store.refunds.push(refund); touchPaymentPool(store, payment);
   audit(store, actor, "refund_requested", refund.id, { paymentId: payment.id, amount, status: refund.status });
   return refund;
 }
@@ -501,6 +573,7 @@ export function markManualRefundPaid(store, actor, input, now = new Date()) {
   if (!refund) throw err("NO_REFUND", "Refund record not found", 404);
   const payment = store.payments.find((p) => p.id === refund.paymentId);
   if (!payment) throw err("NO_PAYMENT", "Payment not found for refund", 404);
+  assertExpectedPoolVersion(store, input, payment.poolId);
   if (payment.provider !== "manual_upi" && refund.source !== "manual_upi")
     throw err("NOT_MANUAL_UPI", "Only manual UPI refunds can be marked refunded with a manual UTR.");
   const utr = normalizeUtr(input?.utr || input?.reference);
@@ -547,6 +620,7 @@ export function markManualRefundPaid(store, actor, input, now = new Date()) {
       payout.blockedReason = "payment_refunded";
     }
   }
+  touchPaymentPool(store, payment);
   audit(store, actor, "manual_refund_paid", refund.id,
     { paymentId: payment.id, amount: refund.amount, utrLast4: utr.slice(-4) });
   return refund;
@@ -605,9 +679,13 @@ export function markPayoutPaid(store, actor, input) {
   ensureProductionStore(store);
   const payout = store.payouts.find((p) => p.id === input?.payoutId);
   if (!payout) throw err("NO_PAYOUT", "Payout not found", 404);
+  assertExpectedPoolVersion(store, input, payout.poolId);
   if (["blocked_refund_pending", "cancelled_artist_withdrew"].includes(payout.status))
     throw err("PAYOUT_BLOCKED_REFUND", `Payout is blocked (${payout.status}) and cannot be paid.`, 409);
   const linkedPayment = payout.paymentId ? store.payments.find((p) => p.id === payout.paymentId) : null;
+  if (linkedPayment?.recipientType === "artist_direct")
+    throw err("ARTIST_DIRECT_NO_PAYOUT",
+      "This payment was paid directly to the artist; Muhurat holds no money and must not create a platform payout.", 409);
   if (linkedPayment && ["refund_pending", "refunded", "partially_refunded"].includes(linkedPayment.status))
     throw err("PAYOUT_BLOCKED_REFUND", `Payment is ${linkedPayment.status}; payout blocked to prevent paying artist and refunding salon.`, 409);
   const linkedPool = payout.poolId ? store.pools.get(payout.poolId) : null;
@@ -629,6 +707,7 @@ export function markPayoutPaid(store, actor, input) {
     throw err("DUPLICATE_PAYOUT_UTR", "This payout UTR is already used for another payment, payout or refund.", 409);
   payout.status = "paid_manual"; payout.paidAt = new Date().toISOString();
   payout.reference = utr; payout.paidBy = actor?.id || null;
+  touchPaymentPool(store, { poolId: payout.poolId });
   audit(store, actor, "payout_paid_manual", payout.id, { amount: payout.amount, utrLast4: utr.slice(-4) });
   return payout;
 }
@@ -647,15 +726,22 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
   ensureProductionStore(store);
   const cfg = manualUpiConfig(env);
   if (!cfg.configured) throw err("MANUAL_UPI_DISABLED",
-    "Manual UPI is disabled — owner must set MANUAL_UPI_ID first. No payment was taken.", 503);
+    "Manual UPI is OFF (FEATURE_MANUAL_UPI). No payment was taken.", 503);
   const pool = store.pools.get(input?.poolId);
+  assertExpectedPoolVersion(store, input, input?.poolId);
   if (!pool?.assignment) throw err("NO_ASSIGNMENT", "No assignment for this pool");
   if (pool.status !== "confirmed") throw err("NOT_CONFIRMED", "Payment opens only after assignment is CONFIRMED");
   const share = pool.assignment.split.find((x) => x.vendorId === input.vendorId);
   if (!share) throw err("NOT_IN_POOL", "Only a salon in this pool can pay its share");
-  const amount = Number(input.amount ?? share.feeShare);
-  if (amount !== share.feeShare)
-    throw err("AMOUNT_MISMATCH", `Pay the exact share ${share.feeShare}. Amount entered does not match.`);
+  // Exact paise is required from the caller: never default it from the
+  // frozen share, or a stale/wrong client amount would silently pass.
+  if (!Number.isInteger(input.amountPaise))
+    throw err("AMOUNT_PAISE_REQUIRED",
+      "amountPaise is required and must be the exact share in whole paise.");
+  const amount = share.feeShare;
+  if (input.amountPaise !== share.feeShare * 100 ||
+      (input.amount != null && Number(input.amount) !== share.feeShare))
+    throw err("AMOUNT_MISMATCH", `Pay the exact share ${share.feeShare} (${share.feeShare * 100} paise). Amount entered does not match.`);
   const utr = normalizeUtr(input.utr || input.reference);
   if (!/^[A-Z0-9]{8,24}$/.test(utr))
     throw err("BAD_UTR", "Enter the UPI UTR/reference number from your payment app (8-24 letters/numbers).");
@@ -665,6 +751,33 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
   const proofLink = String(input.proofLink || "").trim();
   if (proofLink && !/^https:\/\//i.test(proofLink))
     throw err("BAD_PROOF_LINK", "Proof link must start with https://");
+  // Resolve the payee server-side. Explicit env: booked artist only.
+  const artistRef = pool.assignment.artist || {};
+  const artistVendor = (artistRef.vendorId && store.vendors.get(artistRef.vendorId)) ||
+    [...store.vendors.values()].find((v) => v.type === "artist" && v.ownerUserId === artistRef.id) || null;
+  let payeeUpiId = cfg.upiId, payeeName = cfg.payeeName;
+  if (cfg.recipientType === "artist_direct") {
+    if (!artistVendor || artistVendor.demo || !UPI_ID_RE.test(String(artistVendor.payoutUpiId || "")) ||
+        !artistVendor.payoutUpiConsentAt)
+      throw err("ARTIST_PAYOUT_UPI_MISSING",
+        "The booked artist has not set a consented payout UPI id yet. Do not pay Muhurat or anyone else for this share.", 409);
+    payeeUpiId = artistVendor.payoutUpiId;
+    payeeName = artistVendor.payoutPayeeName || artistVendor.shopName;
+    if (input.payeeUpiId && String(input.payeeUpiId).trim() !== payeeUpiId)
+      throw err("PAYEE_MISMATCH", "Pay only the booked artist's UPI id shown for this pool", 422);
+  }
+  const idempotencyKey = String(input.idempotencyKey || "").trim().slice(0, 160) || null;
+  const idempotencyFingerprint = idempotencyKey ? sha(JSON.stringify({
+    poolId: pool.id, vendorId: input.vendorId, amount, amountPaise: input.amountPaise, utr, payeeUpiId })) : null;
+  if (idempotencyKey) {
+    const prior = store.payments.find((x) => x.provider === "manual_upi" &&
+      x.idempotencyKeyHash === sha(idempotencyKey));
+    if (prior) {
+      if (prior.idempotencyFingerprint !== idempotencyFingerprint)
+        throw err("IDEMPOTENCY_CONFLICT", "Same idempotency key was used for a different manual payment", 409);
+      return prior;
+    }
+  }
   const otherPaid = store.payments.find((x) => x.poolId === pool.id && x.vendorId === input.vendorId &&
     x.provider !== "manual_upi" && ["paid", "refund_pending", "partially_refunded", "refunded"].includes(x.status));
   if (otherPaid) throw err("ALREADY_PAID",
@@ -688,23 +801,88 @@ export function submitManualUpiProof(store, actor, input, env = process.env, now
   const eventAt = new Date(pool.date + "T00:00:00+05:30");
   const verificationDeadlineAt = (now < cutoffAt ? cutoffAt : eventAt).toISOString();
   Object.assign(payment, { status: "manual_upi_pending_verification", utr,
+    utrLast4: utr.slice(-4),
+    recipientType: cfg.recipientType, platformHeld: cfg.platformHeld === true,
+    artistVendorId: artistVendor?.id || artistRef.vendorId || null,
+    artistId: artistRef.id || artistVendor?.ownerUserId || null,
+    expectedAmount: share.feeShare, expectedAmountPaise: share.feeShare * 100,
+    idempotencyKeyHash: idempotencyKey ? sha(idempotencyKey) : payment.idempotencyKeyHash || null,
+    idempotencyFingerprint: idempotencyFingerprint || payment.idempotencyFingerprint || null,
+    artistConfirmedAt: null, artistConfirmedBy: null,
     paymentReference, exactAmount: share.feeShare,
     seatStatus: "reserved_pending_admin_verification",
     verificationDeadlineAt,
     proofLink: proofLink || null, payerNote: String(input.note || "").slice(0, 160),
-    payeeUpiId: cfg.upiId, payeeName: cfg.payeeName, submittedAt: now.toISOString(),
+    payeeUpiId, payeeName, submittedAt: now.toISOString(),
     submittedBy: actor?.id || null, reviewedAt: null, reviewedBy: null, reviewNote: null,
-    message: `Submitted — seat reserved pending admin verification. Exact amount ₹${share.feeShare}; reference ${paymentReference}. Seat is held until admin decision or ${verificationDeadlineAt}; after that it is released and any payment becomes refund-pending. Manual verification, not a payment gateway.` });
+    message: cfg.recipientType === "artist_direct"
+      ? `Submitted — paid directly to the booked artist (Muhurat holds no money). Seat reserved pending artist receipt confirmation. Exact amount ₹${share.feeShare}; reference ${paymentReference}.`
+      : `Submitted — seat reserved pending admin verification. Exact amount ₹${share.feeShare}; reference ${paymentReference}. Seat is held until admin decision or ${verificationDeadlineAt}; after that it is released and any payment becomes refund-pending. Manual verification, not a payment gateway.` });
   stampPaymentState(payment, "proof_pending_verification", { from: paymentFrom, reason: "manual_upi_proof_submitted", now });
+  touchPool(pool);
   store.metrics.manualUpiSubmitted++;
   audit(store, actor, "manual_upi_proof_submitted", payment.id,
     { poolId: pool.id, vendorId: input.vendorId, amount: payment.amount, utrLast4: utr.slice(-4) });
+  return payment;
+}
+// Artist-direct receipt confirmation: only the booked artist owner can
+// confirm, and only the exact amount + UTR already submitted by the
+// salon. Confirmation creates NO platform payout (money never held).
+export function confirmManualUpiReceipt(store, actor, input, now = new Date()) {
+  ensureProductionStore(store);
+  const payment = store.payments.find((x) => x.id === input?.paymentId && x.provider === "manual_upi");
+  if (!payment) throw err("NO_PAYMENT", "Manual UPI payment not found", 404);
+  assertExpectedPoolVersion(store, input, payment.poolId);
+  if (payment.recipientType !== "artist_direct")
+    throw err("NOT_ARTIST_DIRECT", "Only artist-direct payments are confirmed by the artist", 409);
+  const artistVendor = payment.artistVendorId ? store.vendors.get(payment.artistVendorId) : null;
+  const ownerId = artistVendor?.ownerUserId || payment.artistId;
+  if (!actor || actor.id !== ownerId)
+    throw err("FORBIDDEN", "Only the booked artist can confirm receipt of this payment", 403);
+  const utr = normalizeUtr(input?.utr || input?.reference);
+  if (!utrMatches(payment, utr))
+    throw err("UTR_MISMATCH", "UTR does not match the salon's submitted payment", 422);
+  if (!Number.isInteger(input?.amountPaise))
+    throw err("AMOUNT_PAISE_REQUIRED",
+      "amountPaise is required and must exactly match the frozen share in whole paise.");
+  const amountPaise = input.amountPaise;
+  if (amountPaise !== payment.amountPaise ||
+      amountPaise !== (payment.expectedAmountPaise ?? payment.amount * 100) ||
+      (input.amount != null && Math.round(Number(input.amount) * 100) !== amountPaise))
+    throw err("AMOUNT_MISMATCH", "Confirmed amount must exactly match the frozen share in paise", 422);
+  if (payment.status === "paid_manual_upi" && payment.artistConfirmedAt) return payment;
+  if (payment.status !== "manual_upi_pending_verification")
+    throw err("NOT_PENDING", `This proof is already ${payment.status}.`, 409);
+  const pool = store.pools.get(payment.poolId);
+  if (!pool?.assignment || pool.status !== "confirmed")
+    throw err("POOL_NOT_CONFIRMED", "Pool is not confirmed; receipt cannot be confirmed here", 409);
+  const deadlineAt = payment.verificationDeadlineAt ? new Date(payment.verificationDeadlineAt) : null;
+  if (!deadlineAt || Number.isNaN(deadlineAt.getTime()) || now >= deadlineAt)
+    throw err("VERIFICATION_DEADLINE_PASSED",
+      "Verification deadline has passed; admin must reconcile this payment instead", 409);
+  const from = derivePaymentState(payment);
+  payment.status = "paid_manual_upi";
+  payment.paidAt = now.toISOString();
+  payment.seatStatus = "verified";
+  payment.paidVia = "manual_upi_artist_direct_confirmed";
+  payment.artistConfirmedAt = now.toISOString();
+  payment.artistConfirmedBy = actor.id;
+  payment.reviewedAt = now.toISOString();
+  payment.reviewedBy = actor.id;
+  payment.message = "Booked artist confirmed receipt of this direct UPI payment. Muhurat held no money and created no payout.";
+  stampPaymentState(payment, "verified_paid", { from, reason: "artist_confirmed_direct_receipt", now });
+  touchPool(pool);
+  store.metrics.manualUpiVerified++;
+  audit(store, actor, "manual_upi_artist_receipt_confirmed", payment.id,
+    { poolId: payment.poolId, vendorId: payment.vendorId, amount: payment.amount,
+      utrLast4: payment.utrLast4 || utr.slice(-4), recipientType: "artist_direct" });
   return payment;
 }
 export function reviewManualUpiProof(store, actor, input, now = new Date()) {
   ensureProductionStore(store);
   const payment = store.payments.find((x) => x.id === input?.paymentId && x.provider === "manual_upi");
   if (!payment) throw err("NO_PAYMENT", "Manual UPI payment not found", 404);
+  assertExpectedPoolVersion(store, input, payment.poolId);
   if (payment.status !== "manual_upi_pending_verification")
     throw err("NOT_PENDING", `This proof is already ${payment.status}.`, 409);
   const approve = input?.approve === true || input?.decision === "verify";
@@ -738,6 +916,7 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
       if (affectedVerifiedPaymentIds.length)
         addPoolNotice(store, pool, "verified_payments_priority_refund",
           `${affectedVerifiedPaymentIds.length} already-verified salon payment(s) require priority manual refund to the original payer; payouts are blocked.`, now);
+      touchPool(pool);
     } else if (!pool || ["cancelled", "unfilled", "released"].includes(pool.status)) {
       // Pool already gone/terminal: close EVERY pending proof for the pool
       // (not only the reviewed one) and refund-pend verified co-payments,
@@ -805,11 +984,15 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
         }
       }
     }
+    for (const x of expired) syncPaymentLifecycle(x, "manual_upi_verification_expired", now);
     audit(store, actor, "manual_upi_verification_expired", payment.id,
       { poolId: payment.poolId, vendorId: payment.vendorId, deadlineAt: deadlineAt.toISOString() });
     throw err("VERIFICATION_DEADLINE_PASSED",
       "Verification deadline has passed. This proof can no longer be approved; the seat is released and any payment is refund-pending after statement check.", 409);
   }
+  if (approve && payment.recipientType === "artist_direct" && !payment.artistConfirmedAt)
+    throw err("ARTIST_RECEIPT_REQUIRED",
+      "Artist-direct payment can only be verified by the booked artist confirming receipt; admin cannot verify money Muhurat never held.", 409);
   if (approve) {
     // Never approve into a cancelled/unfilled/missing pool, and never for a
     // share that no longer exists or no longer matches the submitted amount.
@@ -831,7 +1014,8 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
     payment.message = "Admin verified this UPI payment manually. Not a gateway transaction.";
     stampPaymentState(payment, "verified_paid", { from: reviewFrom, reason: "admin_verified_manual_upi", now });
     store.metrics.manualUpiVerified++;
-    if (!store.payouts.some((x) => x.paymentId === payment.id))
+    if (payment.recipientType !== "artist_direct" &&
+        !store.payouts.some((x) => x.paymentId === payment.id))
       store.payouts.push({ id: id(store, "payout"), paymentId: payment.id, poolId: payment.poolId,
         artistId: pool?.assignment?.artist?.id || null, artistName: pool?.assignment?.artist?.name || null,
         amount: payment.amount, status: "pending_manual_payout", createdAt: payment.paidAt });
@@ -842,6 +1026,7 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
     stampPaymentState(payment, "proof_rejected", { from: reviewFrom, reason: "admin_rejected_proof", now });
     store.metrics.manualUpiRejected++;
   }
+  if (pool) touchPool(pool);
   audit(store, actor, approve ? "manual_upi_verified" : "manual_upi_rejected", payment.id,
     { amount: payment.amount, utrLast4: payment.utrLast4 || normalizeUtr(payment.utr).slice(-4) });
   return payment;

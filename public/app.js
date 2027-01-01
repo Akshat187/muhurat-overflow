@@ -963,7 +963,7 @@ function renderDashboards(state) {
   document.querySelectorAll("[data-manual-upi-submit]").forEach((b) => b.onclick = async () => {
     capturePaymentDraft({ poolId: b.dataset.manualPool, vendorId: b.dataset.manualUpiSubmit });
     try { await withBusy(b, "…", () => api("/api/payments/manual-upi/submit",
-      { poolId: p.id, vendorId: b.dataset.manualUpiSubmit, amount: myShare,
+      { poolId: p.id, vendorId: b.dataset.manualUpiSubmit, amount: myShare, amountPaise: myShare * 100,
         paymentReference: manualUpiReference(p.id, b.dataset.manualUpiSubmit),
         utr: $("#manualUpiUtr")?.value, proofLink: $("#manualUpiProof")?.value || undefined }));
       clearDraft("payment"); setMsg(t().manualUpiSubmittedMsg); await refresh(); }

@@ -21,6 +21,7 @@ import { featureEnabled } from "./config.js";
 import { CATEGORY_REGISTRY } from "./categories.js";
 import { phoneHashLast4 } from "./reservation.js";
 import { validVerificationRecord } from "./verification.js";
+import { ensureQuoteBookingLifecycle, transitionQuoteBooking } from "./lifecycle.js";
 
 export const COMMISSION_RATE_BPS = 1000; // 10%
 export const FOUNDING_MAX_ARTISTS = 10;
@@ -276,11 +277,16 @@ export function createQuote(store, body = {}, actor, RuleError, now = new Date()
     createdAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + QUOTE_TTL_HOURS * 3600e3).toISOString(),
     acceptedAt: null,
+    bookingLifecycle: { state: "held", version: 1,
+      history: [{ from: null, to: "held", reason: "quote_issued", actorId: actor?.id || null,
+        at: now.toISOString(), version: 1 }] },
     note: "Quote only — not a booking. No payment is taken until booking opens and you accept final terms." };
   store.quotes.push(quote);
   return quote;
 }
-export const publicQuote = (q) => ({ ...q, addons: (q.addons || []).map((a) => ({ ...a })) });
+export const publicQuote = (q) => ({ ...q, addons: (q.addons || []).map((a) => ({ ...a })),
+  bookingLifecycle: q.bookingLifecycle ? { ...q.bookingLifecycle,
+    history: (q.bookingLifecycle.history || []).map((h) => ({ ...h })) } : null });
 
 // Acceptance is the booking gate: refuses while booking flags are OFF or
 // the city is not bookable, and after expiry. Partial pools never reprice
@@ -291,18 +297,79 @@ export function acceptQuote(store, quoteId, actor, env, RuleError, now = new Dat
   if (!quote) throw err(RuleError, "NO_QUOTE", "Quote not found", 404);
   if (actor?.role !== "admin" && quote.createdBy !== actor?.id)
     throw err(RuleError, "FORBIDDEN", "Only the quote creator or an admin can accept this quote", 403);
-  if (quote.status === "accepted") return quote;
+  if (quote.status === "accepted") { const lc = ensureQuoteBookingLifecycle(quote, now);
+    if (lc.state === "held") transitionQuoteBooking(quote, "confirmed", { reason: "quote_accepted", actorId: actor?.id || null, now });
+    return quote; }
   if (quote.status !== "issued") throw err(RuleError, "QUOTE_NOT_ACCEPTABLE", `Quote is ${quote.status}`, 422);
   if (Date.parse(quote.expiresAt) <= now.getTime()) {
     quote.status = "expired";
+    if (ensureQuoteBookingLifecycle(quote, now).state === "held")
+      transitionQuoteBooking(quote, "cancelled", { reason: "quote_expired", actorId: actor?.id || null, now });
     throw err(RuleError, "QUOTE_EXPIRED", "Quote has expired; request a fresh quote at the artist's current price", 422);
   }
   const city = cityStatus(env, quote.cityId);
   if (!city.bookable)
     throw err(RuleError, "BOOKING_NOT_OPEN", "Booking is not open yet for this city. The quote stays an enquiry until launch gates pass.", 403);
+  transitionQuoteBooking(quote, "confirmed",
+    { reason: "quote_accepted", actorId: actor?.id || null, now });
   quote.status = "accepted";
   quote.acceptedAt = now.toISOString();
+  quote.bookingId = `booking-${quote.id}`;
   return quote;
+}
+
+// PR11 booking lifecycle actions on an accepted quote booking.
+// Cancel/no-show/dispute are safety exits: they stay available even if
+// booking flags are later turned OFF. A cancelled/no-show/disputed
+// booking cannot be completion-confirmed or commission-recorded until
+// an admin resolves a dispute back to confirmed.
+export const BOOKING_LIFECYCLE_ACTIONS = Object.freeze({
+  cancel: "cancelled", no_show: "no_show", dispute: "disputed", resolve_dispute: "confirmed",
+});
+export function transitionBookingLifecycle(store, body = {}, actor, RuleError, now = new Date()) {
+  ensureCityPricingStore(store);
+  const quote = store.quotes.find((q) => q.id === clean(body.quoteId, 80));
+  if (!quote) throw err(RuleError, "NO_QUOTE", "Quote not found", 404);
+  const action = clean(body.action, 40);
+  const to = BOOKING_LIFECYCLE_ACTIONS[action];
+  if (!to) throw err(RuleError, "BAD_BOOKING_ACTION",
+    "Action must be cancel, no_show, dispute or resolve_dispute", 422);
+  const artistOwnerId = store.vendors.get(quote.artistVendorId)?.ownerUserId || null;
+  const isCreator = actor?.id && quote.createdBy === actor.id;
+  const isArtist = actor?.id && artistOwnerId === actor.id;
+  if (!actor || (actor.role !== "admin" && !isCreator && !isArtist))
+    throw err(RuleError, "FORBIDDEN",
+      "Only the quote creator, the booked artist or an admin can change this booking", 403);
+  if (action === "resolve_dispute" && actor.role !== "admin")
+    throw err(RuleError, "FORBIDDEN", "Only an admin can resolve a booking dispute", 403);
+  if (action === "no_show" && actor.role !== "admin" && !isCreator)
+    throw err(RuleError, "FORBIDDEN", "Only the quote creator or an admin can mark no-show", 403);
+  const lifecycle = ensureQuoteBookingLifecycle(quote, now);
+  if (lifecycle.state === to) return { quote, lifecycle, duplicate: true };
+  if (quote.status === "completed" || lifecycle.state === "completed")
+    throw err(RuleError, "BOOKING_ALREADY_COMPLETED",
+      "A completed booking cannot be cancelled, marked no-show or disputed here", 409);
+  if (!["accepted", "disputed"].includes(quote.status) && lifecycle.state !== "disputed")
+    throw err(RuleError, "BOOKING_NOT_CONFIRMED",
+      "Only an accepted (confirmed) booking can enter this lifecycle action", 422);
+  const reason = clean(body.reason, 200);
+  if (action !== "resolve_dispute" && !reason)
+    throw err(RuleError, "BOOKING_REASON_REQUIRED", "A reason is required for cancel, no-show and dispute", 422);
+  const expectedVersion = body.expectedVersion == null ? null : body.expectedVersion;
+  let result;
+  try {
+    result = transitionQuoteBooking(quote, to, { reason: reason || action,
+      actorId: actor.id, expectedVersion,
+      idempotencyKey: clean(body.idempotencyKey, 120) || null, now });
+  } catch (e) {
+    if (e?.code) { e.status = e.code === "BOOKING_VERSION_CONFLICT" ? 409 : 422; }
+    throw e;
+  }
+  quote.status = to === "confirmed" ? "accepted" : to;
+  if (to === "cancelled") quote.cancelledAt = now.toISOString();
+  if (to === "no_show") quote.noShowAt = now.toISOString();
+  if (to === "disputed") quote.disputedAt = now.toISOString();
+  return { quote, lifecycle: result.lifecycle, duplicate: result.duplicate };
 }
 
 // ---- Real booking completion lifecycle ----
@@ -438,8 +505,9 @@ export function createCompletionConfirmation(store, body = {}, actor, env, RuleE
       "Only the salon that created this quote can confirm service completion", 403);
   if (quote.status === "expired" || (Date.parse(quote.expiresAt) <= now.getTime() && quote.status !== "accepted"))
     throw err(RuleError, "QUOTE_EXPIRED", "An expired quote cannot be confirmed completed", 422);
-  if (quote.status !== "accepted")
-    throw err(RuleError, "QUOTE_NOT_ACCEPTED", "Only an accepted quote booking can be confirmed completed", 422);
+  if (quote.status !== "accepted" || ensureQuoteBookingLifecycle(quote, now).state !== "confirmed")
+    throw err(RuleError, "QUOTE_NOT_ACCEPTED",
+      "Only a confirmed (not cancelled/no-show/disputed) quote booking can be confirmed completed", 422);
   if (!cityStatus(env, quote.cityId).bookable)
     throw err(RuleError, "BOOKING_NOT_OPEN", "Booking is not open yet for this city", 403);
   if (body.serviceCompleted !== true)
@@ -542,8 +610,9 @@ export function completeBooking(store, body = {}, actor, env, RuleError, now = n
   }
   if (quote.status === "expired" || Date.parse(quote.expiresAt) <= now.getTime() && quote.status !== "accepted")
     throw err(RuleError, "QUOTE_EXPIRED", "An expired quote cannot become a completed booking", 422);
-  if (quote.status !== "accepted")
-    throw err(RuleError, "QUOTE_NOT_ACCEPTED", "Only an accepted quote booking can be completed", 422);
+  if (quote.status !== "accepted" || ensureQuoteBookingLifecycle(quote, now).state !== "confirmed")
+    throw err(RuleError, "QUOTE_NOT_ACCEPTED",
+      "Only a confirmed (not cancelled/no-show/disputed) quote booking can be completed", 422);
   if (!cityStatus(env, quote.cityId).bookable)
     throw err(RuleError, "BOOKING_NOT_OPEN", "Booking is not open yet for this city", 403);
   if (body.serviceCompleted !== true)
@@ -562,7 +631,13 @@ export function completeBooking(store, body = {}, actor, env, RuleError, now = n
     receiptRef: evidence.receiptRef, completionReceiptRef: evidence.receiptRef,
     receiptArtefactId: evidence.receiptArtefactId, receiptSha256: evidence.receiptSha256,
     completionConfirmedBy: evidence.confirmedBy, completionConfirmedAt: evidence.confirmedAt,
+    lifecycleState: "completed",
+    lifecycleVersion: (quote.bookingLifecycle?.version || 1) + 1,
     source: "accepted_quote_lifecycle" };
+  transitionQuoteBooking(quote, "completed",
+    { reason: "service_completed", actorId: actor?.id || null, now });
+  booking.lifecycleVersion = quote.bookingLifecycle.version;
+  booking.lifecycleHistory = quote.bookingLifecycle.history.map((h) => ({ ...h }));
   store.completedBookings.push(booking);
   evidence.consumedByBookingId = booking.id;
   quote.status = "completed"; quote.completedAt = booking.completedAt; quote.bookingId = booking.id;
@@ -688,7 +763,7 @@ function findAuthoritativeBooking(store, bookingRef) {
       receiptRef: clean(b.receiptRef || b.completionReceiptRef, 100) || null,
       receiptArtefactId: clean(b.receiptArtefactId, 120) || null,
       receiptSha256: clean(b.receiptSha256, 80) || null,
-      demo: !!b.demo };
+      lifecycleState: clean(b.lifecycleState, 40) || null, demo: !!b.demo };
   }
   for (const pool of store.pools?.values?.() || []) {
     if (pool.id === bookingRef) return { id: pool.id, status: clean(pool.status, 40).toLowerCase(),
@@ -705,7 +780,8 @@ function findAuthoritativeBooking(store, bookingRef) {
         artistVendorId: clean(b.artistVendorId || pool.assignment?.artist?.id, 80) || null,
         completedAt: b.completedAt || pool.completedAt || null,
         cityId: pool.cityId ? cityIdOf(pool.cityId) : null,
-        guests: Number.isInteger(b.count) ? b.count : null, demo: !!b.demo };
+        guests: Number.isInteger(b.count) ? b.count : null,
+        lifecycleState: clean(b.lifecycleState, 40) || null, demo: !!b.demo };
     }
   }
   return null;
@@ -734,13 +810,17 @@ export function recordCommission(store, body = {}, env, RuleError, now = new Dat
   const booking = findAuthoritativeBooking(store, bookingRef);
   if (!booking)
     throw err(RuleError, "BOOKING_NOT_FOUND", "No authoritative booking record exists for this bookingRef; commission cannot be recorded for an invented reference", 404);
-  if (booking.demo || booking.status !== "completed")
+  if (booking.demo || booking.status !== "completed" ||
+      (booking.lifecycleState && booking.lifecycleState !== "completed"))
     throw err(RuleError, "BOOKING_NOT_COMPLETED", "Commission needs a completed, non-demo booking", 422);
   if (!booking.quoteId)
     throw err(RuleError, "BOOKING_QUOTE_MISSING", "Completed booking has no linked quote snapshot", 422);
   if (requestedQuoteId && requestedQuoteId !== booking.quoteId)
     throw err(RuleError, "QUOTE_BOOKING_MISMATCH", "Quote does not match the completed booking", 422);
   const quote = store.quotes.find((q) => q.id === booking.quoteId);
+  if (quote?.bookingLifecycle &&
+      ["cancelled", "no_show", "disputed"].includes(quote.bookingLifecycle.state))
+    throw err(RuleError, "BOOKING_NOT_COMPLETED", "Commission needs a completed, non-demo booking", 422);
   if (!quote || !["accepted", "completed"].includes(quote.status))
     throw err(RuleError, "QUOTE_NOT_ACCEPTED", "Commission needs the booking's accepted quote snapshot", 422);
   // Commission re-verifies the server completion evidence: a completed

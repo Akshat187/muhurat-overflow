@@ -106,7 +106,7 @@ test("manual UPI disabled without owner UPI ID; status labelled not gateway", ()
   const admin = registerAdmin(api);
   assert.equal(providerStatus({}).manualUpi.configured, false);
   const r = api.handle("POST", "/api/payments/manual-upi/submit",
-    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, utr: "UTR123456789" },
+    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, amountPaise: 1500 * 100, utr: "UTR123456789" },
     { authorization: `Bearer ${admin.token}` });
   assert.equal(r.status, 503);
   assert.equal(r.body.error, "MANUAL_UPI_DISABLED");
@@ -118,20 +118,20 @@ test("manual UPI proof: exact amount, duplicate UTR blocked, admin verify create
   const admin = registerAdmin(api);
   const auth = { authorization: `Bearer ${admin.token}` };
   const wrong = api.handle("POST", "/api/payments/manual-upi/submit",
-    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1400, utr: "UTR123456789" }, auth);
+    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1400, amountPaise: 1400 * 100, utr: "UTR123456789" }, auth);
   assert.equal(wrong.body.error, "AMOUNT_MISMATCH");
   const badProof = api.handle("POST", "/api/payments/manual-upi/submit",
-    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, utr: "UTR123456789", proofLink: "http://x" }, auth);
+    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, amountPaise: 1500 * 100, utr: "UTR123456789", proofLink: "http://x" }, auth);
   assert.equal(badProof.body.error, "BAD_PROOF_LINK");
   const sub = api.handle("POST", "/api/payments/manual-upi/submit",
-    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, utr: "utr-1234 56789",
+    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, amountPaise: 1500 * 100, utr: "utr-1234 56789",
       proofLink: "https://example.com/proof" }, auth);
   assert.equal(sub.status, 201);
   assert.equal(sub.body.payment.status, "manual_upi_pending_verification");
   assert.equal(sub.body.payment.provider, "manual_upi");
   assert.match(sub.body.payment.message, /not a payment gateway/);
   const dup = api.handle("POST", "/api/payments/manual-upi/submit",
-    { poolId: pool.id, vendorId: "demo-salon-b", amount: 1500, utr: "UTR123456789" }, auth);
+    { poolId: pool.id, vendorId: "demo-salon-b", amount: 1500, amountPaise: 1500 * 100, utr: "UTR123456789" }, auth);
   assert.equal(dup.status, 409);
   assert.equal(dup.body.error, "DUPLICATE_UTR");
   // Non-admin cannot review.
@@ -159,13 +159,13 @@ test("manual UPI reject allows corrected resubmission, no payout", () => {
   const admin = registerAdmin(api);
   const auth = { authorization: `Bearer ${admin.token}` };
   const sub = api.handle("POST", "/api/payments/manual-upi/submit",
-    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, utr: "WRONGUTR123" }, auth).body.payment;
+    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, amountPaise: 1500 * 100, utr: "WRONGUTR123" }, auth).body.payment;
   const rejected = api.handle("POST", "/api/payments/manual-upi/review",
     { paymentId: sub.id, decision: "reject", note: "UTR not found" }, auth);
   assert.equal(rejected.body.payment.status, "manual_upi_rejected");
   assert.equal(api.store.payouts.length, 0);
   const again = api.handle("POST", "/api/payments/manual-upi/submit",
-    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, utr: "RIGHTUTR456" }, auth);
+    { poolId: pool.id, vendorId: "demo-salon-a", amount: 1500, amountPaise: 1500 * 100, utr: "RIGHTUTR456" }, auth);
   assert.equal(again.status, 201);
   assert.equal(again.body.payment.id, sub.id);
   assert.equal(again.body.payment.status, "manual_upi_pending_verification");

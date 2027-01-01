@@ -66,11 +66,11 @@ test("manual UPI: exact amount, POOL reference, seat reserved, no fake QR", () =
   const reference = manualUpiReference(poolId, "demo-salon-a");
   assert.equal(reference, `POOL-${DEMO_DATE}-SECTOR-12-PARTY-MAKEUP-DEMO-SALON-A`);
   assert.throws(() => submitManualUpiProof(api.store, null,
-    { poolId, vendorId: "demo-salon-a", amount: 1500, paymentReference: "POOL-WRONG",
+    { poolId, vendorId: "demo-salon-a", amount: 1500, amountPaise: 1500 * 100, paymentReference: "POOL-WRONG",
       utr: "UTR12345678" }, { MANUAL_UPI_ID: "owner@okhdfcbank" }),
     (e) => e.code === "BAD_PAYMENT_REFERENCE");
   const payment = submitManualUpiProof(api.store, null,
-    { poolId, vendorId: "demo-salon-a", amount: 1500, paymentReference: reference,
+    { poolId, vendorId: "demo-salon-a", amount: 1500, amountPaise: 1500 * 100, paymentReference: reference,
       utr: "UTR12345678" }, { MANUAL_UPI_ID: "owner@okhdfcbank" },
     new Date("2026-12-20T00:00:00Z"));
   assert.equal(payment.paymentReference, reference);
@@ -81,9 +81,9 @@ test("manual UPI: exact amount, POOL reference, seat reserved, no fake QR", () =
   assert.match(payment.message, /refund-pending/);
   assert.equal(providerStatus({}).manualUpi.qrAvailable, false);
   assert.match(providerStatus({}).manualUpi.qrLabel, /No QR is shown/);
-  assert.equal(manualUpiPaymentLink({ upiId: null, amount: 1500, reference }), null);
+  assert.equal(manualUpiPaymentLink({ upiId: null, amount: 1500, amountPaise: 1500 * 100, reference }), null);
   assert.match(manualUpiPaymentLink({ upiId: "owner@okhdfcbank", payeeName: "Pilot",
-    amount: 1500, reference }), /^upi:\/\/pay\?.*am=1500\.00/);
+    amount: 1500, amountPaise: 1500 * 100, reference }), /^upi:\/\/pay\?.*am=1500\.00/);
 });
 
 test("manual UPI cut-off: pending seat released, pool unfilled, refund pending", () => {
@@ -94,7 +94,7 @@ test("manual UPI cut-off: pending seat released, pool unfilled, refund pending",
     pricePer: 5000, customerConsent: true });
   api.handle("POST", "/api/accept", { poolId, artistId: "priya" });
   const payment = submitManualUpiProof(api.store, null,
-    { poolId, vendorId: "demo-salon-a", amount: 1500, utr: "UTR87654321" },
+    { poolId, vendorId: "demo-salon-a", amount: 1500, amountPaise: 1500 * 100, utr: "UTR87654321" },
     { MANUAL_UPI_ID: "owner@okhdfcbank" }, new Date("2026-12-20T00:00:00Z"));
   const jobs = runScheduledJobs(api.store, new Date(cutoff.getTime()+1000));
   assert.deepEqual(jobs.map((j) => j.type), ["manual_upi_verification_expired"]);
@@ -243,7 +243,7 @@ test("entity round-trip keeps consent, UPI reference/seat, notices and invite ex
     pricePer: 5000, customerConsent: true });
   api.handle("POST", "/api/accept", { poolId, artistId: "priya" });
   submitManualUpiProof(api.store, null,
-    { poolId, vendorId: "demo-salon-a", amount: 1500, utr: "UTR11112222" },
+    { poolId, vendorId: "demo-salon-a", amount: 1500, amountPaise: 1500 * 100, utr: "UTR11112222" },
     { MANUAL_UPI_ID: "owner@okhdfcbank" }, new Date("2026-12-20T00:00:00Z"));
   const pool = api.store.pools.get(poolId);
   pool.notices.push({ id: "n1", type: "test", channel: "in_app", message: "Notice",

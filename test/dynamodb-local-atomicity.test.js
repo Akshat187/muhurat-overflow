@@ -111,17 +111,43 @@ function seededState({ expired = false } = {}) {
   respondAssignment(api.store, poolId, "neha", true);
   const pool = api.store.pools.get(poolId);
   assert.equal(pool.status, "confirmed");
+  // Real artist fixture with consented payout UPI: explicit-env manual UPI
+  // is artist-direct and must resolve this artist, never a platform UPI.
+  let artistUser = api.handle("POST", "/api/auth/register", {
+    role: "artist", name: "Neha Artist", email: "ddb-local-artist@test.in", phone: "9811111142",
+    area: "Sector 12", password: "password1234", shopName: "Neha Artist",
+    proofLink: "https://instagram.com/nehaartist", listingConsent: true, dayRate: 4800,
+  });
+  assert.equal(artistUser.status, 201, JSON.stringify(artistUser.body));
+  artistUser = artistUser.body;
+  assert.ok(artistUser.token);
+  const artistVendor = api.store.vendors.get(artistUser.user.vendorId);
+  Object.assign(artistVendor, { demo: false, status: "approved",
+    payoutUpiId: "nehaartist@okbank", payoutPayeeName: "Neha Artist",
+    payoutUpiConsentAt: submitAt.toISOString(), payoutUpiUpdatedAt: submitAt.toISOString() });
+  pool.assignment.artist = { ...pool.assignment.artist, id: artistUser.user.id,
+    vendorId: artistVendor.id, name: "Neha Artist" };
+  // The real artist above replaces demo "neha" in this fixture. Record the
+  // demo alias as already rejected, otherwise cancelling the real Neha
+  // re-invites demo "neha" as her own backup: the pool then stays assigned
+  // with the proof still pending instead of going unfilled/refund_pending,
+  // which made the artist-cancel race outcome depend on who saved first.
+  pool.assignment.rejectedBy = [...new Set([...(pool.assignment.rejectedBy || []), "neha"])];
   const share = pool.assignment.split.find((x) => x.vendorId === "demo-salon-a");
+  // PR14 seeded proof exercises the legacy pilot admin-verify/payout path;
+  // the artist-direct explicit-env path is covered separately below.
   const payment = submitManualUpiProof(api.store, admin, {
-    poolId, vendorId: "demo-salon-a", amount: share.feeShare, utr: "DDBLOCALUTR12345",
-  }, env, submitAt);
+    poolId, vendorId: "demo-salon-a", amount: share.feeShare, amountPaise: share.feeShare * 100, utr: "DDBLOCALUTR12345",
+  }, { MANUAL_UPI_ID: env.MANUAL_UPI_ID, MANUAL_UPI_PAYEE_NAME: env.MANUAL_UPI_PAYEE_NAME }, submitAt);
   if (expired) payment.verificationDeadlineAt = new Date(Date.now() - 3600e3).toISOString();
   const adminUser = api.handle("POST", "/api/auth/register", {
     role: "admin", name: "Admin", email: "ddb-local-admin@test.in", phone: "9811111141",
     area: "Madhapur", password: "password1234", bootstrapSecret: "ddb-test-bootstrap",
   }).body;
   assert.ok(adminUser.token);
-  return { api, pool, payment, auth: { authorization: `Bearer ${adminUser.token}` } };
+  return { api, pool, payment, auth: { authorization: `Bearer ${adminUser.token}` },
+    artistAuth: { authorization: `Bearer ${artistUser.token}` },
+    artistId: artistUser.user.id, artistVendorId: artistVendor.id };
 }
 
 const review = (handler, paymentId, auth, decision = "verify") => handler({
@@ -338,21 +364,36 @@ test("dynamodb-local: scheduler expiry vs approval race expires once, no payout"
 
 test("dynamodb-local: pool/share modification (artist cancel) vs stale approval", { skip }, async (t) => {
   const tableName = await makeTable(t);
-  const { api, pool, payment, auth } = seededState();
+  const { api, pool, payment, auth, artistId } = seededState();
   await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
   const [h1, h2] = twoHandlers(tableName);
   const [approval, cancel] = await Promise.all([
     review(h1, payment.id, auth, "verify"),
     call(h2, "/api/assignments/artist-cancel",
-      { poolId: pool.id, artistId: "neha", reason: "race_test" }, auth),
+      { poolId: pool.id, artistId, reason: "race_test" }, auth),
   ]);
   assert.equal(cancel.status, 200, JSON.stringify(cancel.body));
   const state = await loadState(tableName);
   const saved = state.payments.find((p) => p.id === payment.id);
   const savedPool = poolOf(state, pool.id);
   const payouts = state.payouts.filter((x) => x.paymentId === payment.id);
-  assert.notEqual(savedPool.status, "confirmed", "artist cancel always lands");
   assert.ok(Array.isArray(savedPool.ledger));
+  // Deterministic invariant, whichever handler wins the conditional save:
+  // Priya already rejected and Neha (real artist, demo alias recorded in
+  // seededState) is the cancelling artist, so no backup remains. The pool
+  // must end unfilled and the payment refund_pending exactly once — never
+  // left manual_upi_pending_verification against a dead pool, and never
+  // paid out to the withdrawn artist.
+  assert.equal(savedPool.status, "unfilled", "artist cancel always lands, no backup left");
+  assert.equal(saved.status, "refund_pending",
+    "unfilled pool closes the payment refund-pending in both race orders");
+  assert.equal(saved.seatStatus, "released_refund_pending");
+  const refunds = state.refunds.filter((x) => x.paymentId === payment.id);
+  assert.equal(refunds.length, 1, "exactly one refund record");
+  assert.equal(refunds[0].status, "refund_pending");
+  assert.equal(refunds[0].amount, payment.amount);
+  assert.ok(payouts.every((x) => x.status !== "pending_manual_payout" &&
+    x.status !== "paid_manual"), "no payable payout survives the cancel");
   if (approval.status === 200) {
     // Approval won the conditional save first; the retried cancel must then
     // block that payout instead of leaving it payable to the withdrawn artist.
@@ -360,23 +401,12 @@ test("dynamodb-local: pool/share modification (artist cancel) vs stale approval"
     assert.equal(payouts[0].amount, payment.amount);
     assert.equal(payouts[0].status, "cancelled_artist_withdrew");
     assert.equal(state.metrics.manualUpiVerified, 1);
-    if (savedPool.status === "unfilled") {
-      // No backup left: verified payment becomes refund-pending, exactly once.
-      assert.equal(saved.status, "refund_pending");
-      assert.equal(state.refunds.filter((x) => x.paymentId === payment.id).length, 1);
-    } else {
-      assert.equal(saved.status, "paid_manual_upi");
-      assert.equal(state.refunds.filter((x) => x.paymentId === payment.id).length, 0);
-    }
   } else {
     // Cancel won first; the retried approval re-reads the modified pool and
     // must refuse instead of approving against the stale confirmed share.
     assert.equal(approval.status, 409);
     assert.ok(["NOT_PENDING", "POOL_NOT_CONFIRMED", "SHARE_MISMATCH"].includes(approval.body.error),
       approval.body.error);
-    assert.equal(saved.status, "refund_pending",
-      "unfilled pool closes the pending proof refund-pending");
-    assert.equal(state.refunds.filter((x) => x.paymentId === payment.id).length, 1);
     assert.equal(payouts.length, 0);
     assert.equal(state.metrics.manualUpiVerified, 0);
   }
@@ -625,4 +655,105 @@ test("dynamodb-local PR30: concurrent Lambda founding assign last slot, 11th rej
     [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   assert.equal(new Set(state.foundingEntitlements.map((x) => x.artistVendorId)).size, 10);
   assert.ok(!state.foundingEntitlements.some((x) => x.artistVendorId === vids[10]));
+});
+
+test("dynamodb-local PR12: concurrent artist-direct confirm once, no payout", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const { api, pool, artistAuth, artistVendorId } = seededState();
+  const share = pool.assignment.split.find((x) => x.vendorId === "demo-salon-b");
+  const payment = submitManualUpiProof(api.store, admin, {
+    poolId: pool.id, vendorId: "demo-salon-b", amount: share.feeShare,
+    amountPaise: share.feeShare * 100, utr: "DDBARTISTUTR123",
+  }, env, submitAt);
+  assert.equal(payment.recipientType, "artist_direct");
+  assert.equal(payment.payeeUpiId, "nehaartist@okbank");
+  assert.equal(payment.artistVendorId, artistVendorId);
+  await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+  const [h1, h2] = twoHandlers(tableName);
+  const body = { paymentId: payment.id, utr: "DDBARTISTUTR123",
+    amountPaise: share.feeShare * 100 };
+  const results = await Promise.all([
+    call(h1, "/api/payments/manual-upi/artist-confirm", body, artistAuth),
+    call(h2, "/api/payments/manual-upi/artist-confirm", body, artistAuth),
+  ]);
+  assert.deepEqual(results.map((r) => r.status), [200, 200],
+    JSON.stringify(results.map((r) => r.body)));
+  const state = await loadState(tableName);
+  assert.equal(state.payments.find((x) => x.id === payment.id).status, "paid_manual_upi");
+  assert.equal(state.payouts.filter((x) => x.paymentId === payment.id).length, 0);
+  assert.equal(state.audit.filter((a) => a.action === "manual_upi_artist_receipt_confirmed").length, 1);
+});
+
+test("dynamodb-local PR10: concurrent Lambda last-seats join reaches 6/6 exactly once", { skip }, async (t) => {
+  const tableName = await makeTable(t);
+  const poolEnv = { ...env, MUHURAT_ENV: "staging", FEATURE_REAL_BOOKING: "1",
+    FEATURE_CITY_BOOKING: "1", FEATURE_REAL_POOLING: "1" };
+  const api = createApi({ env: poolEnv });
+  const poolId = `${DEMO_DATE}|sector 12|party-makeup`;
+  // Seeded pool is 4/6. Two authenticated real salon owners race for the
+  // last 2 seats (3-flag gate ON); conditional snapshot write + replay
+  // must admit exactly one, trigger exactly once, never exceed 6/6.
+  const salons = [1, 2].map((i) => {
+    const r = api.handle("POST", "/api/auth/register", {
+      role: "salon", name: `Race Salon ${i}`, email: `race-salon${i}@test.in`,
+      phone: `981111115${i}`, area: "Sector 12", password: "password1234",
+      shopName: `Race Salon ${i}`, proofLink: `https://instagram.com/racesalon${i}`,
+      listingConsent: true,
+    });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    api.store.vendors.get(r.body.user.vendorId).status = "approved";
+    return r.body;
+  });
+  // A real salon joining makes this a real (mixed) pool: demo artists are
+  // no longer eligible, so seed a real approved artist with declared
+  // capacity + availability, else the 6/6 trigger correctly marks the
+  // pool unfilled and every booking lifecycle becomes cancelled.
+  const artist = api.handle("POST", "/api/auth/register", {
+    role: "artist", name: "Race Artist", email: "race-artist@test.in",
+    phone: "9811111159", area: "Sector 12", password: "password1234",
+    shopName: "Race Artist", proofLink: "https://instagram.com/raceartist",
+    listingConsent: true, dayRate: 4800,
+  });
+  assert.equal(artist.status, 201, JSON.stringify(artist.body));
+  Object.assign(api.store.vendors.get(artist.body.user.vendorId), { status: "approved",
+    artistProfile: { maxGuestsPerDay: 6, guestsPerHour: 2, guestMinutes: 30,
+      bridalMinutes: 180, workingHoursPerDay: 12, teamSize: 1 } });
+  api.store.availability[artist.body.user.id] =
+    { [DEMO_DATE]: ["10:00", "13:00", "16:00"] };
+  await dynamoPersistence(tableName, null, "production", injected).save(api.snapshot(), null);
+  const handlers = [1, 2].map(() => createHandler({
+    persistence: dynamoPersistence(tableName, null, "production", injected),
+    invokeBedrock: null, env: poolEnv,
+  }));
+  const joinBody = (salon, key) => ({
+    vendorId: salon.user.vendorId, date: DEMO_DATE, area: "Sector 12",
+    category: "party-makeup", slot: "16:00", count: 2, pricePer: 5000,
+    customerConsent: true, idempotencyKey: key,
+  });
+  // Unauthenticated join for a real salon is refused before the race.
+  const anon = await call(handlers[0], "/api/bookings", joinBody(salons[0], "race-anon"), {});
+  assert.ok([401, 403].includes(anon.status), JSON.stringify(anon.body));
+  const results = await Promise.all([
+    call(handlers[0], "/api/bookings", joinBody(salons[0], "race-seat-1"),
+      { authorization: `Bearer ${salons[0].token}` }),
+    call(handlers[1], "/api/bookings", joinBody(salons[1], "race-seat-2"),
+      { authorization: `Bearer ${salons[1].token}` }),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 422],
+    JSON.stringify(results.map((r) => r.body)));
+  const loser = results.find((r) => r.status === 422);
+  assert.ok(["POOL_CLOSED", "OVER_THRESHOLD", "SLOT_FULL", "POOL_SALON_LIMIT"].includes(loser.body.error), loser.body.error);
+  const state = await loadState(tableName);
+  const pool = new Map(state.pools).get(poolId);
+  assert.equal(pool.bookings.reduce((n, b) => n + b.count, 0), 6);
+  assert.equal(pool.triggerCount, 1);
+  assert.ok(Number.isInteger(pool.version) && pool.version >= 3);
+  assert.equal(pool.bookings.filter((b) => salons.some((x) => x.user.vendorId === b.vendorId)).length, 1);
+  // Lifecycle stamps survive the DynamoDB snapshot round-trip: invited
+  // (not yet accepted) pool keeps every booking held, with history.
+  assert.equal(pool.status, "assigned");
+  assert.equal(pool.assignment.artist.id, artist.body.user.id);
+  assert.ok(pool.bookings.every((b) => b.lifecycleState === "held" &&
+    Number.isInteger(b.lifecycleVersion) && Array.isArray(b.lifecycleHistory) &&
+    b.lifecycleHistory.length >= 1), JSON.stringify(pool.bookings.map((b) => b.lifecycleState)));
 });
