@@ -206,12 +206,14 @@ test("PR34 per-sample production amounts: every sample amount labelled, bare 500
   assert.deepEqual(segmentOffences(["<div>Salon A ₹5,000 each · demo</div>"]), []);
   assert.equal(segmentOffences(segments.map((s, i) =>
     i === 0 ? s.replace(/demo/i, "") : s)).length, 1);
-  // Component-level scan: EVERY div/li/p/tr/button carrying an amount must
-  // carry its own demo/sample/example label inside that same component.
-  // A label in a neighbouring heading/sibling/ancestor chunk does NOT count
-  // (that was the bypass: "<h2>Demo</h2><div>₹5,000 per guest</div>" passed
-  // the sentence-chunk check). Exact budget-filter chips are the only
-  // unlabelled amounts allowed (filter thresholds, not prices).
+  // Component-level scan: EVERY div/li/p/tr/button/span/heading carrying an
+  // amount must carry its own demo/sample/example label inside that same
+  // component. A label in a neighbouring heading/sibling/ancestor chunk
+  // does NOT count (that was the bypass: "<h2>Demo</h2><div>₹5,000 per
+  // guest</div>" passed the sentence-chunk check, and an amount moved into
+  // a <span> or heading inside a labelled <div> escaped the div-only scan).
+  // Exact budget-filter chips are the only unlabelled amounts allowed
+  // (filter thresholds, not prices).
   const AMOUNT = /(?:₹\s*[\d,]+|\b\d[\d,]*\s*(?:per\s+(?:guest|booking|person|client|salon)|each)\b)/i;
   const componentOffences = (src) => {
     const offences = [], stack = [];
@@ -219,6 +221,9 @@ test("PR34 per-sample production amounts: every sample amount labelled, bare 500
     for (const tok of src.split(/(<[^>]+>)/)) {
       const tag = tok.match(/^<\s*(\/?)\s*([a-z][a-z0-9-]*)([^>]*)>$/i);
       if (!tag) { for (const el of stack) el.text += tok; continue; }
+      // Tag boundary is a word boundary: "<b>₹1,500</b><small>demo</small>"
+      // must read "₹1,500 demo", not "₹1,500demo" (label would vanish).
+      for (const el of stack) el.text += " ";
       const [, closing, name, attrs] = tag;
       const tagName = name.toLowerCase();
       if (VOID.has(tagName) || /\/\s*$/.test(attrs)) continue;
@@ -226,7 +231,8 @@ test("PR34 per-sample production amounts: every sample amount labelled, bare 500
       const idx = stack.map((e) => e.tagName).lastIndexOf(tagName);
       if (idx < 0) continue;
       const [el] = stack.splice(idx, 1);
-      if (!["div", "li", "p", "tr", "button"].includes(el.tagName)) continue;
+      if (!["div", "li", "p", "tr", "button", "span",
+        "h1", "h2", "h3", "h4", "h5", "h6"].includes(el.tagName)) continue;
       if (!AMOUNT.test(el.text) || LABEL.test(el.text)) continue;
       if (el.attrs.includes('id="budgetChips"')) continue;
       if (el.tagName === "button" && /data-budget="(?:10000|15000|25000|40000)"/.test(el.attrs)) continue;
@@ -247,6 +253,26 @@ test("PR34 per-sample production amounts: every sample amount labelled, bare 500
     "<div>₹5,000 per guest · demo example</div>"), []);
   assert.deepEqual(componentOffences(
     "<p>Example: 5000 per guest — enter your actual price</p>"), []);
+  // Span/heading bypass regressions: an amount in a <span> or heading is a
+  // component too — a label in a sibling heading or ancestor <div> does
+  // not cover it; the label must be inside that span/heading itself.
+  assert.equal(componentOffences("<span>₹5,000 per guest</span>").length, 1);
+  assert.equal(componentOffences("<span>5000 per guest</span>").length, 1);
+  for (const h of ["h1", "h2", "h3", "h4", "h5", "h6"])
+    assert.equal(componentOffences(`<${h}>₹5,000 per guest</${h}>`).length, 1,
+      `heading ${h} amount escaped component scan`);
+  assert.equal(componentOffences(
+    "<div><h2>Demo</h2><span>₹5,000 per guest</span></div>").length, 1);
+  assert.equal(componentOffences(
+    "<div>Demo example<h2>₹5,000 per guest</h2></div>").length, 1);
+  assert.equal(componentOffences(
+    "<div><span>demo</span><span>₹5,000 per guest</span></div>").length, 1);
+  assert.deepEqual(componentOffences(
+    "<span>₹5,000 per guest · demo example</span>"), []);
+  assert.deepEqual(componentOffences(
+    "<h2>Demo example: ₹5,000 per guest</h2>"), []);
+  assert.deepEqual(componentOffences(
+    "<div><h2>Demo</h2><span>₹5,000 per guest · demo</span></div>"), []);
   // Bare "5000 each" is allowed only as a labelled example on the same line.
   const bareOffences = (src) => src.split("\n").filter((line) =>
     /\b5000\s+each\b/.test(line) && !/example|उदाहरण/i.test(line));
