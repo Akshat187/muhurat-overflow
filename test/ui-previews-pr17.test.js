@@ -151,7 +151,7 @@ test("PR17 previews: production public/ tree deliberate, no preview leakage", ()
   }
   // Production UI source pinned: any further public/ change must update hashes deliberately.
   const pinned = {
-    "public/index.html": "27a4a79976dd1deaa2a00646aeb497fb74954dc8aa2ece9d376b018b6ca84581",
+    "public/index.html": "08415537c4604be32cae539294be7299c106b9d850e8ca379219e2b85b0a5d41",
     "public/production-ui.css": "08885827433db385048ca10be2e3ccf9522972c4c96344899adbf71d7bffc0c1",
     "public/production-ui.js": "f2d3cc68d5226cd89351e77a4214825b4877001039c47175be499f81459d39e8",
     "public/style.css": "1ae4a26369ccd0b0088c5a952e06b12cab40fb26e44bfbf12100b52de39bfe1b",
