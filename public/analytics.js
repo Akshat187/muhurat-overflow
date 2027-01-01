@@ -3,7 +3,9 @@
    Nothing is sent unless BOTH are true: the visitor granted analytics
    consent via MuhuratAnalytics.setConsent(true), and a first-party
    endpoint is configured in window.MUHURAT_ANALYTICS_ENDPOINT.
-   Do Not Track always wins. Events are allowlisted and properties are
+   Events tracked before consent are dropped, never queued or flushed
+   after consent is granted later. Do Not Track always wins. Events are
+   allowlisted and properties are
    sanitised: only coarse funnel fields survive, never names, phone,
    email, free text, ids or amounts. */
 (function () {
@@ -11,7 +13,6 @@
   var EVENTS = ["page_view", "city_check", "enquiry_submit", "waitlist_submit", "artist_apply_click", "salon_apply_click"];
   var ALLOWED_KEYS = ["city", "category", "status", "source"];
   var consent = false;
-  var queue = [];
 
   function dnt() {
     return navigator.doNotTrack === "1" || window.doNotTrack === "1";
@@ -43,18 +44,15 @@
   window.MuhuratAnalytics = {
     setConsent: function (granted) {
       consent = granted === true && !dnt();
-      if (consent) { queue.splice(0).forEach(send); }
-      else queue.length = 0;
       return consent;
     },
     track: function (name, props) {
-      if (EVENTS.indexOf(name) === -1 || dnt()) return false;
-      var event = { event: name, props: sanitise(props) };
-      if (consent && endpoint()) return send(event);
-      if (queue.length < 20) queue.push(event);
-      return false;
+      // Pre-consent (or no endpoint / DNT): drop the event. It is never
+      // buffered, so granting consent later cannot flush earlier activity.
+      if (EVENTS.indexOf(name) === -1 || dnt() || !consent || !endpoint()) return false;
+      return send({ event: name, props: sanitise(props) });
     },
-    _queueLength: function () { return queue.length; },
+    _queueLength: function () { return 0; },
     _sanitise: sanitise
   };
 })();

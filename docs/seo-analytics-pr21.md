@@ -31,6 +31,8 @@ prices and launch gates pass.
 - `public/analytics.js` sends nothing unless the visitor granted
   analytics consent (`MuhuratAnalytics.setConsent(true)`) **and** a
   first-party HTTPS endpoint is configured. Do Not Track always wins.
+  Events tracked before consent are dropped, never queued or flushed
+  when consent is granted later.
 - No cookies, no localStorage, no fingerprinting, no third-party script.
 - Allowlisted events only: `page_view`, `city_check`, `enquiry_submit`,
   `waitlist_submit`, `artist_apply_click`, `salon_apply_click`.

@@ -59,17 +59,40 @@ function loadAnalytics(extra = {}) {
   return { api: sandbox.window.MuhuratAnalytics, sent, sandbox };
 }
 
-test("PR21 analytics: nothing sent without consent + endpoint; PII stripped", () => {
+test("PR21 analytics: pre-consent events dropped, never flushed; PII stripped", () => {
   const { api, sent, sandbox } = loadAnalytics();
-  assert.equal(api.track("city_check", { city: "Pune", phone: "9999999999", name: "X" }), false);
-  assert.equal(sent.length, 0);
   sandbox.window.MUHURAT_ANALYTICS_ENDPOINT = "https://muhurat.amplify.app/api/analytics";
-  api.setConsent(true); // flushes queue
+  // Before consent: dropped, not queued.
+  assert.equal(api.track("city_check", { city: "Pune", phone: "9999999999", name: "X" }), false);
+  assert.equal(api.track("enquiry_submit", { city: "Pune" }), false);
+  assert.equal(api.track("waitlist_submit", { city: "Pune" }), false);
+  assert.equal(sent.length, 0);
+  assert.equal(api._queueLength(), 0);
+  // Granting consent later must NOT flush the pre-consent events.
+  api.setConsent(true);
+  assert.equal(sent.length, 0);
+  assert.equal(api._queueLength(), 0);
+  // Only events tracked after consent are sent.
+  assert.equal(api.track("city_check", { city: "Pune", phone: "9999999999", name: "X" }), true);
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0].body, { event: "city_check", props: { city: "pune" } });
   assert.equal(api.track("not_a_real_event", {}), false);
   assert.equal(api.track("enquiry_submit", { city: "Hyderabad", email: "a@b.c", amount: 5000 }), true);
-  assert.deepEqual(sent[1].body.props, { city: "hyderabad" });
+  assert.deepEqual(sent[1].body, { event: "enquiry_submit", props: { city: "hyderabad" } });
+  assert.equal(api.track("waitlist_submit", { city: "Pune", phone: "9999999999" }), true);
+  assert.deepEqual(sent[2].body, { event: "waitlist_submit", props: { city: "pune" } });
+  // Revoking consent drops again immediately.
+  api.setConsent(false);
+  assert.equal(api.track("page_view", {}), false);
+  assert.equal(sent.length, 3);
+});
+
+test("PR21 analytics: enquiry/waitlist submit use their own event names", () => {
+  const ui = read("public/production-ui.js");
+  // City check keeps city_check; the enquiry/waitlist form must not reuse it.
+  assert.equal((ui.match(/track\("city_check"/g) || []).length, 1);
+  assert.match(ui, /track\(kind === "waitlist" \? "waitlist_submit" : "enquiry_submit"/);
+  assert.match(ui, /city: body\.city/);
 });
 
 test("PR21 analytics: Do Not Track wins over consent", () => {

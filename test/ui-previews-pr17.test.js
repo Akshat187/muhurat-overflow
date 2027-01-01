@@ -154,8 +154,8 @@ test("PR17 previews: production public/ tree deliberate, no preview leakage", ()
   const pinned = {
     "public/index.html": "5fb5267489ed0470f249803913589036283cfea3b73f45fd4ac558fc2f9d68f8",
     "public/production-ui.css": "08885827433db385048ca10be2e3ccf9522972c4c96344899adbf71d7bffc0c1",
-    "public/production-ui.js": "79065fe7c2cfc3a53e302ad99064acc2f33c625e4942f7e7facb1aec6c34a958",
-    "public/analytics.js": "2a7a0201e48855a1990fce2869106793c133b9b3bf64aa619c88897557118cde",
+    "public/production-ui.js": "340cbb8088ea4b2343df00eb695749df22f6a5d2fc6c97b65c8badaef1c2f0e0",
+    "public/analytics.js": "d331b03463224a667e7d8a0ede11ff58fd6268148c61f616b7d3b36ae9978986",
     "public/style.css": "1ae4a26369ccd0b0088c5a952e06b12cab40fb26e44bfbf12100b52de39bfe1b",
     "public/redesign.css": "3e615f745aeda331fe6979373e233de9bea4944948d1b981d3a04be150f496b9",
     "public/app.js": "5530f3b530f8cdafac4e8ccf06f5d2907a2e7a13c7202b166ab1cc99f8f75aad",

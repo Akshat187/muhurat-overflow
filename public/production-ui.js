@@ -80,7 +80,7 @@
       setStatus(status, "Sending…", "");
       post(kind === "waitlist" ? "/api/city-waitlist" : "/api/enquiries", body)
         .then(function (data) {
-          if (window.MuhuratAnalytics) window.MuhuratAnalytics.track("city_check", { city: city, category: "party-makeup", status: data.bookable ? "bookable" : "enquiry" });
+          if (window.MuhuratAnalytics) window.MuhuratAnalytics.track(kind === "waitlist" ? "waitlist_submit" : "enquiry_submit", { city: body.city, category: "party-makeup", status: kind === "waitlist" ? "waitlist" : "enquiry" });
           setStatus(status, data.message || "Received. This is not a booking and no payment is taken.", "ok");
           enquiryForm.reset();
         })
