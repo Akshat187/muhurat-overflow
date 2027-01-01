@@ -53,14 +53,16 @@ const corsPreflight = () => ({
 export const MUTATING = new Set([
   "/api/auth/register", "/api/auth/login", "/api/auth/logout", "/api/auth/mfa/verify", "/api/auth/mfa/enrol", "/api/auth/mfa/confirm", "/api/auth/mfa/disable", "/api/auth/sessions/revoke-all", "/api/auth/otp/request", "/api/auth/otp/verify", "/api/auth/otp/login", "/api/auth/whatsapp-opt-in", "/api/payments/order", "/api/payments/checkout-verify", "/api/payments/webhook", "/api/payments/refund", "/api/refunds/mark-refunded", "/api/payments/manual-upi/submit", "/api/payments/manual-upi/review", "/api/payouts/mark-paid", "/api/notifications/mark-sent", "/api/notifications/mark-failed", "/api/notifications/retry",
   "/api/admin/claim-production", "/api/admin/recover-production", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export", "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/assignments/artist-cancel", "/api/seed", "/api/reset",
-  "/api/vendors", "/api/waitlist", "/api/enquiries", "/api/city-waitlist", "/api/admin/enquiries/status", "/api/profile/pricing", "/api/profile/commission-terms", "/api/quotes", "/api/quotes/accept", "/api/admin/founding/assign", "/api/admin/commission/record", "/api/admin/commission/adjust", "/api/admin/bookings/complete", "/api/bookings/completion-confirmation", "/api/bookings/lifecycle", "/api/profile/payout-upi", "/api/payments/manual-upi/artist-confirm", "/api/profile/day-rate", "/api/accept", "/api/reject", "/api/approve-fee", "/api/admin/backup-fee/propose", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
+  "/api/vendors", "/api/waitlist", "/api/enquiries", "/api/city-waitlist", "/api/admin/enquiries/status", "/api/profile/pricing", "/api/profile/commission-terms", "/api/quotes", "/api/quotes/accept", "/api/admin/founding/assign", "/api/admin/commission/record", "/api/admin/commission/adjust", "/api/admin/bookings/complete", "/api/bookings/completion-confirmation", "/api/bookings/lifecycle", "/api/profile/payout-upi", "/api/payments/manual-upi/artist-confirm", "/api/communications/consent", "/api/communications/stop", "/api/support/tickets", "/api/admin/backup/verify", "/api/profile/day-rate", "/api/accept", "/api/reject", "/api/approve-fee", "/api/admin/backup-fee/propose", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/jobs/run", "/api/parse",
 ]);
 export const isMutating = (method, path) =>
   method === "POST" && (MUTATING.has(path) ||
     /^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path) ||
     /^\/api\/admin\/vendors\/[^/]+\/(contact\/reveal|verification)$/.test(path) ||
     /^\/api\/vendors\/[^/]+\/terms\/accept$/.test(path) ||
-    /^\/api\/admin\/users\/[^/]+\/status$/.test(path));
+    /^\/api\/admin\/users\/[^/]+\/status$/.test(path) ||
+    /^\/api\/support\/tickets\/[^/]+\/message$/.test(path) ||
+    /^\/api\/admin\/support\/tickets\/[^/]+\/status$/.test(path));
 
 export function sanitizeSessionId(v) {
   const s = String(v || "").trim().toLowerCase();
@@ -78,7 +80,7 @@ export const sessionKey = (v, scope = "demo") => {
 export function chooseSnapshotScope(method, path, headers = {}, body = {}, scheduled = false) {
   const h = Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [String(k).toLowerCase(), v]));
   if (scheduled || h.authorization) return "production";
-  if (/^\/api\/(auth|admin|payments|payouts|notifications|profile)\//.test(path)) return "production";
+  if (/^\/api\/(auth|admin|payments|payouts|notifications|profile|communications|support)\//.test(path)) return "production";
   if (/^\/api\/vendors\/[^/]+\/(approve|reject)$/.test(path)) return "production";
   if (/^\/api\/vendors\/[^/]+\/terms\/accept$/.test(path)) return "production";
   if (path === "/api/vendors" && method === "POST") return "production"; // real application, admin must see it

@@ -27,6 +27,8 @@ export const RATE_LIMITS = {
   mfaIp: [30, 15 * 60 * 1000],
   adminAction: [120, 60 * 60 * 1000],
   verificationReview: [60, 60 * 60 * 1000],
+  support: [10, 60 * 60 * 1000],
+  supportMessage: [60, 60 * 60 * 1000],
 };
 
 export function ensureRateLimitStore(store) {

@@ -24,6 +24,7 @@ import { classifyRecord, createTrustVerifier, isPublicRealRecord } from "./schem
 import { backupExport, createPaymentOrder, createPaymentOrderAsync, createRefundAsync, createRefundRecord, enqueueWhatsapp, ensureProductionStore,
   handleRazorpayWebhook, loginWithOtp, markManualRefundPaid, markNotificationFailed, markNotificationSent, markPayoutPaid, monitoring, retryNotification,
   automaticRouteTravelLegs, providerStatus, requestOtp, requestOtpAsync, reviewManualUpiProof, scheduledBackupRecord, setWhatsappOptIn, submitManualUpiProof, setArtistPayoutUpi, confirmManualUpiReceipt, travelMatch, travelMatchAsync, verifyCheckoutPayment, verifyOtp } from "./production.js";
+import { addSupportMessage, communicationState, communicationStop, communicationSummary, createSupportTicket, ensureOpsStore, listSupportTickets, recordCommunicationConsent, setSupportStatus, verifyBackupArtifact } from "./ops.js";
 
 export const DEMO_DATE = demoDate();
 const POST_ROUTES = new Set([
@@ -34,7 +35,7 @@ const POST_ROUTES = new Set([
   "/api/bookings", "/api/bookings/cancel", "/api/pools/cancel", "/api/pools/recover", "/api/assignments/artist-cancel", "/api/seed", "/api/reset",
   "/api/vendors", "/api/vendors/find", "/api/profile/day-rate", "/api/parse", "/api/accept", "/api/reject", "/api/approve-fee", "/api/commit-share", "/api/pay-simulation", "/api/availability", "/api/admin/backup-fee/propose",
   "/api/jobs/run", "/api/waitlist", "/api/admin/waitlist/status", "/api/admin/waitlist/delete", "/api/admin/waitlist/export",
-  "/api/serviceability", "/api/enquiries", "/api/city-waitlist", "/api/admin/enquiries/status", "/api/profile/pricing", "/api/profile/commission-terms", "/api/quotes", "/api/quotes/accept", "/api/admin/founding/assign", "/api/admin/commission/record", "/api/admin/commission/adjust", "/api/admin/bookings/complete", "/api/bookings/completion-confirmation", "/api/bookings/lifecycle", "/api/profile/payout-upi", "/api/payments/manual-upi/artist-confirm",
+  "/api/serviceability", "/api/enquiries", "/api/city-waitlist", "/api/admin/enquiries/status", "/api/profile/pricing", "/api/profile/commission-terms", "/api/quotes", "/api/quotes/accept", "/api/admin/founding/assign", "/api/admin/commission/record", "/api/admin/commission/adjust", "/api/admin/bookings/complete", "/api/bookings/completion-confirmation", "/api/bookings/lifecycle", "/api/profile/payout-upi", "/api/payments/manual-upi/artist-confirm", "/api/communications/consent", "/api/communications/stop", "/api/support/tickets", "/api/admin/backup/verify",
 ]);
 
 export function createApi(options = {}) {
@@ -43,7 +44,7 @@ export function createApi(options = {}) {
   function seed() {
     const prior = store ? ensureAuthStore(store) : null;
     const users = prior?.users, sessions = prior?.sessions, challenges = prior?.mfaChallenges, auditLog = prior?.audit, userSeq = prior?.userSeq, evidence = prior?.verificationEvidence;
-    const prod = prior ? { enquiries: prior.enquiries, quotes: prior.quotes, commissionLedger: prior.commissionLedger, foundingEntitlements: prior.foundingEntitlements, completedBookings: prior.completedBookings, completionConfirmations: prior.completionConfirmations, receiptArtefacts: prior.receiptArtefacts, rateLimits: prior.rateLimits, otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics } : null;
+    const prod = prior ? { enquiries: prior.enquiries, quotes: prior.quotes, commissionLedger: prior.commissionLedger, foundingEntitlements: prior.foundingEntitlements, completedBookings: prior.completedBookings, completionConfirmations: prior.completionConfirmations, receiptArtefacts: prior.receiptArtefacts, rateLimits: prior.rateLimits, otps: prior.otps, payments: prior.payments, payouts: prior.payouts, refunds: prior.refunds, notifications: prior.notifications, productionSeq: prior.productionSeq, webhookEvents: prior.webhookEvents, backupRecords: prior.backupRecords, metrics: prior.metrics, supportTickets: prior.supportTickets, communicationConsents: prior.communicationConsents, communicationSuppressions: prior.communicationSuppressions, opsSeq: prior.opsSeq } : null;
     store = seedDemoVendors(createStore());
     if (users) { store.users = users; store.sessions = sessions; store.mfaChallenges = challenges || new Map(); store.audit = auditLog; store.userSeq = userSeq; store.verificationEvidence = evidence || {}; Object.assign(store, prod); }
     const base = { date: DEMO_DATE, area: "Sector 12", category: "party-makeup", pricePer: 5000 };
@@ -54,7 +55,7 @@ export function createApi(options = {}) {
   else if (options.store) store = options.store;
   else if (demoEnabled(envOfEarly())) seed();
   else store = createStore(); // unset/production env: no demo seed, fail closed
-  ensureAuthStore(store); ensureProductionStore(store); ensureRateLimitStore(store); ensureCityPricingStore(store);
+  ensureAuthStore(store); ensureProductionStore(store); ensureOpsStore(store); ensureRateLimitStore(store); ensureCityPricingStore(store);
   const envForConfig = () => ({ ...process.env, ...(options.env || {}) });
   // Bedrock: legacy pilot keeps USE_BEDROCK; named staging/production also
   // requires FEATURE_BEDROCK=1 (fail closed).
@@ -350,6 +351,20 @@ export function createApi(options = {}) {
         requireRole(actor, ["admin"]);
         return ok(200, monitoring(store, envOf()));
       }
+      if (path === "/api/communications/me") {
+        if (verb !== "GET") return methodNotAllowed(["GET"]);
+        requireUser(actor);
+        return ok(200, communicationState(store, actor.id));
+      }
+      if (path === "/api/admin/communications") {
+        if (verb !== "GET") return methodNotAllowed(["GET"]);
+        requireRole(actor, ["admin"]);
+        return ok(200, communicationSummary(store));
+      }
+      if (path === "/api/support/tickets" && verb === "GET") {
+        requireUser(actor);
+        return ok(200, { tickets: listSupportTickets(store, actor) });
+      }
       if (path === "/api/admin/audit") {
         if (verb !== "GET") return methodNotAllowed(["GET"]);
         requireRole(actor, ["admin"]);
@@ -360,7 +375,9 @@ export function createApi(options = {}) {
       const verificationRoute = path.match(/^\/api\/admin\/vendors\/([^/]+)\/verification$/);
       const vendorTermsRoute = path.match(/^\/api\/vendors\/([^/]+)\/terms\/accept$/);
       const userStatusRoute = path.match(/^\/api\/admin\/users\/([^/]+)\/status$/);
-      if (!POST_ROUTES.has(path) && !vendorReview && !contactReveal && !verificationRoute && !vendorTermsRoute && !userStatusRoute)
+      const supportMessageRoute = path.match(/^\/api\/support\/tickets\/([^/]+)\/message$/);
+      const supportStatusRoute = path.match(/^\/api\/admin\/support\/tickets\/([^/]+)\/status$/);
+      if (!POST_ROUTES.has(path) && !vendorReview && !contactReveal && !verificationRoute && !vendorTermsRoute && !userStatusRoute && !supportMessageRoute && !supportStatusRoute)
         return ok(404, { error: "NOT_FOUND", message: "Route not found" });
       if (verb !== "POST") return methodNotAllowed(["POST"]);
 
@@ -381,6 +398,33 @@ export function createApi(options = {}) {
       if (path === "/api/auth/whatsapp-opt-in") {
         requireUser(actor);
         return ok(200, { ...setWhatsappOptIn(store, actor, body.optIn), state: state(actor) });
+      }
+      if (path === "/api/communications/consent") {
+        requireUser(actor);
+        return ok(200, recordCommunicationConsent(store, actor, body));
+      }
+      if (path === "/api/communications/stop") {
+        requireUser(actor);
+        return ok(200, communicationStop(store, actor, body));
+      }
+      if (path === "/api/support/tickets") {
+        requireUser(actor); rateLimit("support", actor.id);
+        const result = createSupportTicket(store, actor, body, envOf());
+        return ok(result.duplicate ? 200 : 201, result);
+      }
+      if (supportMessageRoute) {
+        requireUser(actor); rateLimit("supportMessage", actor.id);
+        return ok(200, { ticket: addSupportMessage(store, actor, decodeURIComponent(supportMessageRoute[1]), body) });
+      }
+      if (supportStatusRoute) {
+        requireRole(actor, ["admin"]); rateLimit("adminAction", actor.id);
+        return ok(200, { ticket: setSupportStatus(store, actor, decodeURIComponent(supportStatusRoute[1]), body) });
+      }
+      if (path === "/api/admin/backup/verify") {
+        requireRole(actor, ["admin"]); rateLimit("adminAction", actor.id);
+        const result = verifyBackupArtifact(body?.backup ?? body, restoreStore);
+        audit(store, actor, "backup_verify", null, { ok: result.ok, checksum: result.checksumPrefix });
+        return ok(200, result);
       }
       if (path === "/api/payments/order") {
         assertPoolSalon(actor, body.poolId, body.vendorId);
@@ -539,7 +583,7 @@ export function createApi(options = {}) {
         audit(store, actor, "pool_cancelled", body.poolId, { reason: pool.cancellation?.reason, feePolicy: pool.cancellation?.feePolicy });
         for (const b of store.pools.get(body.poolId)?.bookings || []) { const owner = store.users.get(b.ownerUserId);
           if (owner) enqueueWhatsapp(store, { user: owner, template: "pool_cancelled",
-            message: `Muhurat Overflow pool ${pool.date} ${pool.area} cancelled (${pool.cancellation?.reason || "pool_cancelled"}). Policy: ${pool.cancellation?.feePolicy || "review"}.`, target: pool.id }); }
+            message: `Muhurat Overflow pool ${pool.date} ${pool.area} cancelled (${pool.cancellation?.reason || "pool_cancelled"}). Policy: ${pool.cancellation?.feePolicy || "review"}.`, target: pool.id, env: envOf() }); }
         return ok(200, { pool: poolFor(pool, actor), state: state(actor) });
       }
       if (path === "/api/pools/recover") {
@@ -557,7 +601,7 @@ export function createApi(options = {}) {
         audit(store, actor, "artist_cancelled_post_accept", body.poolId, { artistId: body.artistId, status: pool.status });
         for (const b of store.pools.get(body.poolId)?.bookings || []) { const owner = store.users.get(b.ownerUserId);
           if (owner) enqueueWhatsapp(store, { user: owner, template: "assignment_update",
-            message: `Muhurat Overflow pool ${pool.date} ${pool.area}: artist cancelled; status ${pool.status}.`, target: pool.id }); }
+            message: `Muhurat Overflow pool ${pool.date} ${pool.area}: artist cancelled; status ${pool.status}.`, target: pool.id, env: envOf() }); }
         return ok(200, { pool: poolFor(pool, actor), state: state(actor) });
       }
       if (path === "/api/seed" || path === "/api/reset") {
@@ -774,7 +818,7 @@ export function createApi(options = {}) {
         } else delete store.verificationEvidence[vendorId];
         const owner = [...store.users.values()].find((u) => u.vendorId === vendorId);
         if (owner) enqueueWhatsapp(store, { user: owner, template: "vendor_review",
-          message: `Muhurat Overflow: your ${vendor.type} profile is ${vendor.status}. Open https://muhurat.amplify.app`, target: vendorId });
+          message: `Muhurat Overflow: your ${vendor.type} profile is ${vendor.status}. Open https://muhurat.amplify.app`, target: vendorId, env: envOf() });
         return ok(200, { vendor: vendorFor(vendor, actor), state: state(actor) });
       }
       if (path === "/api/parse") {
@@ -839,7 +883,7 @@ export function createApi(options = {}) {
         audit(store, actor, path === "/api/accept" ? "artist_accepted" : "artist_rejected", body.poolId, { artistId: body.artistId, status: pool.status });
         for (const b of store.pools.get(body.poolId)?.bookings || []) { const owner = store.users.get(b.ownerUserId);
           if (owner) enqueueWhatsapp(store, { user: owner, template: "assignment_update",
-            message: `Muhurat Overflow pool ${pool.date} ${pool.area}: artist ${pool.assignment?.artist?.name || "pending"}, status ${pool.status}.`, target: pool.id }); }
+            message: `Muhurat Overflow pool ${pool.date} ${pool.area}: artist ${pool.assignment?.artist?.name || "pending"}, status ${pool.status}.`, target: pool.id, env: envOf() }); }
         return ok(200, poolFor(pool, actor));
       }
       if (path === "/api/jobs/run") {
@@ -968,7 +1012,7 @@ export function createApi(options = {}) {
     state,
     seed,
     snapshot: () => serializeStore(store),
-    restore: (snapshot) => { store = restoreStore(snapshot); ensureAuthStore(store); ensureProductionStore(store); ensureRateLimitStore(store); },
+    restore: (snapshot) => { store = restoreStore(snapshot); ensureAuthStore(store); ensureProductionStore(store); ensureOpsStore(store); ensureRateLimitStore(store); ensureCityPricingStore(store); },
     get store() { return store; },
   };
 }

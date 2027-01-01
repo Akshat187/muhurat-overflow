@@ -98,11 +98,11 @@ test("monitoring health labels SNS/email owner-pending and includes checklist", 
   assert.match(mon.health.checks.alerts.label, /SNS\/email notification owner-pending/);
   assert.equal(mon.whatsappQueue.autoSend, false);
   const checklist = mon.providerSetupChecklist;
-  assert.deepEqual(checklist.map((x) => x.key), ["email-otp", "otp", "manual-upi", "razorpay", "whatsapp", "alerts", "snapshot", "bedrock"]);
+  assert.deepEqual(checklist.map((x) => x.key), ["email-otp", "otp", "manual-upi", "razorpay", "whatsapp", "communications", "support", "alerts", "snapshot", "bedrock"]);
   assert.equal(checklist.find((x) => x.key === "otp").status, "owner_keys_pending");
   assert.equal(checklist.find((x) => x.key === "razorpay").status, "owner_keys_pending");
   assert.equal(checklist.find((x) => x.key === "alerts").status, "owner_pending");
-  assert.ok(checklist.filter((x) => x.key !== "snapshot").every((x) => x.ownerActionRequired));
+  assert.ok(checklist.filter((x) => !["snapshot", "communications", "support"].includes(x.key)).every((x) => x.ownerActionRequired));
   assert.ok(!JSON.stringify(checklist).includes("test-bootstrap-secret"));
 });
 

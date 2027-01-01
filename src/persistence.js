@@ -27,6 +27,8 @@ export function serializeStore(store) {
     verificationEvidence: store.verificationEvidence || {},
     enquiries: store.enquiries || [], quotes: store.quotes || [],
     commissionLedger: store.commissionLedger || [], foundingEntitlements: store.foundingEntitlements || [], completedBookings: store.completedBookings || [], completionConfirmations: store.completionConfirmations || [], receiptArtefacts: store.receiptArtefacts || [],
+    supportTickets: store.supportTickets || [], communicationConsents: store.communicationConsents || {},
+    communicationSuppressions: store.communicationSuppressions || [], opsSeq: store.opsSeq || 0,
   });
 }
 export function restoreStore(payload) {
@@ -59,6 +61,10 @@ export function restoreStore(payload) {
     completedBookings: Array.isArray(data.completedBookings) ? data.completedBookings : [],
     completionConfirmations: Array.isArray(data.completionConfirmations) ? data.completionConfirmations : [],
     receiptArtefacts: Array.isArray(data.receiptArtefacts) ? data.receiptArtefacts : [],
+    supportTickets: Array.isArray(data.supportTickets) ? data.supportTickets : [],
+    communicationConsents: data.communicationConsents && typeof data.communicationConsents === "object" && !Array.isArray(data.communicationConsents) ? data.communicationConsents : {},
+    communicationSuppressions: Array.isArray(data.communicationSuppressions) ? data.communicationSuppressions : [],
+    opsSeq: Number(data.opsSeq) || 0,
   };
 }
 
