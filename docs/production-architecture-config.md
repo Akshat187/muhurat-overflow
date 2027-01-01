@@ -57,6 +57,9 @@ Provider keys alone never enable a feature in staging/production.
 | FEATURE_EMAIL_MARKETING | marketing email (not transactional OTP) |
 | FEATURE_BEDROCK | Bedrock parsing (also needs USE_BEDROCK=1) |
 | FEATURE_REVIEWS | public reviews/ratings |
+| FEATURE_PROVIDER_SANDBOX | Razorpay test keys, dev/staging only (PR13) |
+| FEATURE_EMAIL_TRANSACTIONAL | transactional email OTP (not marketing) |
+| FEATURE_SUPPORT | support ticket creation (PR15) |
 
 Enforced now: manual UPI, Razorpay configured state/orders, SMS
 configured state, Bedrock. Remaining flags are declared/resolved and

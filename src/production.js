@@ -9,9 +9,11 @@ import { createRazorpayOrder, createRazorpayRefund, emailOtpConfig, osrmRoute, s
 import { SNAPSHOT_MIGRATION_PLAN, snapshotSizeInfo } from "./persistence.js";
 import { derivePaymentState, stampPaymentState, paymentReconciliation } from "./lifecycle.js";
 import { featureEnabled, legacyPilot, publicConfig, resolveEnvironment } from "./config.js";
+import { canCommunicate, communicationSummary, ensureOpsStore, operationalHealth, razorpayProviderMode, supportSummary } from "./ops.js";
 export { paymentReconciliation, derivePaymentState } from "./lifecycle.js";
 
 export function ensureProductionStore(store) {
+  ensureOpsStore(store);
   store.otps ||= new Map(); store.payments ||= []; store.payouts ||= [];
   store.refunds ||= []; store.notifications ||= []; store.productionSeq ||= 0;
   store.webhookEvents ||= []; store.backupRecords ||= []; store.metrics ||= { otpSent:0, otpFailed:0, emailOtpSent:0, emailOtpFailed:0, manualUpiSubmitted:0, manualUpiVerified:0, manualUpiRejected:0, ordersCreated:0, ordersFailed:0, webhooks:0, webhookDuplicates:0, refundsCreated:0, refundsFailed:0, osrmHits:0, osrmFallbacks:0, backups:0, backupArtifacts:0, notificationsRetried:0, notificationsFailed:0, startedAt:new Date().toISOString() };
@@ -112,9 +114,16 @@ export function providerStatus(env = process.env) {
   // Unset MUHURAT_ENV = supervised-pilot compatibility, unchanged.
   const gate = (flag) => legacyPilot(env) || featureEnabled(env, flag);
   const smsConfigured = gate("sms") && !!(env.OTP_PROVIDER && env.OTP_API_KEY && (String(env.OTP_PROVIDER).toLowerCase()!=="msg91" || env.OTP_TEMPLATE_ID) && (String(env.OTP_PROVIDER).toLowerCase()!=="twilio" || (env.OTP_ACCOUNT_SID && env.OTP_FROM)));
-  const emailCfg = emailOtpConfig(env);
+  const rawEmailCfg = emailOtpConfig(env);
+  // PR14: transactional email is its own channel. Explicit env needs
+  // FEATURE_EMAIL_TRANSACTIONAL=1; marketing consent never enables OTP.
+  const emailCfg = { ...rawEmailCfg,
+    configured: rawEmailCfg.configured && gate("emailTransactional") };
   const otpConfigured = smsConfigured || emailCfg.configured;
-  const razorpayConfigured = gate("livePayments") && !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
+  // PR13: sandbox test keys only outside production; live keys only in
+  // production with the live flag. Keys alone never enable payments.
+  const razorpayMode = razorpayProviderMode(env);
+  const razorpayConfigured = razorpayMode.configured;
   const manualUpi = manualUpiConfig(env);
   const snsConfigured = env.ALERT_SNS_CONFIGURED === "1" || !!env.ALERT_SNS_TOPIC_ARN;
   return {
@@ -127,10 +136,17 @@ export function providerStatus(env = process.env) {
       label: smsConfigured ? "SMS OTP provider configured"
         : emailCfg.configured ? `Email OTP configured (${emailCfg.provider}) — free pilot alternative, no SMS`
         : "OTP disabled — owner email/SMS keys pending; use password login" },
-    razorpay: { configured: razorpayConfigured,
+    razorpay: { configured: razorpayConfigured, mode: razorpayMode.mode,
+      sandbox: razorpayMode.sandbox, live: razorpayMode.live,
+      keyKind: razorpayMode.keyKind, reason: razorpayMode.reason,
       webhookConfigured: !!env.RAZORPAY_WEBHOOK_SECRET, keyIdPresent: !!env.RAZORPAY_KEY_ID,
-      state: razorpayConfigured ? "configured" : "disabled_owner_keys_pending",
-      label: razorpayConfigured ? "Razorpay configured" : "Owner Razorpay keys pending; TEST simulation or manual UPI proof only" },
+      state: razorpayMode.mode === "blocked" ? "blocked_key_environment_mismatch"
+        : razorpayConfigured ? (razorpayMode.sandbox ? "sandbox_configured" : "configured")
+        : "disabled_owner_keys_pending",
+      label: razorpayMode.mode === "blocked"
+        ? "Razorpay BLOCKED — key/flag does not match this environment; no payment can be taken"
+        : razorpayMode.sandbox ? "Razorpay SANDBOX (test keys only) — no real money"
+        : razorpayConfigured ? "Razorpay configured" : "Owner Razorpay keys pending; TEST simulation or manual UPI proof only" },
     manualUpi: { ...manualUpi,
       qrAvailable: false,
       qrLabel: manualUpi.configured
@@ -145,7 +161,19 @@ export function providerStatus(env = process.env) {
           ? "Manual UPI proof + admin verification (supervised pilot; not a payment gateway; no auto-confirmation)"
           : "Manual UPI disabled — FEATURE_MANUAL_UPI is OFF" },
     whatsapp: { mode: "manual_wa_me_opt_in_only", autoSend: false, maxAttempts: 3,
-      state: "manual_opt_in_only", label: "WhatsApp manual opt-in only — no auto-send; admin retry queue tracks failed manual sends" },
+      channelEnabled: gate("whatsapp"),
+      state: gate("whatsapp") ? "manual_opt_in_only" : "off_flag",
+      label: gate("whatsapp")
+        ? "WhatsApp manual opt-in only — no auto-send; admin retry queue tracks failed manual sends"
+        : "WhatsApp OFF — FEATURE_WHATSAPP is not 1 in this environment; nothing is queued or sent" },
+    communications: { autoSend: false,
+      channels: { sms: gate("sms"), whatsapp: gate("whatsapp"),
+        emailMarketing: gate("emailMarketing"), emailTransactional: gate("emailTransactional") },
+      label: "Every channel needs its flag + recorded consent + no STOP suppression" },
+    support: { enabled: legacyPilot(env) || featureEnabled(env, "support"),
+      state: legacyPilot(env) || featureEnabled(env, "support") ? "tickets_enabled" : "off_flag",
+      label: legacyPilot(env) || featureEnabled(env, "support")
+        ? "Support tickets enabled" : "Support tickets OFF — FEATURE_SUPPORT is not 1" },
     routing: { provider: env.OSRM_ENABLED === "0" ? "area-coordinates-fallback" : "osrm-road-no-traffic", fallback: "area-coordinates-fallback",
       provisionalFallback: true,
       label: "Travel is an estimate only, not live traffic; without an OSRM road route it is a provisional conservative estimate" },
@@ -187,9 +215,13 @@ export function providerSetupChecklist(env = process.env) {
        "This is NOT a gateway: no auto-confirmation, no refund API; refunds are manual UPI back to the salon."]),
     item("razorpay", "Razorpay payments + webhook — later", st.razorpay.configured && st.razorpay.webhookConfigured ? "configured" : "owner_keys_pending",
       ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"],
-      "Owner sets test keys first; test payment, failure, refund and webhook; then live keys.", "Gateway payment disabled; manual UPI proof / TEST simulation only."),
-    item("whatsapp", "WhatsApp auto-send (BSP/template)", "manual_only_owner_pending", [],
-      "Owner approves a WhatsApp BSP + message templates before any auto-send is built/enabled.", "Manual wa.me opt-in queue with retry status only; nothing auto-sends."),
+      "Staging: MUHURAT_ENV=staging + FEATURE_PROVIDER_SANDBOX=1 + rzp_test_ keys only. Production live keys only with FEATURE_LIVE_PAYMENTS=1; test keys in production and live keys outside production are blocked.", "Gateway payment disabled; manual UPI proof / TEST simulation only."),
+    item("whatsapp", "WhatsApp auto-send (BSP/template)", "manual_only_owner_pending", ["FEATURE_WHATSAPP"],
+      "Owner approves a WhatsApp BSP + templates, then FEATURE_WHATSAPP=1. Consent + no STOP required per user.", "Manual wa.me opt-in queue only when flag ON; STOP/opt-out cancels queued items; nothing auto-sends."),
+    item("communications", "Communication consent/STOP", "configured", ["FEATURE_SMS", "FEATURE_WHATSAPP", "FEATURE_EMAIL_MARKETING", "FEATURE_EMAIL_TRANSACTIONAL"],
+      "Each channel flag separately; recorded consent and no suppression required. Marketing consent never enables OTP.", "All channels OFF in explicit env until their flag is exactly 1."),
+    item("support", "Support tickets", st.support.enabled ? "configured" : "owner_pending", ["FEATURE_SUPPORT"],
+      "Set FEATURE_SUPPORT=1 in explicit env; admin reviews tickets/SLA in monitoring.", "New tickets refused; existing tickets remain admin-visible."),
     item("alerts", "CloudWatch alarm SNS/email", st.alerts.snsEmailConfigured ? "configured" : "owner_pending",
       ["ALERT_SNS_TOPIC_ARN or ALERT_SNS_CONFIGURED=1 (after SNS subscription is verified)"],
       "Owner creates/verifies SNS email subscription and attaches it to the three alarms.", "Alarms record OK/ALARM in console but do not email/page anyone.",
@@ -405,6 +437,8 @@ export function verifyCheckoutPayment(store, actor, input, env = process.env) {
   assertExpectedPoolVersion(store, input, payment.poolId);
   if (actor && actor.role !== "admin" && payment.createdBy !== actor.id)
     throw err("FORBIDDEN", "You can only verify your own payment", 403);
+  if (!legacyPilot(env) && !razorpayProviderMode(env).configured)
+    throw err("PROVIDER_OFF", "Razorpay is OFF or blocked in this environment.", 503);
   if (!verifyCheckoutSignature({ orderId: input.razorpay_order_id, paymentId: input.razorpay_payment_id,
       signature: input.razorpay_signature, secret: env.RAZORPAY_KEY_SECRET }))
     throw err("BAD_SIGNATURE", "Invalid Razorpay checkout signature.", 401);
@@ -442,6 +476,8 @@ export function verifyRazorpayWebhook(rawBody, signature, secret) {
 }
 export function handleRazorpayWebhook(store, body, signature, env = process.env, rawBody = null, eventIdHeader = null) {
   ensureProductionStore(store);
+  if (!legacyPilot(env) && !razorpayProviderMode(env).configured)
+    throw err("PROVIDER_OFF", "Razorpay is OFF or blocked in this environment.", 503);
   if (!env.RAZORPAY_WEBHOOK_SECRET) throw err("WEBHOOK_DISABLED", "Razorpay webhook secret not configured.", 503);
   if (!verifyRazorpayWebhook(rawBody, signature, env.RAZORPAY_WEBHOOK_SECRET))
     throw err("BAD_SIGNATURE", "Invalid Razorpay webhook signature.", 401);
@@ -1034,16 +1070,36 @@ export function reviewManualUpiProof(store, actor, input, now = new Date()) {
 
 // ---- WhatsApp opt-in manual queue (never auto-spam / scraping) ----
 export function setWhatsappOptIn(store, actor, optIn) {
+  ensureOpsStore(store);
   actor.whatsappOptIn = !!optIn;
   actor.whatsappOptInAt = optIn ? new Date().toISOString() : null;
+  const at = new Date().toISOString();
+  store.communicationConsents[`${actor.id}|whatsapp`] = { userId: actor.id,
+    channel: "whatsapp", consent: !!optIn, version: "communications-consent-v1",
+    source: "whatsapp_opt_in_toggle", updatedAt: at };
+  if (optIn) {
+    for (const s of store.communicationSuppressions)
+      if (s.userId === actor.id && s.channel === "whatsapp" && !s.clearedAt) s.clearedAt = at;
+  } else {
+    if (!store.communicationSuppressions.some((s) => s.userId === actor.id &&
+        s.channel === "whatsapp" && !s.clearedAt))
+      store.communicationSuppressions.push({ id: `suppress-${++store.opsSeq}`,
+        userId: actor.id, channel: "whatsapp", reason: "opt_out", at, clearedAt: null });
+    for (const n of store.notifications || [])
+      if (n.userId === actor.id &&
+          String(n.channel || "whatsapp").trim().toLowerCase() === "whatsapp" &&
+          ["queued_manual_send", "retry_queued_manual_send"].includes(n.status)) {
+        n.status = "cancelled_opt_out"; n.nextRetryAt = null; }
+  }
   audit(store, actor, optIn ? "whatsapp_opt_in" : "whatsapp_opt_out", actor.id);
   return { whatsappOptIn: actor.whatsappOptIn };
 }
-export function enqueueWhatsapp(store, { user, template, message, target = null }) {
+export function enqueueWhatsapp(store, { user, template, message, target = null, env = process.env }) {
   ensureProductionStore(store);
-  if (!user?.whatsappOptIn || !user.phone) return null; // opt-in only
+  // PR14: flag + consent + no STOP. Legacy manual queue keeps opt-in field.
+  if (!user?.phone || !canCommunicate(store, user, "whatsapp", env).allowed) return null;
   const text = String(message || "").slice(0, 500);
-  const item = { id: id(store, "wa"), userId: user.id, role: user.role, phoneMasked: "••••••" + user.phone.slice(-4),
+  const item = { id: id(store, "wa"), channel: "whatsapp", userId: user.id, role: user.role, phoneMasked: "••••••" + user.phone.slice(-4),
     template, message: text, target, status: "queued_manual_send",
     attempts: 0, maxAttempts: 3, lastAttemptAt: null, nextRetryAt: null, failureReason: null,
     waLink: `https://wa.me/91${user.phone}?text=${encodeURIComponent(text)}`,
@@ -1059,8 +1115,20 @@ const notificationOf = (store, notificationId) => {
   item.nextRetryAt ??= null; item.failureReason ??= null;
   return item;
 };
+function assertNotificationStillAllowed(store, item) {
+  const user = store.users?.get(item.userId);
+  if (item.status === "cancelled_opt_out" || (user && !canCommunicate(store, user, "whatsapp",
+      // Manual admin send is the legacy queue action; suppression/opt-out
+      // must block it even though the channel flag gates new queueing.
+      {}).allowed && store.communicationSuppressions.some((s) => s.userId === user.id &&
+        s.channel === "whatsapp" && !s.clearedAt))) {
+    item.status = "cancelled_opt_out"; item.nextRetryAt = null;
+    throw err("OPTED_OUT", "This user opted out / sent STOP; do not message them.", 409);
+  }
+}
 export function markNotificationSent(store, actor, notificationId, now = new Date()) {
   const item = notificationOf(store, notificationId);
+  assertNotificationStillAllowed(store, item);
   if (item.status === "sent_manual") return item; // idempotent admin double-click
   item.attempts += 1; item.lastAttemptAt = now.toISOString();
   item.status = "sent_manual"; item.sentAt = now.toISOString(); item.sentBy = actor.id;
@@ -1090,6 +1158,7 @@ export function markNotificationFailed(store, actor, notificationId, reason = ""
 }
 export function retryNotification(store, actor, notificationId, now = new Date()) {
   const item = notificationOf(store, notificationId);
+  assertNotificationStillAllowed(store, item);
   if (item.status === "sent_manual") throw err("ALREADY_SENT", "Notification already marked sent", 409);
   if (item.attempts >= item.maxAttempts)
     throw err("RETRY_EXHAUSTED", "WhatsApp retry limit reached. Check the number/opt-in before creating a new message.", 409);
@@ -1374,6 +1443,11 @@ export function redactSnapshot(snapshot) {
     waitlist: cleanWaitlist,
     sessions: [],
     otps: [],
+    supportTickets: (scrubbed.supportTickets || []).map((t) => ({ ...t, userId: "[redacted]",
+      subject: "[redacted]", messages: [], history: [] })),
+    communicationConsents: {},
+    communicationSuppressions: (scrubbed.communicationSuppressions || [])
+      .map((x) => ({ ...x, userId: "[redacted]" })),
     rateLimits: {},
     idempotency: [],
   });
@@ -1477,6 +1551,9 @@ export function monitoring(store, env = process.env) {
     metrics: store.metrics, webhookEvents: store.webhookEvents.length,
     lastBackup: store.backupRecords.at(-1) || null, backupRecords: store.backupRecords.slice(-10).reverse(),
     whatsappQueue: notificationQueueSummary(store),
+    support: supportSummary(store), communications: communicationSummary(store),
+    operationalHealth: operationalHealth(store, env, new Date(), {
+      snapshotLevel: snapshotSizeInfo(store, env).level, dualWriteOk: dualWrite.ok }),
     providerSetupChecklist: providerSetupChecklist(env),
     health: { ok: true, label: "App health panel — provider/SNS owner-pending items are labelled, not hidden",
       checks: { store: "ok", snapshot: snapshotSizeInfo(store, env), providersConfigured: providerStatus(env),

@@ -33,7 +33,7 @@ test("build SHA validated, public config exposes no secrets", () => {
 
 test("explicit production: provider keys alone do not enable manual UPI/Razorpay/SMS/Bedrock", () => {
   const env = { MUHURAT_ENV: "production", MANUAL_UPI_ID: "owner@okhdfcbank",
-    RAZORPAY_KEY_ID: "k", RAZORPAY_KEY_SECRET: "s", USE_BEDROCK: "1",
+    RAZORPAY_KEY_ID: "rzp_live_k", RAZORPAY_KEY_SECRET: "s", USE_BEDROCK: "1",
     OTP_PROVIDER: "msg91", OTP_API_KEY: "k", OTP_TEMPLATE_ID: "t" };
   assert.equal(manualUpiConfig(env).configured, false);
   const st = providerStatus(env);

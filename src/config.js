@@ -28,6 +28,9 @@ const FLAG_ENV = {
   bedrock: "FEATURE_BEDROCK",
   reviews: "FEATURE_REVIEWS",
   demo: "FEATURE_DEMO",
+  providerSandbox: "FEATURE_PROVIDER_SANDBOX",
+  emailTransactional: "FEATURE_EMAIL_TRANSACTIONAL",
+  support: "FEATURE_SUPPORT",
 };
 
 export const FEATURE_FLAG_ENV = Object.freeze({ ...FLAG_ENV });
