@@ -72,9 +72,24 @@ function honestyOffences(text) {
     /(?:Rs\.?|\$)\s*\d/, /\bprice\s*(?:is|:)?\s*\d/i,
     /★|☆/, /\d(?:\.\d)?\s*(?:\/|out of)\s*5\b/i, /\d(?:\.\d)?\s*stars?\b/i,
     /\brated\s+\d/i, /\b\d+\s*(?:reviews?|ratings?)\b/i, /\btestimonials?\b/i,
-    /\b(?:customers?|clients?)\s+(?:say|says|love|loved)\b/i,
-    /\b(?:best|amazing|wonderful|fantastic)\b[^.]{0,50}\b(?:ever|experience|service)\b/i,
-    /[“"][^”"]{10,}[”"]\s*[—-]\s*[A-Z][a-z]+/,
+    // Qualitative ratings: praise with no number is still an invented rating.
+    /\b(?:highly|top|best|well)[-\s]rated\b/i, /\brated\s+(?:highly|excellent|outstanding|superb|great)\b/i,
+    /\b(?:excellent|outstanding|superb|great|perfect)\s+(?:ratings?|reviews?)\b/i,
+    /\b(?:ratings?|reviews?)\s*(?:is|:)?\s*(?:excellent|outstanding|superb|perfect)\b/i,
+    /\b(?:one|two|three|four|five)[-\s]stars?\b/i, /\b\d[-\s]stars?\b/i,
+    /\b(?:one|two|three|four|five)(?:\s+point\s+\w+)?\s+out of\s+(?:five|5)\b/i,
+    /\b(?:customers?|clients?|brides?|users?)\s+(?:say|says|love|loved|recommend|trust|rate)\b/i,
+    /\b(?:loved|trusted|recommended|rated)\s+by\s+(?:\w+\s+){0,2}(?:customers?|clients?|brides?|users?|salons?)\b/i,
+    /\b(?:happy|satisfied)\s+(?:customers?|clients?|brides?)\b/i,
+    /\b(?:what|hear what)\s+(?:our\s+)?(?:customers?|clients?|brides?)\s+say\b/i,
+    /\b(?:reviews?|customers?|clients?)\s+say\b/i, /\bcustomer\s+favou?rite\b/i, /\bmost\s+loved\b/i,
+    // Qualitative testimonials: first-person / attributed praise, no "testimonial" word needed.
+    /\bI\s+(?:loved|love|recommend|highly recommend)\b/i, /\bhighly\s+recommend(?:ed)?\b/i,
+    /\bmy\s+(?:makeup|experience|booking|look)\s+was\s+(?:amazing|wonderful|fantastic|excellent|perfect|great)\b/i,
+    /\b(?:she|he|they|the artist)\s+did\s+an?\s+(?:amazing|wonderful|fantastic|excellent|great)\s+job\b/i,
+    /\b(?:best|amazing|wonderful|fantastic|excellent|outstanding|perfect|great)\b[^.]{0,50}\b(?:ever|experience|service|makeup|artist|job)\b/i,
+    /[“"][^”"]{10,}[”"]\s*(?:[—–~-]|by)\s*[A-Z][a-z]+/,
+    /\b[A-Z][a-z]+\s+says?\s*:\s*[“"]/,
     /\d[\d,]*\+?\s+(?:happy\s+)?(?:customers|clients|artists|salons)\s+(?:joined|trust|booked|served)/i,
     /guaranteed?\s+(?:bookings?|income|customers?|earnings?)/i, /\bearn\s+(?:₹|INR|Rs\.?|\d)/i,
     /only\s+\d+\s+(?:seats?|slots?|spots?)\s+left/i, /\bhurry\b|limited[- ]time|offer ends in/i,
@@ -214,10 +229,23 @@ test("PR17 previews: isolated guard regressions catch every failure mode", () =>
   for (const bad of ["INR 500", "500 rupees", "500/-", "₹500", "Rs. 500", "$20",
     "4.8 out of 5", "4.8/5", "5 stars", "rated 4.8", "120 reviews", "Testimonial",
     "Customers say we are great", "Best makeup experience ever", "“Loved it so much” — Priya",
-    "1000+ happy customers joined", "Guaranteed income", "Earn ₹5000", "Only 2 seats left", "Hurry"])
+    "1000+ happy customers joined", "Guaranteed income", "Earn ₹5000", "Only 2 seats left", "Hurry",
+    // Qualitative rating/testimonial praise with no number and no "testimonial" word.
+    "Highly rated artist", "Top-rated in Hyderabad", "Well rated by salons", "Rated excellent",
+    "Excellent reviews", "Outstanding rating", "Rating: perfect", "Five-star artist", "5-star service",
+    "Four point eight out of five", "Loved by Hyderabad brides", "Trusted by customers",
+    "Recommended by clients", "Brides love her work", "Happy customers", "Satisfied clients",
+    "What our customers say", "Reviews say she is great", "Customer favourite", "Most loved artist",
+    "I loved my makeup", "Highly recommend her", "My makeup was amazing",
+    "She did an amazing job", "Excellent makeup artist", "Great experience",
+    "“My party look stayed perfect all evening” by Priya", "Priya says: “Wonderful work”"])
     assert.ok(honestyOffences(bad).length, `honesty missed: ${bad}`);
   assert.deepEqual(honestyOffences(
     "Pool 6/6, 10% commission, first 10 artists, 0% first 3 completed bookings or 90 days"), []);
+  // Honest process copy is not a rating/testimonial: negation, admin review, proof.
+  assert.deepEqual(honestyOffences(
+    "No fake reviews or countdowns. Admin reviews evidence. Review next application. " +
+    "Verified artist. Certificate not required, proof of work required. Sample card."), []);
   // Removing an individual sample label is caught.
   assert.ok(sampleLabelled('<article><span>Sample card</span>Verified artist</article>'));
   assert.ok(!sampleLabelled("<article>Verified artist</article>"));
