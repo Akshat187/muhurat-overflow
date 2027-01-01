@@ -206,38 +206,101 @@ test("PR34 per-sample production amounts: every sample amount labelled, bare 500
   assert.deepEqual(segmentOffences(["<div>Salon A ₹5,000 each · demo</div>"]), []);
   assert.equal(segmentOffences(segments.map((s, i) =>
     i === 0 ? s.replace(/demo/i, "") : s)).length, 1);
-  // Component-level scan: EVERY div/li/p/tr/button/span/heading carrying an
-  // amount must carry its own demo/sample/example label inside that same
-  // component. A label in a neighbouring heading/sibling/ancestor chunk
-  // does NOT count (that was the bypass: "<h2>Demo</h2><div>₹5,000 per
-  // guest</div>" passed the sentence-chunk check, and an amount moved into
-  // a <span> or heading inside a labelled <div> escaped the div-only scan).
+  // Component-level scan: EVERY rendered container carrying an amount
+  // must carry its own demo/sample/example label inside that same
+  // component — div/span/heading, but also section/article/aside/main/
+  // header/footer/nav/figure/figcaption/blockquote/a/label/td/th/dt/dd/
+  // summary/small/strong/... (a whitelist was the bypass: an amount moved
+  // into an unlisted container inside a labelled <div> escaped the scan).
+  // A label in a neighbouring heading/sibling/ancestor does NOT count.
+  // Parent-own-text rule: an amount in an element's OWN text needs the
+  // label in that same own text — a label buried in a descendant
+  // ("<div>₹5,000 per guest <span>demo</span></div>") does not cover it,
+  // and a parent-own label does not cover a descendant amount component.
+  // Inline formatting (b/strong/em/i/u/mark/sub/sup) is not a component:
+  // its amount belongs to the parent component, which must carry a label
+  // outside any heading (real markup: "<b>₹10,000</b><small>demo</small>").
   // Exact budget-filter chips are the only unlabelled amounts allowed
   // (filter thresholds, not prices).
   const AMOUNT = /(?:₹\s*[\d,]+|\b\d[\d,]*\s*(?:per\s+(?:guest|booking|person|client|salon)|each)\b)/i;
   const componentOffences = (src) => {
-    const offences = [], stack = [];
-    const VOID = new Set(["img", "input", "br", "hr", "meta", "link", "source"]);
+    const offences = [], stack = [], pendingInline = [];
+    const VOID = new Set(["img", "input", "br", "hr", "meta", "link", "source", "wbr", "col", "area", "base", "embed", "track"]);
+    const SKIP = new Set(["script", "style", "head", "title", "template", "noscript"]);
+    const INLINE = new Set(["b", "strong", "em", "i", "u", "s", "mark", "sub", "sup"]);
+    const HEADING = /^h[1-6]$/;
+    const excepted = (el) => el.attrs.includes('id="budgetChips"') ||
+      (el.tagName === "button" && /data-budget="(?:10000|15000|25000|40000)"/.test(el.attrs));
+    const closeEl = (el, parent) => {
+      el.labelOutsideHeading = LABEL.test(el.own) || el.childLabel;
+      // Resolve inline-formatting amounts deferred to this parent: the
+      // parent component must carry a label outside any heading.
+      for (let i = pendingInline.length - 1; i >= 0; i--) {
+        if (pendingInline[i].parent !== el) continue;
+        const [p] = pendingInline.splice(i, 1);
+        if (!el.labelOutsideHeading) {
+          offences.push(`<${p.el.tagName}> ${p.el.text.replace(/\s+/g, " ").trim().slice(0, 100)}`);
+          el.childOffence = true;
+        }
+      }
+      // Full-text check catches amounts split across children; exact
+      // budget-chip thresholds are stripped so ancestors of the chips
+      // are not flagged for the excepted filter amounts alone.
+      el.amount = !excepted(el) && (AMOUNT.test(el.own) || el.childAmount ||
+        AMOUNT.test(el.text.replace(/₹\s*(?:10,000|15,000|25,000|40,000)\b/g, "")));
+      let offence = false;
+      if (!excepted(el) && el.amount) {
+        if (!INLINE.has(el.tagName) && AMOUNT.test(el.own) && !LABEL.test(el.own))
+          offence = true; // parent own amount, label only in a descendant
+        else if (INLINE.has(el.tagName) && !LABEL.test(el.text)) {
+          if (parent) pendingInline.push({ el, parent });
+          else offence = true;
+        } else if (!INLINE.has(el.tagName) && !LABEL.test(el.text) && !el.childOffence)
+          offence = true; // innermost unlabelled amount container
+      }
+      if (offence)
+        offences.push(`<${el.tagName}> ${el.text.replace(/\s+/g, " ").trim().slice(0, 100)}`);
+      if (parent) {
+        parent.childAmount ||= el.amount;
+        if (!HEADING.test(el.tagName)) parent.childLabel ||= el.labelOutsideHeading;
+        parent.childOffence ||= offence || el.childOffence;
+      }
+    };
+    let skipDepth = 0;
     for (const tok of src.split(/(<[^>]+>)/)) {
       const tag = tok.match(/^<\s*(\/?)\s*([a-z][a-z0-9-]*)([^>]*)>$/i);
-      if (!tag) { for (const el of stack) el.text += tok; continue; }
+      if (!tag) {
+        if (!skipDepth && stack.length) {
+          for (const el of stack) el.text += tok;
+          stack[stack.length - 1].own += tok;
+        }
+        continue;
+      }
       // Tag boundary is a word boundary: "<b>₹1,500</b><small>demo</small>"
       // must read "₹1,500 demo", not "₹1,500demo" (label would vanish).
-      for (const el of stack) el.text += " ";
+      if (!skipDepth) {
+        for (const el of stack) el.text += " ";
+        if (stack.length) stack[stack.length - 1].own += " ";
+      }
       const [, closing, name, attrs] = tag;
       const tagName = name.toLowerCase();
-      if (VOID.has(tagName) || /\/\s*$/.test(attrs)) continue;
-      if (!closing) { stack.push({ tagName, attrs, text: "" }); continue; }
+      if (SKIP.has(tagName)) { skipDepth = Math.max(0, skipDepth + (closing ? -1 : 1)); continue; }
+      if (skipDepth || VOID.has(tagName) || /\/\s*$/.test(attrs)) continue;
+      if (!closing) {
+        stack.push({ tagName, attrs, text: "", own: "",
+          childAmount: false, childLabel: false, childOffence: false });
+        continue;
+      }
       const idx = stack.map((e) => e.tagName).lastIndexOf(tagName);
       if (idx < 0) continue;
-      const [el] = stack.splice(idx, 1);
-      if (!["div", "li", "p", "tr", "button", "span",
-        "h1", "h2", "h3", "h4", "h5", "h6"].includes(el.tagName)) continue;
-      if (!AMOUNT.test(el.text) || LABEL.test(el.text)) continue;
-      if (el.attrs.includes('id="budgetChips"')) continue;
-      if (el.tagName === "button" && /data-budget="(?:10000|15000|25000|40000)"/.test(el.attrs)) continue;
-      offences.push(`<${el.tagName}> ${el.text.replace(/\s+/g, " ").trim().slice(0, 100)}`);
+      // Pop through the match so implicitly-closed elements (li/p/td/tr)
+      // are evaluated too, not silently discarded.
+      while (stack.length > idx) {
+        const el = stack.pop();
+        closeEl(el, stack[stack.length - 1]);
+      }
     }
+    while (stack.length) { const el = stack.pop(); closeEl(el, stack[stack.length - 1]); }
     return offences;
   };
   assert.deepEqual(componentOffences(html), [],
@@ -273,6 +336,56 @@ test("PR34 per-sample production amounts: every sample amount labelled, bare 500
     "<h2>Demo example: ₹5,000 per guest</h2>"), []);
   assert.deepEqual(componentOffences(
     "<div><h2>Demo</h2><span>₹5,000 per guest · demo</span></div>"), []);
+  // All-containers regressions: no container type escapes the scan, and
+  // an ancestor/sibling label does not cover an amount component.
+  for (const c of ["section", "article", "aside", "main", "header", "footer",
+    "nav", "figure", "figcaption", "blockquote", "a", "label", "td", "th",
+    "dt", "dd", "summary", "details", "fieldset", "legend", "address",
+    "caption", "small", "strong", "em", "li", "tr", "button", "form", "ul", "table"])
+    assert.equal(componentOffences(`<${c}>₹5,000 per guest</${c}>`).length, 1,
+      `container ${c} amount escaped component scan`);
+  assert.equal(componentOffences(
+    "<div>Demo <small>₹5,000 per guest</small></div>").length, 1);
+  assert.equal(componentOffences(
+    "<div>Demo <a href=\"#\">₹5,000 per guest</a></div>").length, 1);
+  assert.equal(componentOffences(
+    "<section><article><aside>₹5,000 per guest</aside></article></section>").length, 1);
+  assert.equal(componentOffences("<ul><li>₹5,000 per guest<li>demo</ul>").length, 1);
+  assert.equal(componentOffences("<div>₹5,000 per guest").length, 1);
+  assert.deepEqual(componentOffences(
+    "<article>₹5,000 per guest · demo example</article>"), []);
+  assert.deepEqual(componentOffences(
+    "<td>₹5,000 per guest · sample</td>"), []);
+  // Parent-own-text / descendant-label bypass: an amount in the parent's
+  // own text needs the label in that own text; a descendant label (span,
+  // small, heading, inline) does not cover it. The reverse — parent-own
+  // label, descendant amount component — is caught on the descendant.
+  assert.equal(componentOffences(
+    "<div>₹5,000 per guest <span>demo</span></div>").length, 1);
+  assert.equal(componentOffences(
+    "<div><span>demo</span> ₹5,000 per guest</div>").length, 1);
+  assert.equal(componentOffences(
+    "<p>5000 per guest <small>demo example</small></p>").length, 1);
+  assert.equal(componentOffences(
+    "<div>₹5,000 per guest <h2>Demo</h2></div>").length, 1);
+  assert.equal(componentOffences(
+    "<div>₹5,000 per guest <b>demo</b></div>").length, 1);
+  assert.equal(componentOffences(
+    "<section>Demo <article>₹5,000 per guest</article></section>").length, 1);
+  assert.deepEqual(componentOffences(
+    "<div>₹5,000 per guest · demo <span>extra</span></div>"), []);
+  // Inline formatting amount belongs to the parent component: a label in
+  // that parent (own text or non-heading descendant) covers it, a label
+  // only in a heading or nowhere does not.
+  assert.deepEqual(componentOffences(
+    "<div><b>₹10,000</b><small>demo example</small></div>"), []);
+  assert.deepEqual(componentOffences(
+    "<span>Artist fee <b>₹4,500</b><small>demo example</small></span>"), []);
+  assert.equal(componentOffences(
+    "<div><h2>Demo</h2><b>₹5,000 per guest</b></div>").length, 1);
+  assert.equal(componentOffences(
+    "<section><b>₹5,000 per guest</b></section>").length, 1);
+  assert.equal(componentOffences("<b>₹5,000 per guest</b>").length, 1);
   // Bare "5000 each" is allowed only as a labelled example on the same line.
   const bareOffences = (src) => src.split("\n").filter((line) =>
     /\b5000\s+each\b/.test(line) && !/example|उदाहरण/i.test(line));
