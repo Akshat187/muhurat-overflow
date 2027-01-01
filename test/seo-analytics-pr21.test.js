@@ -31,60 +31,110 @@ test("PR21 SEO: honest title/description/canonical/OG, Hyderabad first", () => {
   assert.doesNotMatch(read("public/i18n.js"), /peak wedding date, no booking wasted|शादी की सबसे व्यस्त तारीख/);
 });
 
-test("PR21 runtime title: applyLang sets document.title EN/HI at runtime", () => {
-  // Execute the real applyLang from public/app.js (not a source regex), so
-  // removing/hard-coding the document.title assignment fails this guard.
-  const app = read("public/app.js");
-  const start = app.indexOf("function applyLang(next) {");
-  const end = app.indexOf('\ndocument.querySelectorAll("[data-lang]")', start);
-  assert.ok(start >= 0 && end > start, "applyLang found in public/app.js");
-  const applyLangSrc = app.slice(start, end);
+test("PR21 runtime title: actual public/app.js sets EN/HI/invalid titles", async () => {
+  // Execute the whole shipped app.js module body (imports supplied from the
+  // real i18n module / inert map+state helpers), including its initial
+  // applyLang(lang) call and the real [data-lang] click handlers. Extracting
+  // applyLang alone would pass even if initial load left a stale title or the
+  // buttons were never wired.
+  const app = read("public/app.js").replace(/^import[\s\S]*?;$/gm, "");
+  assert.doesNotMatch(app, /^import /m);
 
-  const stored = {};
-  const i18nEl = { dataset: { i18n: "howTitle" }, textContent: "" };
-  const langButtons = ["en", "hi"].map((l) => ({
-    dataset: { lang: l }, pressed: null,
-    setAttribute(name, value) { if (name === "aria-pressed") this.pressed = value; },
-  }));
-  const sandbox = {
-    STRINGS,
-    localStorage: { setItem: (k, v) => { stored[k] = v; } },
-    document: {
-      title: "stale title",
-      documentElement: { lang: "" },
+  const boot = ({ search = "", storedLang = null } = {}) => {
+    const cache = new Map();
+    const makeEl = (selector = "") => {
+      const el = {
+        selector, dataset: {}, value: "", textContent: "", innerHTML: "",
+        hidden: false, disabled: false, checked: false, offsetHeight: 1000,
+        style: { setProperty() {} },
+        classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+        elements: new Proxy({}, { get: (target, key) =>
+          target[key] ??= { value: key === "slot" ? "10:00" : "", addEventListener() {} } }),
+        setAttribute(name, value) { this[name] = value; },
+        getAttribute() { return null; },
+        addEventListener() {}, appendChild() {}, append() {}, remove() {},
+        focus() {}, scrollIntoView() {}, closest: () => null,
+        getBoundingClientRect: () => ({ top: 0 }),
+        querySelector: (sel) => getEl(sel), querySelectorAll: () => [],
+      };
+      return el;
+    };
+    const getEl = (sel) => cache.get(sel) ?? cache.set(sel, makeEl(sel)).get(sel);
+    const langButtons = ["en", "hi"].map((lang) => {
+      const el = makeEl(); el.dataset.lang = lang; return el;
+    });
+    const i18nEl = makeEl(); i18nEl.dataset.i18n = "howTitle";
+    const stored = storedLang ? { "muhurat-lang": storedLang } : {};
+    const storage = {
+      getItem: (k) => stored[k] ?? null,
+      setItem: (k, v) => { stored[k] = String(v); },
+      removeItem: (k) => { delete stored[k]; },
+    };
+    const document = {
+      title: "stale title", documentElement: makeEl(), body: makeEl(),
+      querySelector: getEl,
       querySelectorAll: (sel) =>
-        sel === "[data-i18n]" ? [i18nEl] : sel === "[data-lang]" ? langButtons : [],
-    },
-    updateDateHint: () => {},
-    renderRoles: () => {},
-    lastState: null,
-    lastFind: null,
+        sel === "[data-lang]" ? langButtons : sel === "[data-i18n]" ? [i18nEl] : [],
+      addEventListener() {}, createElement: () => makeEl(),
+    };
+    const sandbox = {
+      console, STRINGS, document,
+      localStorage: storage,
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      location: { search, hash: "", hostname: "localhost", origin: "http://localhost" },
+      navigator: {}, URLSearchParams, Intl, AbortController,
+      crypto: { randomUUID: () => "00000000-4000-4000-8000-000000000001" },
+      fetch: () => Promise.reject(new Error("offline")),
+      matchMedia: () => ({ matches: true, addEventListener() {} }),
+      requestAnimationFrame: () => 0, addEventListener() {}, scrollTo() {}, performance: { now: () => 0 },
+      innerHeight: 800, scrollY: 0,
+      IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
+      setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {},
+      resolveMapPoint: () => null, googlePlaceEmbedUrl: () => "",
+      googleDirectionsEmbedUrl: () => "", googleDirectionsLink: () => "",
+      googlePlaceLink: () => "", deriveSalonNextAction: () => ({}),
+      retryApiRequest: async (fn) => fn(), isRetryableApiRequest: () => false,
+      findServiceMessage: () => "", poolInviteCopy: () => "",
+      publicActivityLabel: () => "", derivePoolStage: () => "",
+      deriveFee: () => 0, deriveSalonMoney: () => ({}),
+      deriveNextAppointment: () => null, deriveArtistBlocks: () => [],
+      deriveLedger: () => ({}), sortedBookings: () => [], poolSourceKey: () => "",
+    };
+    sandbox.window = sandbox; sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(app, sandbox, { filename: "public/app.js" });
+    return { document, langButtons, i18nEl, stored };
   };
-  vm.createContext(sandbox);
-  vm.runInContext(
-    `let lang = "en"; const t = () => STRINGS[lang];\n${applyLangSrc}\nthis.applyLang = applyLang;`,
-    sandbox);
 
-  sandbox.applyLang("en");
-  assert.equal(sandbox.document.title,
-    "Muhurat Overflow — Preparing Party Makeup pooling, Hyderabad first");
-  assert.equal(sandbox.document.documentElement.lang, "en");
-  assert.equal(stored["muhurat-lang"], "en");
-  assert.equal(i18nEl.textContent, STRINGS.en.howTitle);
-  assert.deepEqual(langButtons.map((b) => b.pressed), ["true", "false"]);
+  // Initial load replaces the stale static title in both languages, an
+  // invalid ?lang= falls back to English, and a stored Hindi choice is used.
+  for (const [opts, lang] of [
+    [{ search: "?lang=en" }, "en"],
+    [{ search: "?lang=hi" }, "hi"],
+    [{ search: "?lang=xx" }, "en"],
+    [{ storedLang: "hi" }, "hi"],
+    [{ storedLang: "xx" }, "en"],
+  ]) {
+    const { document, stored } = boot(opts);
+    assert.equal(document.title, STRINGS[lang].title, JSON.stringify(opts));
+    assert.equal(document.documentElement.lang, lang);
+    assert.equal(stored["muhurat-lang"], lang);
+  }
 
-  sandbox.applyLang("hi");
-  assert.equal(sandbox.document.title,
-    "Muhurat Overflow — पार्टी मेकअप पूलिंग की तैयारी, पहले हैदराबाद");
-  assert.equal(sandbox.document.documentElement.lang, "hi");
+  // The shipped buttons switch the actual title both ways.
+  const { document, langButtons, i18nEl, stored } = boot({ search: "?lang=en" });
+  assert.equal(typeof langButtons[1].onclick, "function");
+  langButtons[1].onclick();
+  assert.equal(document.title, STRINGS.hi.title);
+  assert.equal(document.documentElement.lang, "hi");
   assert.equal(stored["muhurat-lang"], "hi");
   assert.equal(i18nEl.textContent, STRINGS.hi.howTitle);
-  assert.deepEqual(langButtons.map((b) => b.pressed), ["false", "true"]);
-
-  // Unknown language falls back to English title, never a stale/blank title.
-  sandbox.applyLang("xx");
-  assert.equal(sandbox.document.title, STRINGS.en.title);
-  assert.equal(sandbox.document.documentElement.lang, "en");
+  assert.deepEqual(langButtons.map((b) => b["aria-pressed"]), ["false", "true"]);
+  langButtons[0].onclick();
+  assert.equal(document.title, STRINGS.en.title);
+  assert.equal(document.documentElement.lang, "en");
+  assert.deepEqual(langButtons.map((b) => b["aria-pressed"]), ["true", "false"]);
+  await new Promise((resolve) => setImmediate(resolve));
 });
 
 test("PR21 SEO: sitemap one URL, robots points to it, no thin city pages", () => {
