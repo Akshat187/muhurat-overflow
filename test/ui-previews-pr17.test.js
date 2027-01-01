@@ -252,6 +252,9 @@ test("PR17 previews: isolated guard regressions catch every failure mode", () =>
   assert.deepEqual(honestyOffences(
     "No fake reviews or countdowns. Admin reviews evidence. Review next application. " +
     "Verified artist. Certificate not required, proof of work required. Sample card."), []);
+  // Exact positive: ordinary descriptive copy is not praise, a rating or a testimonial.
+  assert.deepEqual(honestyOffences(
+    "Sample artist Priya offers Party Makeup in Hyderabad."), []);
   // Removing an individual sample label is caught.
   assert.ok(sampleLabelled('<article><span>Sample card</span>Verified artist</article>'));
   assert.ok(!sampleLabelled("<article>Verified artist</article>"));
