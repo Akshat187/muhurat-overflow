@@ -41,6 +41,7 @@
       setStatus(status, "Checking…", "");
       post("/api/serviceability", { city: city, locality: locality, categoryId: "party-makeup" })
         .then(function (data) {
+          if (window.MuhuratAnalytics) window.MuhuratAnalytics.track("city_check", { city: city, category: "party-makeup", status: data.bookable ? "bookable" : "enquiry" });
           setStatus(status, data.message || "Enquiries are open. Booking is not open here yet.",
             data.bookable ? "ok" : "warn");
         })
@@ -79,6 +80,7 @@
       setStatus(status, "Sending…", "");
       post(kind === "waitlist" ? "/api/city-waitlist" : "/api/enquiries", body)
         .then(function (data) {
+          if (window.MuhuratAnalytics) window.MuhuratAnalytics.track("city_check", { city: city, category: "party-makeup", status: data.bookable ? "bookable" : "enquiry" });
           setStatus(status, data.message || "Received. This is not a booking and no payment is taken.", "ok");
           enquiryForm.reset();
         })

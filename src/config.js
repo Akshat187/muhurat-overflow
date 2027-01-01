@@ -31,6 +31,7 @@ const FLAG_ENV = {
   providerSandbox: "FEATURE_PROVIDER_SANDBOX",
   emailTransactional: "FEATURE_EMAIL_TRANSACTIONAL",
   support: "FEATURE_SUPPORT",
+  analytics: "FEATURE_ANALYTICS",
 };
 
 export const FEATURE_FLAG_ENV = Object.freeze({ ...FLAG_ENV });

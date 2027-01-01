@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- One real page only. No thin city pages: a city URL is added only when
+     that city has verified supply and a useful, honest page. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://muhurat.amplify.app/</loc></url>
+</urlset>

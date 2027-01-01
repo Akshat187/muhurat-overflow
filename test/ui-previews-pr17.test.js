@@ -126,7 +126,7 @@ test("PR17 previews: production public/ tree deliberate, no preview leakage", ()
   // PR18-20 production UI updated this list + hashes deliberately in the same
   // PR that changed public/ (approved previews implemented, preview file stays in docs/).
   assert.deepEqual(walk(join(root, "public")), [
-    "public/app.js", "public/assets/artist-close.webp", "public/assets/artist-makeup.webp",
+    "public/analytics.js", "public/app.js", "public/assets/artist-close.webp", "public/assets/artist-makeup.webp",
     "public/assets/artist.webp", "public/assets/bride-arch.webp", "public/assets/bride-detail.webp",
     "public/assets/bride-hero.webp", "public/assets/bride-story.webp", "public/assets/find-map-real.png",
     "public/assets/hero.webp", "public/assets/kit.webp", "public/assets/party.webp",
@@ -135,7 +135,8 @@ test("PR17 previews: production public/ tree deliberate, no preview leakage", ()
     "public/config.js", "public/demo-engine.js", "public/favicon.ico", "public/favicon.svg",
     "public/google-map.js", "public/i18n.js", "public/index.html", "public/journey-state.js",
     "public/production-ui.css", "public/production-ui.js",
-    "public/redesign.css", "public/redesign.js", "public/style.css", "public/ui-state.js",
+    "public/redesign.css", "public/redesign.js", "public/robots.txt", "public/sitemap.xml", "public/style.css",
+    "public/ui-state.js",
   ]);
   assert.deepEqual(publicLeakage(walk(join(root, "public")),
     Object.fromEntries(walk(join(root, "public")).filter((r) => /\.(html|css|js|svg)$/.test(r))
@@ -151,9 +152,10 @@ test("PR17 previews: production public/ tree deliberate, no preview leakage", ()
   }
   // Production UI source pinned: any further public/ change must update hashes deliberately.
   const pinned = {
-    "public/index.html": "a0b3effe22efe00d5a8abf627eee4b4268fc45587d90ac5f3b272656dc65a07d",
+    "public/index.html": "5fb5267489ed0470f249803913589036283cfea3b73f45fd4ac558fc2f9d68f8",
     "public/production-ui.css": "08885827433db385048ca10be2e3ccf9522972c4c96344899adbf71d7bffc0c1",
-    "public/production-ui.js": "f2d3cc68d5226cd89351e77a4214825b4877001039c47175be499f81459d39e8",
+    "public/production-ui.js": "79065fe7c2cfc3a53e302ad99064acc2f33c625e4942f7e7facb1aec6c34a958",
+    "public/analytics.js": "2a7a0201e48855a1990fce2869106793c133b9b3bf64aa619c88897557118cde",
     "public/style.css": "1ae4a26369ccd0b0088c5a952e06b12cab40fb26e44bfbf12100b52de39bfe1b",
     "public/redesign.css": "3e615f745aeda331fe6979373e233de9bea4944948d1b981d3a04be150f496b9",
     "public/app.js": "5530f3b530f8cdafac4e8ccf06f5d2907a2e7a13c7202b166ab1cc99f8f75aad",
