@@ -1,0 +1,599 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muhurat — PR17 UI previews (preview only, not production)</title>
+<!--
+  PR17 UI design-system previews. PREVIEW ONLY.
+  - Lives in docs/, never in public/: merging this file cannot change the live site.
+  - No real people, prices, ratings, reviews or availability. Every person/amount is a
+    labelled sample placeholder ("Artist sets price", "₹—"). Commission 10% and the
+    founding offer are the terms Akshat approved on 1 Jan 2027.
+  - Open index.html for the screen index, or index.html?screen=home (etc.) for one screen.
+  - Palette locked: maroon #5B0F1D, ivory #FFF8EE, gold #C99A3C. No blue backgrounds/lines.
+-->
+<style>
+:root{
+  --maroon:#5B0F1D; --maroon-2:#7A1A2E; --maroon-ink:#3D0A14;
+  --ivory:#FFF8EE; --ivory-2:#F7ECD9; --card:#FFFDF8;
+  --gold:#C99A3C; --gold-soft:#E8CF9A; --ink:#2B1B16; --muted:#7A675C;
+  --ok:#2E6B3E; --warn:#9A6A12; --bad:#A4262C; --line:#E4D3B8;
+  --r:16px; --shadow:0 10px 30px rgba(91,15,29,.12);
+  --serif:Georgia,"Playfair Display","Noto Serif Devanagari",serif;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Devanagari",sans-serif;
+}
+*{box-sizing:border-box} html{scroll-behavior:smooth}
+body{margin:0;background:var(--ivory);color:var(--ink);font-family:var(--sans);line-height:1.5}
+a{color:var(--maroon)} button{font:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px;border-radius:6px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px}
+.preview-bar{background:var(--maroon-ink);color:var(--gold-soft);text-align:center;
+  padding:8px 16px;font-size:13px;letter-spacing:.04em}
+.preview-bar b{color:#fff}
+/* ---------- header / nav (single nav only, never top+left duplicate) ---------- */
+header.site{background:var(--maroon);color:var(--ivory);position:sticky;top:0;z-index:5;
+  border-bottom:3px solid var(--gold)}
+header.site .wrap{display:flex;align-items:center;gap:28px;min-height:64px;flex-wrap:wrap}
+.logo{font-family:var(--serif);font-size:26px;color:#fff;text-decoration:none;letter-spacing:.02em}
+.logo span{color:var(--gold-soft)} .logo small{display:block;font-family:var(--sans);
+  font-size:10px;letter-spacing:.28em;color:var(--gold-soft);text-transform:uppercase}
+nav.main{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
+nav.main a{color:var(--ivory);text-decoration:none;padding:10px 14px;border-radius:999px;
+  min-height:44px;display:inline-flex;align-items:center}
+nav.main a[aria-current="page"]{background:rgba(201,154,60,.25);color:#fff;
+  box-shadow:inset 0 0 0 1px var(--gold)}
+.lang{border:1px solid var(--gold);background:transparent;color:var(--gold-soft);
+  border-radius:999px;padding:9px 14px;min-height:44px}
+/* ---------- generic components ---------- */
+.screen{display:none;padding:36px 0 64px}
+.screen.on{display:block}
+.eyebrow{letter-spacing:.24em;text-transform:uppercase;font-size:12px;color:var(--gold);
+  font-weight:700;margin:0 0 8px}
+h1,h2{font-family:var(--serif);color:var(--maroon);line-height:1.15;margin:0 0 12px}
+h1{font-size:clamp(32px,5vw,54px)} h2{font-size:clamp(24px,3.4vw,36px)}
+h3{font-family:var(--serif);color:var(--maroon);margin:0 0 8px;font-size:20px}
+.lede{font-size:18px;color:#4A352C;max-width:62ch}
+.grid{display:grid;gap:20px} .g2{grid-template-columns:repeat(2,1fr)}
+.g3{grid-template-columns:repeat(3,1fr)} .g4{grid-template-columns:repeat(4,1fr)}
+@media(max-width:900px){.g3,.g4{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:640px){.g2,.g3,.g4{grid-template-columns:1fr}
+  header.site .wrap{gap:6px 12px;padding-top:8px;padding-bottom:8px;min-height:0}
+  .logo{font-size:21px}.logo small{font-size:8.5px}
+  nav.main{margin-left:0;order:3;flex-wrap:nowrap;overflow-x:auto;width:100%;
+    scrollbar-width:none;padding-bottom:2px}
+  nav.main a{padding:8px 10px;white-space:nowrap;font-size:14.5px}
+  .lang{margin-left:auto;padding:7px 12px}
+  .preview-bar{font-size:11.5px;padding:6px 10px}
+  .screen{padding:24px 0 48px}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  padding:22px;box-shadow:var(--shadow)}
+.card.flat{box-shadow:none}
+.arch{border-radius:120px 120px var(--r) var(--r);border:2px solid var(--gold);
+  background:linear-gradient(180deg,var(--ivory-2),var(--card));padding:34px 24px 24px;text-align:center}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;
+  padding:12px 24px;border-radius:999px;border:2px solid var(--maroon);font-weight:700;
+  text-decoration:none;background:var(--maroon);color:#fff}
+.btn.gold{background:var(--gold);border-color:var(--gold);color:var(--maroon-ink)}
+.btn.ghost{background:transparent;color:var(--maroon)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.btn.small{min-height:44px;padding:8px 18px}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;
+  font-size:12.5px;font-weight:700;border:1px solid var(--gold);color:var(--maroon);
+  background:var(--ivory-2)}
+.badge.ok{border-color:var(--ok);color:var(--ok);background:#EDF5EE}
+.badge.warn{border-color:var(--warn);color:var(--warn);background:#FBF3DE}
+.badge.off{border-color:var(--muted);color:var(--muted);background:#F1EAE0}
+.badge.bad{border-color:var(--bad);color:var(--bad);background:#FBEDED}
+.sample{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--warn);font-weight:800}
+.muted{color:var(--muted)} .small{font-size:13.5px}
+label{display:block;font-weight:650;margin:14px 0 6px}
+input,select,textarea{width:100%;min-height:48px;padding:11px 14px;border:1.5px solid var(--line);
+  border-radius:12px;background:#fff;font:inherit;color:var(--ink)}
+input[aria-invalid="true"]{border-color:var(--bad)}
+.err{color:var(--bad);font-size:13.5px;margin-top:4px}
+.check{display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-weight:500}
+.check input{width:22px;height:22px;min-height:22px;flex:none;margin-top:2px;accent-color:var(--maroon)}
+table{width:100%;border-collapse:collapse} th,td{padding:10px 8px;text-align:left;
+  border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr.total td{font-weight:800;color:var(--maroon);border-top:2px solid var(--gold)}
+.notice{border-left:5px solid var(--gold);background:var(--ivory-2);border-radius:10px;
+  padding:14px 18px;margin:18px 0}
+.notice.bad{border-color:var(--bad);background:#FBEDED}
+.notice.ok{border-color:var(--ok);background:#EDF5EE}
+.seats{display:flex;gap:8px;margin:14px 0}
+.seat{flex:1;height:14px;border-radius:999px;background:var(--ivory-2);border:1px solid var(--line)}
+.seat.full{background:linear-gradient(90deg,var(--maroon),var(--maroon-2));border-color:var(--maroon)}
+.steps{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0;padding:0;list-style:none}
+.steps li{padding:7px 14px;border-radius:999px;border:1.5px solid var(--line);
+  background:#fff;font-size:13.5px;font-weight:650;color:var(--muted)}
+.steps li.done{border-color:var(--ok);color:var(--ok)}
+.steps li.now{border-color:var(--gold);background:var(--ivory-2);color:var(--maroon)}
+.timeline{list-style:none;margin:0;padding:0 0 0 22px;border-left:3px solid var(--gold-soft)}
+.timeline li{position:relative;padding:0 0 18px}
+.timeline li::before{content:"";position:absolute;left:-30px;top:4px;width:13px;height:13px;
+  border-radius:50%;background:var(--gold);border:3px solid var(--ivory)}
+.skel{border-radius:10px;background:linear-gradient(100deg,var(--ivory-2) 40%,#fff 50%,var(--ivory-2) 60%);
+  min-height:18px;margin:10px 0}
+.state-board{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-top:20px}
+footer.site{background:var(--maroon-ink);color:var(--ivory-2);padding:36px 0;margin-top:0}
+footer.site a{color:var(--gold-soft)}
+/* index */
+.index-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));margin:24px 0}
+.index-grid a.card{text-decoration:none;color:var(--ink);display:block}
+.index-grid a.card:hover{border-color:var(--gold)}
+.swatches{display:flex;gap:14px;flex-wrap:wrap;margin:16px 0}
+.swatch{width:150px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff}
+.swatch i{display:block;height:56px}.swatch p{margin:8px 10px;font-size:13px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="preview-bar"><b>PR17 PREVIEW ONLY</b> — design approval screens. Not the live website. All people &amp; amounts are labelled samples.</div>
+<header class="site"><div class="wrap">
+  <a class="logo" href="?">Muhurat <span>Overflow</span><small>Pool · Plan · Prosper</small></a>
+  <nav class="main" aria-label="Main">
+    <a href="?screen=home">Home</a><a href="?screen=find">Find artists</a>
+    <a href="?screen=how">How pooling works</a><a href="?screen=join">Join as artist / salon</a>
+    <a href="?screen=auth">Sign in</a>
+  </nav>
+  <button class="lang" type="button" lang="hi">हिन्दी</button>
+</div></header>
+
+<main class="wrap">
+<!-- ============ INDEX ============ -->
+<section class="screen" id="screen-index">
+  <p class="eyebrow">PR17 · Design system + previews</p>
+  <h1>Approve each screen before we build it</h1>
+  <p class="lede">Classical maroon, ivory and gold. One clear action per screen.
+  Mobile-first, 44px touch targets, honest states — nothing here is a real person,
+  price or booking. Production UI (PR18–20) starts only after your approval per screen.</p>
+  <div class="swatches" aria-label="Colour palette">
+    <div class="swatch"><i style="background:#5B0F1D"></i><p><b>Maroon</b><br>#5B0F1D</p></div>
+    <div class="swatch"><i style="background:#FFF8EE"></i><p><b>Ivory</b><br>#FFF8EE</p></div>
+    <div class="swatch"><i style="background:#C99A3C"></i><p><b>Gold</b><br>#C99A3C</p></div>
+    <div class="swatch"><i style="background:#2B1B16"></i><p><b>Ink</b><br>#2B1B16</p></div>
+  </div>
+  <div class="index-grid" id="index-grid"></div>
+  <div class="notice"><b>How to approve:</b> open each screen on desktop and mobile.
+  Reply per screen — approve, or say what to change. No screen goes to production without your yes.</div>
+</section>
+
+<!-- ============ 1 HOME ============ -->
+<section class="screen" id="screen-home" data-title="1 · Home + city check" data-note="Hyderabad first, India enquiry">
+  <p class="eyebrow">Party Makeup · Hyderabad first</p>
+  <h1>Peak wedding date?<br>No booking wasted.</h1>
+  <p class="lede">Salons pool extra Party Makeup bookings in the same area and date.
+  At <b>6/6</b>, one verified artist covers the route, stop by stop. Artists set their own price.</p>
+  <div class="grid g2" style="margin-top:24px">
+    <div class="card">
+      <h3>Check your city</h3>
+      <label for="city">City</label>
+      <select id="city"><option>Hyderabad — booking opening first</option>
+      <option>Another city — enquiry &amp; waitlist open</option></select>
+      <label for="area">Area / locality</label>
+      <input id="area" placeholder="e.g. Madhapur" autocomplete="off">
+      <p style="margin-top:18px"><a class="btn" href="?screen=find">Find verified artists</a></p>
+      <p class="small muted">Outside Hyderabad? Send an enquiry — we open booking city by city,
+      only where verified artists are ready. We never show fake availability.</p>
+    </div>
+    <div class="arch">
+      <span class="badge">Pool target 6/6</span>
+      <h2 style="margin-top:14px">How a pool fills</h2>
+      <div class="seats" aria-label="Sample pool, 4 of 6 seats filled">
+        <span class="seat full"></span><span class="seat full"></span><span class="seat full"></span>
+        <span class="seat full"></span><span class="seat"></span><span class="seat"></span></div>
+      <p><b>4/6</b> <span class="sample">Sample</span></p>
+      <p class="muted">Compatible bookings, same area + date. Artist route is staggered,
+      money split is shown before anyone confirms.</p>
+      <a class="btn ghost" href="?screen=how">See how pooling works</a>
+    </div>
+  </div>
+  <div class="grid g3" style="margin-top:20px">
+    <div class="card flat"><h3>Verified, explained</h3><p class="muted">Identity, proof of work and
+      listing consent checked by admin. Certificate not required, proof of work required.</p></div>
+    <div class="card flat"><h3>Artist-set price</h3><p class="muted">The artist fixes the price.
+      Muhurat commission is 10% of the completed service amount — shown in every quote.</p></div>
+    <div class="card flat"><h3>Honest status</h3><p class="muted">Bookable, enquiry-open or
+      coming-soon — every city says its real status. No fake reviews or countdowns.</p></div>
+  </div>
+</section>
+
+<!-- ============ 2 HOW ============ -->
+<section class="screen" id="screen-how" data-title="2 · How pooling works" data-note="6/6, route, split, failover">
+  <p class="eyebrow">How it works</p><h1>Pool. Plan. Prosper.</h1>
+  <div class="grid g3" style="margin-top:20px">
+    <div class="card"><span class="badge">Step 1</span><h3 style="margin-top:10px">Salons add extra bookings</h3>
+      <p class="muted">Party Makeup bookings a salon cannot cover alone go into the pool —
+      same area, same date, staggered time slots.</p></div>
+    <div class="card"><span class="badge">Step 2</span><h3 style="margin-top:10px">Pool reaches 6/6</h3>
+      <p class="muted">A verified artist is invited with the full route, timings and amount.
+      Route and capacity are checked before confirming — never overbooked.</p></div>
+    <div class="card"><span class="badge">Step 3</span><h3 style="margin-top:10px">Artist covers the route</h3>
+      <p class="muted">Stop by stop, with travel time between salons. Money split is agreed
+      before the day, not after.</p></div>
+  </div>
+  <div class="grid g2" style="margin-top:20px">
+    <div class="card"><h3>If the artist says no</h3>
+      <p class="muted">The next eligible artist is invited automatically (failover).
+      If no artist can cover it, the pool is released — nobody is charged for a pool that never confirmed.</p></div>
+    <div class="card"><h3>What it costs</h3>
+      <p class="muted">Artist sets the price. Muhurat takes <b>10% commission</b> on the completed
+      service amount only — not on travel or add-ons. First 10 verified Hyderabad Party Makeup
+      artists: <b>0% on first 3 completed bookings or 90 days</b>.</p></div>
+  </div>
+  <p style="margin-top:22px"><a class="btn" href="?screen=join">Join as artist / salon</a>
+  <a class="btn ghost" href="?screen=find">Find artists</a></p>
+</section>
+
+<!-- ============ 3 FIND ============ -->
+<section class="screen" id="screen-find" data-title="3 · Find artists" data-note="Filters, verified only, empty state">
+  <p class="eyebrow">Find</p><h1>Verified Party Makeup artists</h1>
+  <p class="lede">Only approved artists with explicit listing consent appear here.
+  Prices are set by each artist — no invented rates.</p>
+  <div class="card" style="margin:20px 0">
+    <div class="grid g4">
+      <div><label for="f-city">City</label><select id="f-city"><option>Hyderabad</option></select></div>
+      <div><label for="f-area">Area</label><input id="f-area" placeholder="Any area"></div>
+      <div><label for="f-date">Date</label><input id="f-date" type="date"></div>
+      <div><label for="f-guests">Guests</label><input id="f-guests" type="number" min="1" placeholder="e.g. 6"></div>
+    </div>
+    <p style="margin:16px 0 0"><button class="btn small" type="button">Search</button>
+    <button class="btn small ghost" type="button">Clear filters</button>
+    <span class="badge off" style="margin-left:8px">Mehndi — coming later, not bookable</span></p>
+  </div>
+  <div class="grid g3">
+    <article class="card"><span class="sample">Sample card</span>
+      <h3 style="margin-top:6px">Verified artist</h3>
+      <p><span class="badge ok">✓ Verified — proof checked</span></p>
+      <p class="muted">Area · service radius · languages<br>Party Makeup · home / salon visits</p>
+      <p><b>Artist sets price</b> <span class="muted">(shown in quote)</span></p>
+      <a class="btn small" href="?screen=profile">View profile</a></article>
+    <article class="card"><span class="sample">Sample card</span>
+      <h3 style="margin-top:6px">Verified artist team</h3>
+      <p><span class="badge ok">✓ Verified — proof checked</span></p>
+      <p class="muted">Area · team capacity per slot<br>Party Makeup · salon route cover</p>
+      <p><b>Artist sets price</b> <span class="muted">(shown in quote)</span></p>
+      <a class="btn small" href="?screen=profile">View profile</a></article>
+    <article class="card flat" style="text-align:center">
+      <h3>No artist in your area yet?</h3>
+      <p class="muted">That is the honest answer — we do not fill this page with fake profiles.
+      Join the waitlist and we will tell you when your area opens.</p>
+      <a class="btn small gold" href="?screen=waitlist">Join city waitlist</a></article>
+  </div>
+  <div class="notice"><b>Empty state:</b> “No verified artist matches these filters yet.”
+  Clear filters, change date/area, or join the waitlist. <b>Loading state</b> shows skeleton cards,
+  never a blank page or a false “backend unreachable” banner.</div>
+</section>
+
+<!-- ============ 4 PROFILE ============ -->
+<section class="screen" id="screen-profile" data-title="4 · Artist profile" data-note="Proof, consent, artist price">
+  <p class="eyebrow">Artist profile</p>
+  <div class="grid g2">
+    <div>
+      <span class="sample">Sample profile — not a real person</span>
+      <h1 style="font-size:40px">Verified artist</h1>
+      <p><span class="badge ok">✓ Identity checked</span>
+      <span class="badge ok">✓ Proof of work checked</span>
+      <span class="badge">Listing consent given</span></p>
+      <p class="lede">Party Makeup for guests and family. Real portfolio photos appear here
+      only with the artist’s permission — fitted fully, faces never cropped.</p>
+      <table>
+        <tr><th>Service</th><td>Party Makeup (pooling)</td></tr>
+        <tr><th>Price</th><td><b>Set by the artist</b> — exact amount in your quote</td></tr>
+        <tr><th>Time per guest</th><td>Declared by artist, checked in route plan</td></tr>
+        <tr><th>Capacity</th><td>Declared by artist per slot — never overbooked</td></tr>
+        <tr><th>Areas</th><td>Artist’s declared service areas + travel radius</td></tr>
+        <tr><th>Certificate</th><td>Not required. <b>Proof of work required.</b></td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h3>Ask for a quote</h3>
+      <label for="q-date">Date</label><input id="q-date" type="date">
+      <label for="q-guests">Guests</label><input id="q-guests" type="number" min="1" placeholder="How many guests?">
+      <label for="q-area">Area</label><input id="q-area" placeholder="Your locality">
+      <p style="margin-top:18px"><a class="btn" href="?screen=quote">Get itemised quote</a></p>
+      <p class="small muted">A quote is not a booking and takes no payment.
+      It expires in 48 hours and the price never changes after it is issued.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 5 QUOTE ============ -->
+<section class="screen" id="screen-quote" data-title="5 · Itemised quote" data-note="10% shown, 48h expiry, no payment">
+  <p class="eyebrow">Quote</p><h1>Your itemised quote</h1>
+  <p><span class="badge warn">Sample amounts — real quote uses the artist’s own price</span>
+  <span class="badge">Expires in 48 hours</span></p>
+  <div class="grid g2" style="margin-top:18px">
+    <div class="card">
+      <table>
+        <tr><th>Item</th><th class="num">Amount</th></tr>
+        <tr><td>Party Makeup service subtotal<br><span class="muted small">Artist-set price × guests</span></td><td class="num">₹—</td></tr>
+        <tr><td>Travel (itemised separately)</td><td class="num">₹—</td></tr>
+        <tr><td>Add-ons you chose</td><td class="num">₹—</td></tr>
+        <tr><td>Tax, if applicable</td><td class="num">₹—</td></tr>
+        <tr class="total"><td>Total you pay the artist</td><td class="num">₹—</td></tr>
+      </table>
+      <div class="notice">Muhurat commission is <b>10% of the service subtotal only</b>,
+      paid by the artist after completion — it is <b>not</b> added on top of your total.
+      Travel, add-ons and tax carry no commission.</div>
+    </div>
+    <div class="card">
+      <h3>Before you accept</h3>
+      <ul>
+        <li>Who receives payment, and how — shown in writing.</li>
+        <li>Cancellation terms for this booking.</li>
+        <li>Pool status: collecting / confirmed — never promised early.</li>
+        <li>Accepting is refused if the quote expired or booking is not open in your city.</li>
+      </ul>
+      <p><button class="btn" type="button" disabled>Accept quote — opens at launch</button></p>
+      <p class="small muted">Button stays disabled until Hyderabad launch gates pass.
+      <b>Expired state:</b> “This quote expired. Ask for a fresh quote — prices may have changed.”</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 6 POOL / BOOKING ============ -->
+<section class="screen" id="screen-pool" data-title="6 · Pool + booking status" data-note="Lifecycle, route, payment OFF">
+  <p class="eyebrow">Your pool</p><h1>Pool status, always honest</h1>
+  <ol class="steps" aria-label="Booking progress">
+    <li class="done">✓ Enquiry</li><li class="done">✓ Quote</li>
+    <li class="now">Pool collecting 4/6</li><li>Artist invited</li>
+    <li>Confirmed</li><li>Completed</li>
+  </ol>
+  <div class="grid g2">
+    <div class="card">
+      <h3>Pool <span class="sample">Sample</span></h3>
+      <div class="seats"><span class="seat full"></span><span class="seat full"></span>
+      <span class="seat full"></span><span class="seat full"></span>
+      <span class="seat"></span><span class="seat"></span></div>
+      <p><b>4/6 seats</b> · same area + date · max 3 salons per pool</p>
+      <p class="muted">At 6/6 the artist is invited with route + amount.
+      If the pool does not fill, it is released and nobody is charged.</p>
+      <p><span class="badge off">Online payment — OFF until launch gates pass</span></p>
+      <p class="small muted">When payments open: you pay the verified artist directly.
+      Muhurat never holds your money and never claims escrow it does not have.</p>
+    </div>
+    <div class="card">
+      <h3>Artist route <span class="sample">Sample timings</span></h3>
+      <ul class="timeline">
+        <li><b>Stop 1</b> — salon, slot 1<br><span class="muted">Travel time checked between stops</span></li>
+        <li><b>Stop 2</b> — salon, slot 2<br><span class="muted">Capacity checked per slot</span></li>
+        <li><b>Stop 3</b> — salon, slot 3<br><span class="muted">Route must fit working hours</span></li>
+      </ul>
+      <p class="small muted">Tight route? It can collect bookings but cannot confirm
+      until travel is verified or the slot moves.</p>
+    </div>
+  </div>
+  <div class="state-board">
+    <div class="card flat"><span class="badge bad">Cancelled</span>
+      <p class="small">Seat released once, refund path shown, commission never charged.</p></div>
+    <div class="card flat"><span class="badge bad">No-show</span>
+      <p class="small">Marked with reason, support ticket opened, no completion possible.</p></div>
+    <div class="card flat"><span class="badge warn">Disputed</span>
+      <p class="small">Admin reviews evidence; only admin can return it to confirmed.</p></div>
+    <div class="card flat"><span class="badge ok">Completed</span>
+      <p class="small">Receipt evidence checked, then 10% commission recorded exactly once.</p></div>
+  </div>
+</section>
+
+<!-- ============ 7 AUTH ============ -->
+<section class="screen" id="screen-auth" data-title="7 · Sign in / register" data-note="Consent separate, admin MFA">
+  <p class="eyebrow">Account</p><h1>Sign in</h1>
+  <div class="grid g2" style="margin-top:18px">
+    <div class="card">
+      <h3>Welcome back</h3>
+      <label for="a-email">Email</label><input id="a-email" type="email" autocomplete="email">
+      <label for="a-pass">Password</label><input id="a-pass" type="password" autocomplete="current-password">
+      <p style="margin-top:18px"><button class="btn" type="button">Sign in</button></p>
+      <p class="small muted">Wrong password shows one clear error — never which field was wrong.
+      Admin accounts must also enter a 6-digit authenticator code (MFA).</p>
+      <div class="notice bad"><b>Error state:</b> “Sign-in failed. Check your details and try again.”
+      Too many tries locks the attempt for a short time.</div>
+    </div>
+    <div class="card">
+      <h3>Register as artist / salon</h3>
+      <label for="r-name">Your name / business name</label><input id="r-name">
+      <label for="r-city">City + areas you serve</label><input id="r-city" placeholder="Hyderabad — areas…">
+      <label for="r-proof">Proof of work link</label><input id="r-proof" placeholder="Portfolio / Instagram / photos link">
+      <label class="check"><input type="checkbox">
+        <span>I agree to be <b>listed publicly</b> after verification. (Separate from applying —
+        applying alone never lists you.)</span></label>
+      <p style="margin-top:16px"><button class="btn gold" type="button">Apply for verification</button></p>
+      <p class="small muted">Certificate not required, proof of work required.
+      Never send Aadhaar/PAN/bank details by DM or email — only in the secure application.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 8 ARTIST DASHBOARD ============ -->
+<section class="screen" id="screen-artist" data-title="8 · Artist dashboard" data-note="Offers, price, capacity, founding">
+  <p class="eyebrow">Artist dashboard</p><h1>Your offers &amp; price</h1>
+  <p><span class="badge ok">Verified</span> <span class="badge">Founding artist — 0% first 3 completed bookings / 90 days</span></p>
+  <div class="grid g3" style="margin-top:18px">
+    <div class="card"><h3>New pool offer <span class="sample">Sample</span></h3>
+      <p class="muted">6/6 pool · 3 stops · route + timings + amount shown before you decide.
+      Capacity and working hours already checked.</p>
+      <p><button class="btn small" type="button">Accept offer</button>
+      <button class="btn small ghost" type="button">Reject</button></p>
+      <p class="small muted">Rejecting invites the next artist. No penalty for an honest no.</p></div>
+    <div class="card"><h3>Your price</h3>
+      <label for="p-guest">Price per guest (₹)</label><input id="p-guest" inputmode="numeric" placeholder="You set this">
+      <label for="p-travel">Travel charge (₹)</label><input id="p-travel" inputmode="numeric" placeholder="Itemised separately">
+      <p style="margin-top:14px"><button class="btn small" type="button">Save price</button></p>
+      <p class="small muted">Old quotes keep their old price. New price applies to new quotes only.</p></div>
+    <div class="card"><h3>Capacity &amp; availability</h3>
+      <label for="p-cap">Guests you can cover per slot</label><input id="p-cap" type="number" min="1">
+      <label for="p-mins">Minutes per guest</label><input id="p-mins" type="number" min="1">
+      <p style="margin-top:14px"><button class="btn small" type="button">Save availability</button></p>
+      <p class="small muted">The system never confirms more work than you declared.</p></div>
+  </div>
+  <div class="notice"><b>Commission, in plain words:</b> standard 10% of the completed service
+  amount. Founding offer ends after 3 completed bookings or 90 days, whichever is first —
+  you are told before it ends, and confirmed bookings keep their agreed rate.</div>
+</section>
+
+<!-- ============ 9 SALON DASHBOARD ============ -->
+<section class="screen" id="screen-salon" data-title="9 · Salon dashboard" data-note="Add bookings, fee approval">
+  <p class="eyebrow">Salon dashboard</p><h1>Your pooled bookings</h1>
+  <div class="grid g2" style="margin-top:18px">
+    <div class="card"><h3>Add extra Party Makeup bookings</h3>
+      <label for="s-date">Date</label><input id="s-date" type="date">
+      <label for="s-slot">Slot</label>
+      <select id="s-slot"><option>Morning slot</option><option>Midday slot</option><option>Evening slot</option></select>
+      <label for="s-count">Bookings to pool</label><input id="s-count" type="number" min="1" max="6">
+      <label class="check"><input type="checkbox">
+        <span>Customers agreed their booking may be covered by a pooled verified artist.</span></label>
+      <p style="margin-top:16px"><button class="btn" type="button">Add to pool</button></p></div>
+    <div class="card"><h3>Pool needing your approval <span class="sample">Sample</span></h3>
+      <div class="seats"><span class="seat full"></span><span class="seat full"></span>
+      <span class="seat full"></span><span class="seat full"></span>
+      <span class="seat full"></span><span class="seat full"></span></div>
+      <p><b>6/6</b> · artist accepted · amount split shown for every salon</p>
+      <table><tr><th>Your share</th><th class="num">Amount</th></tr>
+      <tr><td>Service share</td><td class="num">₹—</td></tr>
+      <tr><td>Travel share</td><td class="num">₹—</td></tr></table>
+      <p style="margin-top:14px"><button class="btn small" type="button">Approve amount</button>
+      <button class="btn small ghost" type="button">Not approve</button></p>
+      <p class="small muted">Pool confirms only when every salon + admin approve the real amount.
+      No fixed fee is ever quoted by the system.</p></div>
+  </div>
+</section>
+
+<!-- ============ 10 ADMIN ============ -->
+<section class="screen" id="screen-admin" data-title="10 · Admin / support" data-note="Verification queue, SLA, health">
+  <p class="eyebrow">Admin</p><h1>Verification, support, health</h1>
+  <p><span class="badge">MFA required</span> <span class="badge off">All launch flags OFF</span>
+  <span class="badge warn">Hyderabad launch gate: not signed yet</span></p>
+  <div class="grid g3" style="margin-top:18px">
+    <div class="card"><h3>Verification queue</h3>
+      <ol class="steps"><li class="done">Application</li><li class="now">Identity</li>
+      <li>Proof</li><li>Terms</li><li>Verified</li><li>Listed</li></ol>
+      <p class="small muted">No step can be skipped, nobody is auto-approved.
+      “Verified” and “listed” are different — listing needs explicit consent.</p>
+      <p><button class="btn small" type="button">Review next application</button></p></div>
+    <div class="card"><h3>Support tickets</h3>
+      <p class="muted">First response target: 24 hours (4 hours if high priority).
+      Internal notes are never shown to the customer.</p>
+      <p><span class="badge warn">Open — sample</span> <span class="badge ok">Resolved — sample</span></p>
+      <p><button class="btn small ghost" type="button">Open support queue</button></p></div>
+    <div class="card"><h3>System health</h3>
+      <table>
+        <tr><td>Payments provider</td><td><span class="badge off">OFF</span></td></tr>
+        <tr><td>SMS / WhatsApp</td><td><span class="badge off">OFF</span></td></tr>
+        <tr><td>Mehndi</td><td><span class="badge off">OFF</span></td></tr>
+        <tr><td>Backup verified</td><td><span class="badge warn">Check due</span></td></tr>
+      </table>
+      <p class="small muted">Every sensitive action is audited with who + when.</p></div>
+  </div>
+</section>
+
+<!-- ============ 11 WAITLIST / JOIN ============ -->
+<section class="screen" id="screen-waitlist" data-title="11 · City waitlist + join" data-note="India enquiry, consent, STOP">
+  <p class="eyebrow">All India</p><h1>Your city is next, honestly</h1>
+  <p class="lede">Enquiries and artist applications are open across India.
+  Booking opens city by city — Hyderabad first — only where verified artists are ready.</p>
+  <div class="grid g2" style="margin-top:20px">
+    <div class="card" id="join-card"><h3>Customer waitlist</h3>
+      <label for="w-city">City</label><input id="w-city" placeholder="Your city">
+      <label for="w-service">Service</label>
+      <select id="w-service"><option>Party Makeup</option><option>Mehndi (waitlist only)</option></select>
+      <label class="check"><input type="checkbox">
+        <span>Tell me when booking opens in my city. One message, no spam.
+        Reply <b>STOP</b> anytime and we stop that channel immediately.</span></label>
+      <p style="margin-top:16px"><button class="btn" type="button">Join waitlist</button></p>
+      <p class="small muted">This is <b>not a booking</b> and takes no payment.</p></div>
+    <div class="card"><h3>Artist / salon application</h3>
+      <label for="j-city">City + service areas</label><input id="j-city" placeholder="City — areas you cover">
+      <label for="j-radius">Travel radius (km)</label><input id="j-radius" type="number" min="0">
+      <label for="j-proof">Proof of work link</label><input id="j-proof" placeholder="Portfolio link">
+      <p style="margin-top:16px"><a class="btn gold" href="?screen=auth">Apply for verification</a></p>
+      <p class="small muted">Certificate not required, proof of work required.
+      Founding offer is only for the first 10 verified Hyderabad Party Makeup artists.</p></div>
+  </div>
+</section>
+<section class="screen" id="screen-join" data-title="11b · Join (same as waitlist)" data-note="Alias">
+  <p class="lede">Joining uses the waitlist + application screen.</p>
+  <p><a class="btn" href="?screen=waitlist">Open join screen</a></p>
+</section>
+
+<!-- ============ 12 POLICIES / SUPPORT / STATES ============ -->
+<section class="screen" id="screen-policies" data-title="12 · Policies, support, states" data-note="Hindi, grievance, all states">
+  <p class="eyebrow">Trust</p><h1>Policies &amp; support</h1>
+  <div class="grid g3" style="margin-top:18px">
+    <div class="card"><h3>Terms · Privacy · Cancellation</h3>
+      <p class="muted">Plain-language pages, same in English and Hindi for critical flows.
+      Operator name, grievance contact and refund rules shown before any payment opens.</p>
+      <p lang="hi" class="muted">रद्दीकरण और धनवापसी के नियम भुगतान से पहले स्पष्ट दिखेंगे।</p></div>
+    <div class="card"><h3>Talk to support</h3>
+      <label for="t-msg">What happened?</label>
+      <textarea id="t-msg" rows="3" placeholder="Booking date, area, problem…"></textarea>
+      <p style="margin-top:14px"><button class="btn small" type="button">Send to support</button></p>
+      <p class="small muted">You get a ticket number. Success is shown only after the server confirms.</p></div>
+    <div class="card"><h3>Message choices</h3>
+      <p class="muted">SMS, WhatsApp and email each need their own yes.
+      Marketing yes never switches on OTP messages.</p>
+      <p><span class="badge off">SMS OFF</span> <span class="badge off">WhatsApp OFF</span>
+      <span class="badge off">Email marketing OFF</span></p>
+      <p class="small muted">STOP stops only that channel, immediately, and cancels its queued messages.</p></div>
+  </div>
+  <h2 style="margin-top:34px">Every state, designed</h2>
+  <div class="state-board">
+    <div class="card flat"><h3>Loading</h3><div class="skel" style="width:70%"></div>
+      <div class="skel"></div><div class="skel" style="width:45%"></div>
+      <p class="small muted">Skeleton, never blank, never false error banner.</p></div>
+    <div class="card flat"><h3>Empty</h3><p class="muted">“Nothing here yet — here is the one next step.”</p>
+      <button class="btn small ghost" type="button">Next step</button></div>
+    <div class="card flat"><h3>Error</h3><div class="notice bad" style="margin:0">
+      Something failed. Your data is safe. <b>Try again</b></div></div>
+    <div class="card flat"><h3>Success</h3><div class="notice ok" style="margin:0">
+      Done — confirmed by server, with reference number.</div></div>
+    <div class="card flat"><h3>Feature OFF</h3><p><span class="badge off">Not open yet</span></p>
+      <p class="small muted">Honest label + waitlist, never a dead button.</p></div>
+    <div class="card flat"><h3>Form error</h3>
+      <label for="e-demo">Phone</label><input id="e-demo" aria-invalid="true" value="123">
+      <p class="err">Enter a valid 10-digit phone number.</p></div>
+  </div>
+</section>
+</main>
+
+<footer class="site"><div class="wrap">
+  <p><b style="font-family:var(--serif);font-size:20px;color:#fff">Muhurat Overflow</b> — Pool. Plan. Prosper.</p>
+  <p class="small">Hyderabad first · India enquiry open · Party Makeup pooling ·
+  Certificate not required, proof of work required.<br>
+  <a href="?screen=policies">Terms</a> · <a href="?screen=policies">Privacy</a> ·
+  <a href="?screen=policies">Cancellation</a> · <a href="?screen=waitlist">City waitlist</a></p>
+  <p class="small muted" style="color:#C9B299">PR17 preview — operator/grievance details appear here before paid launch.</p>
+</div></footer>
+
+<script>
+// Screen router for previews only: ?screen=home|how|find|profile|quote|pool|auth|artist|salon|admin|waitlist|policies
+const params = new URLSearchParams(location.search);
+const wanted = params.get("screen");
+const screens = [...document.querySelectorAll(".screen")];
+const grid = document.getElementById("index-grid");
+for (const s of screens) {
+  if (!s.dataset.title) continue;
+  const id = s.id.replace("screen-", "");
+  const a = document.createElement("a");
+  a.className = "card"; a.href = "?screen=" + id;
+  a.innerHTML = "<h3></h3><p class='muted small'></p>";
+  a.querySelector("h3").textContent = s.dataset.title;
+  a.querySelector("p").textContent = s.dataset.note || "";
+  grid.appendChild(a);
+}
+const target = wanted ? document.getElementById("screen-" + wanted) : null;
+if (target) {
+  target.classList.add("on");
+  document.title = "Muhurat preview — " + (target.dataset.title || wanted);
+  for (const a of document.querySelectorAll("nav.main a"))
+    if (a.getAttribute("href") === "?screen=" + wanted) a.setAttribute("aria-current", "page");
+} else {
+  document.body.classList.add("index");
+  document.getElementById("screen-index").classList.add("on");
+}
+</script>
+</body>
+</html>
