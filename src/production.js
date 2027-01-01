@@ -1086,7 +1086,9 @@ export function setWhatsappOptIn(store, actor, optIn) {
       store.communicationSuppressions.push({ id: `suppress-${++store.opsSeq}`,
         userId: actor.id, channel: "whatsapp", reason: "opt_out", at, clearedAt: null });
     for (const n of store.notifications || [])
-      if (n.userId === actor.id && ["queued_manual_send", "retry_queued_manual_send"].includes(n.status)) {
+      if (n.userId === actor.id &&
+          String(n.channel || "whatsapp").trim().toLowerCase() === "whatsapp" &&
+          ["queued_manual_send", "retry_queued_manual_send"].includes(n.status)) {
         n.status = "cancelled_opt_out"; n.nextRetryAt = null; }
   }
   audit(store, actor, optIn ? "whatsapp_opt_in" : "whatsapp_opt_out", actor.id);
@@ -1097,7 +1099,7 @@ export function enqueueWhatsapp(store, { user, template, message, target = null,
   // PR14: flag + consent + no STOP. Legacy manual queue keeps opt-in field.
   if (!user?.phone || !canCommunicate(store, user, "whatsapp", env).allowed) return null;
   const text = String(message || "").slice(0, 500);
-  const item = { id: id(store, "wa"), userId: user.id, role: user.role, phoneMasked: "••••••" + user.phone.slice(-4),
+  const item = { id: id(store, "wa"), channel: "whatsapp", userId: user.id, role: user.role, phoneMasked: "••••••" + user.phone.slice(-4),
     template, message: text, target, status: "queued_manual_send",
     attempts: 0, maxAttempts: 3, lastAttemptAt: null, nextRetryAt: null, failureReason: null,
     waLink: `https://wa.me/91${user.phone}?text=${encodeURIComponent(text)}`,

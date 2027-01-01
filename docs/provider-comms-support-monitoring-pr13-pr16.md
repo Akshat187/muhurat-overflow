@@ -40,8 +40,11 @@ consent (`communications-consent-v1`) **and** no active STOP suppression.
 Marketing consent never enables transactional OTP, and vice versa.
 
 - `POST /api/communications/consent` — explicit boolean per channel.
-- `POST /api/communications/stop` — one channel or `all`; immediate,
-  idempotent, cancels queued manual notifications, sends nothing itself.
+- `POST /api/communications/stop` — explicit channel is mandatory (one
+  channel or `all`; missing channel refuses, never silently stops all);
+  immediate, idempotent, cancels queued manual notifications for that
+  channel only (legacy channel-less rows scope to WhatsApp), sends
+  nothing itself.
 - `GET /api/communications/me`, `GET /api/admin/communications` (summary
   counts only, no identities).
 - WhatsApp manual queue: queueing requires flag+consent+no STOP in
@@ -53,12 +56,16 @@ Marketing consent never enables transactional OTP, and vice versa.
 
 - `FEATURE_SUPPORT=1` required for new tickets in explicit env; existing
   tickets stay admin-visible/resolvable if the flag is turned OFF.
-- `POST /api/support/tickets` (auth, rate-limited, idempotency key,
-  category/subject/body validated; linked pool/payment must belong to the
-  requester), `GET /api/support/tickets` (own, or all for admin),
-  `POST /api/support/tickets/:id/message`,
-  `POST /api/admin/support/tickets/:id/status` (admin, `expectedVersion`
-  optimistic lock, resolution/closure note required, audited).
+- `POST /api/support/tickets` (auth, rate-limited, **mandatory**
+  idempotency key in body or `Idempotency-Key` header — missing/blank/
+  oversized refuses, same key + different payload incl. priority
+  conflicts; category/subject/body validated; linked pool/payment must
+  belong to the requester), `GET /api/support/tickets` (own, or all for
+  admin), `POST /api/support/tickets/:id/message`,
+  `POST /api/admin/support/tickets/:id/status` (admin). **Every support
+  mutation requires `expectedVersion`** as the exact integer version
+  loaded: missing/non-integer refuses, stale conflicts `409`, no silent
+  overwrite. Resolution/closure note required, audited.
 - Admin internal notes are never shown to the ticket owner. User reply
   reopens `waiting_user`/`resolved` to `in_progress`; closed is final.
 - First-response target reporting: 24h (4h high priority) in monitoring.
@@ -73,7 +80,11 @@ Marketing consent never enables transactional OTP, and vice versa.
 - `POST /api/admin/backup/verify` (admin, rate-limited, audited) verifies
   a downloaded backup without restoring it anywhere: format, not
   redacted, SHA-256 over the exact snapshot string, in-memory restore,
-  headline counts match. Response never echoes the snapshot.
+  and **mandatory exact headline counts** (`users, vendors, pools,
+  payments, payouts, refunds, notifications, audit, waitlist` — all
+  present as non-negative integers, no extras, each matching the
+  restored store / waitlist export). A backup without counts never
+  verifies. Response never echoes the snapshot.
 - Backup runbook: hourly scheduled independent artifact (existing);
   weekly admin download stored off-AWS; verify with the endpoint above or
   `node scripts/restore-backup-check.mjs <file>`; real restore only with

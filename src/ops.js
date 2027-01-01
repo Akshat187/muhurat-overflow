@@ -129,6 +129,17 @@ export function recordCommunicationConsent(store, actor, input = {}, now = new D
     actor.id, { channel, version: CONSENT_VERSION, cancelledQueued });
   return { ...communicationState(store, actor.id), cancelledQueued };
 }
+// Queued notifications carry their channel; legacy rows predate the field
+// and are WhatsApp manual-queue items, so they scope to whatsapp only.
+export function notificationChannel(notification) {
+  return String(notification?.channel || "whatsapp").trim().toLowerCase();
+}
+function notificationMatchesChannel(notification, channel) {
+  const own = notificationChannel(notification);
+  if (own === channel) return true;
+  // A generic queued email is stopped by either email STOP scope.
+  return own === "email" && ["email_marketing", "email_transactional"].includes(channel);
+}
 function suppressChannel(store, actor, channel, reason, now) {
   const at = now.toISOString();
   if (!store.communicationSuppressions.some(
@@ -141,16 +152,21 @@ function suppressChannel(store, actor, channel, reason, now) {
   if (channel === "whatsapp") { actor.whatsappOptIn = false; actor.whatsappOptInAt = null; }
   let cancelled = 0;
   for (const n of store.notifications || [])
-    if (n.userId === actor.id && ["queued_manual_send", "retry_queued_manual_send"].includes(n.status)) {
+    if (n.userId === actor.id && notificationMatchesChannel(n, channel) &&
+        ["queued_manual_send", "retry_queued_manual_send"].includes(n.status)) {
       n.status = "cancelled_opt_out"; n.nextRetryAt = null; cancelled++;
     }
   return cancelled;
 }
-// STOP is immediate, idempotent and cancels anything queued. One channel
-// or "all". It never sends a confirmation message by itself.
+// STOP is immediate, idempotent and cancels queued items for the named
+// channel only. The channel is mandatory: one channel or explicit "all";
+// a missing channel never silently stops everything. It never sends a
+// confirmation message by itself.
 export function communicationStop(store, actor, input = {}, now = new Date()) {
   ensureOpsStore(store);
-  const raw = String(input.channel || "all").trim().toLowerCase();
+  if (typeof input.channel !== "string" || !input.channel.trim())
+    throw err("BAD_CHANNEL", "STOP requires an explicit channel, or all");
+  const raw = input.channel.trim().toLowerCase();
   const channels = raw === "all" ? Object.keys(COMMUNICATION_CHANNELS) : [channelOrThrow(raw)];
   let cancelledQueued = 0;
   for (const channel of channels) cancelledQueued += suppressChannel(store, actor, channel, "stop", now);
@@ -236,21 +252,25 @@ export function createSupportTicket(store, actor, input = {}, env = process.env,
       throw err("PAYMENT_NOT_YOURS", "That payment is not linked to your account", 403);
     paymentId = payment.id;
   }
-  const idempotencyKey = clean(input.idempotencyKey, 120);
-  const fingerprint = sha(JSON.stringify({ u: actor.id, category, subject, body, poolId, paymentId }));
-  if (idempotencyKey) {
-    const prior = store.supportTickets.find((t) => t.userId === actor.id &&
-      t.idempotencyKeyHash === sha(idempotencyKey));
-    if (prior) {
-      if (prior.fingerprint !== fingerprint)
-        throw err("IDEMPOTENCY_CONFLICT", "That idempotency key was used for a different ticket", 409);
-      return { ticket: publicTicket(prior, actor), duplicate: true };
-    }
+  // Idempotency key is mandatory: a retried create must never duplicate
+  // a ticket. Reject missing/non-string/oversized keys, never invent one.
+  if (typeof input.idempotencyKey !== "string" || !input.idempotencyKey.trim() ||
+      input.idempotencyKey.trim().length > 120)
+    throw err("IDEMPOTENCY_REQUIRED", "idempotencyKey is required (1-120 characters)");
+  const idempotencyKey = input.idempotencyKey.trim();
+  const fingerprint = sha(JSON.stringify(
+    { u: actor.id, category, subject, body, priority, poolId, paymentId }));
+  const prior = store.supportTickets.find((t) => t.userId === actor.id &&
+    t.idempotencyKeyHash === sha(idempotencyKey));
+  if (prior) {
+    if (prior.fingerprint !== fingerprint)
+      throw err("IDEMPOTENCY_CONFLICT", "That idempotency key was used for a different ticket", 409);
+    return { ticket: publicTicket(prior, actor), duplicate: true };
   }
   const at = now.toISOString();
   const ticket = { id: nextId(store, "ticket"), userId: actor.id, userRole: actor.role,
     category, subject, priority, status: "open", version: 1, poolId, paymentId,
-    idempotencyKeyHash: idempotencyKey ? sha(idempotencyKey) : null, fingerprint,
+    idempotencyKeyHash: sha(idempotencyKey), fingerprint,
     messages: [{ id: nextId(store, "msg"), authorId: actor.id, authorRole: actor.role,
       body, visibility: "public", at }],
     history: [{ from: null, to: "open", actorId: actor.id, at, note: null }],
@@ -266,10 +286,22 @@ export function listSupportTickets(store, actor) {
     .slice().sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
     .map((t) => publicTicket(t, actor));
 }
+// Optimistic lock is mandatory on every support mutation: the caller must
+// send the exact integer version it loaded. Missing/non-integer fails
+// closed; a stale version conflicts instead of overwriting newer state.
+function assertExpectedTicketVersion(ticket, input) {
+  if (input.expectedVersion == null)
+    throw err("EXPECTED_VERSION_REQUIRED", "expectedVersion is required");
+  if (!Number.isInteger(input.expectedVersion))
+    throw err("BAD_VERSION", "expectedVersion must be a whole number");
+  if (input.expectedVersion !== ticket.version)
+    throw err("VERSION_CONFLICT", "Ticket changed since you loaded it; reload first", 409);
+}
 export function addSupportMessage(store, actor, ticketId, input = {}, now = new Date()) {
   const ticket = ticketOf(store, ticketId);
   const admin = actor.role === "admin";
   if (!admin && ticket.userId !== actor.id) throw err("FORBIDDEN", "Not your ticket", 403);
+  assertExpectedTicketVersion(ticket, input);
   if (ticket.status === "closed") throw err("TICKET_CLOSED", "This ticket is closed", 409);
   const body = clean(input.body, 2000);
   if (body.length < 2) throw err("BAD_BODY", "Message is too short");
@@ -298,12 +330,7 @@ export function setSupportStatus(store, actor, ticketId, input = {}, now = new D
   const ticket = ticketOf(store, ticketId);
   const to = String(input.status || "").trim().toLowerCase();
   if (!SUPPORT_STATUSES.includes(to)) throw err("BAD_STATUS", "Unknown support status");
-  if (input.expectedVersion != null) {
-    if (!Number.isInteger(input.expectedVersion))
-      throw err("BAD_VERSION", "expectedVersion must be a whole number");
-    if (input.expectedVersion !== ticket.version)
-      throw err("VERSION_CONFLICT", "Ticket changed since you loaded it; reload first", 409);
-  }
+  assertExpectedTicketVersion(ticket, input);
   if (to === ticket.status) return publicTicket(ticket, actor);
   if (!(SUPPORT_TRANSITIONS[ticket.status] || []).includes(to))
     throw err("BAD_TRANSITION", `Ticket cannot move ${ticket.status} -> ${to}`, 409);
@@ -399,17 +426,40 @@ export function verifyBackupArtifact(backup, restoreStore) {
     try { restored = restoreStore(snapshot); } catch { restored = null; }
   }
   check("snapshot_restores", !!restored, restored ? "in-memory restore ok" : "restore failed");
-  if (restored && backup.counts) {
-    const counts = { users: restored.users.size, vendors: restored.vendors.size,
+  // Headline counts are mandatory and exact: every key present as a
+  // non-negative integer, no extras, each equal to the restored store.
+  // A backup without counts can never verify ok.
+  const REQUIRED_COUNTS = ["users", "vendors", "pools", "payments", "payouts",
+    "refunds", "notifications", "audit", "waitlist"];
+  const counts = backup.counts;
+  const countsValid = !!counts && typeof counts === "object" && !Array.isArray(counts) &&
+    REQUIRED_COUNTS.every((k) => Number.isInteger(counts[k]) && counts[k] >= 0) &&
+    Object.keys(counts).every((k) => REQUIRED_COUNTS.includes(k));
+  check("counts_present", countsValid, countsValid
+    ? "all headline counts present"
+    : `counts must contain exactly ${REQUIRED_COUNTS.join(", ")} as non-negative integers`);
+  if (restored && countsValid) {
+    // Waitlist rows may be exported outside the snapshot manifest; when a
+    // waitlistExport block is present it is the count authority, else the
+    // restored snapshot waitlist is.
+    const waitlistActual = backup.waitlistExport
+      ? (Number.isInteger(backup.waitlistExport.count) &&
+         Array.isArray(backup.waitlistExport.rows) &&
+         backup.waitlistExport.count === backup.waitlistExport.rows.length
+          ? backup.waitlistExport.count : -1)
+      : (restored.waitlist || []).length;
+    const actual = { users: restored.users.size, vendors: restored.vendors.size,
       pools: restored.pools.size, payments: (restored.payments || []).length,
       payouts: (restored.payouts || []).length, refunds: (restored.refunds || []).length,
       notifications: (restored.notifications || []).length,
-      audit: (restored.audit || []).length };
-    const mismatches = Object.entries(counts)
-      .filter(([k, v]) => backup.counts[k] != null && backup.counts[k] !== v)
-      .map(([k, v]) => `${k}: backup ${backup.counts[k]} vs restored ${v}`);
+      audit: (restored.audit || []).length, waitlist: waitlistActual };
+    const mismatches = Object.entries(actual)
+      .filter(([k, v]) => counts[k] !== v)
+      .map(([k, v]) => `${k}: backup ${counts[k]} vs restored ${v}`);
     check("counts_match", mismatches.length === 0,
       mismatches.length ? mismatches.join("; ") : "headline counts match");
+  } else {
+    check("counts_match", false, countsValid ? "snapshot did not restore" : "counts missing or invalid");
   }
   return { ok: checks.every((c) => c.ok), checks,
     exportedAt: backup.exportedAt || null,

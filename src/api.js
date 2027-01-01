@@ -409,7 +409,8 @@ export function createApi(options = {}) {
       }
       if (path === "/api/support/tickets") {
         requireUser(actor); rateLimit("support", actor.id);
-        const result = createSupportTicket(store, actor, body, envOf());
+        const result = createSupportTicket(store, actor,
+          { ...body, idempotencyKey: body.idempotencyKey ?? normalizedHeaders["idempotency-key"] }, envOf());
         return ok(result.duplicate ? 200 : 201, result);
       }
       if (supportMessageRoute) {
