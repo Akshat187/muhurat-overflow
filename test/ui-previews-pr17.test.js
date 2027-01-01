@@ -231,7 +231,8 @@ test("PR17 previews: isolated guard regressions catch every failure mode", () =>
     "Customers say we are great", "Best makeup experience ever", "“Loved it so much” — Priya",
     "1000+ happy customers joined", "Guaranteed income", "Earn ₹5000", "Only 2 seats left", "Hurry",
     // Qualitative rating/testimonial praise with no number and no "testimonial" word.
-    "Highly rated artist", "Top-rated in Hyderabad", "Well rated by salons", "Rated excellent",
+    "Highly rated artist", "Top-rated artist", "Top-rated in Hyderabad", "Well rated by salons", "Rated excellent",
+    "Priya testimonial", "Priya's testimonial", "Testimonial from Priya",
     "Excellent reviews", "Outstanding rating", "Rating: perfect", "Five-star artist", "5-star service",
     "Four point eight out of five", "Loved by Hyderabad brides", "Trusted by customers",
     "Recommended by clients", "Brides love her work", "Happy customers", "Satisfied clients",
