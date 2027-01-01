@@ -28,12 +28,18 @@ prices and launch gates pass.
 ## Analytics (OFF by default)
 - `FEATURE_ANALYTICS` defaults OFF; only exact `1` in an explicit
   environment enables the flag server-side.
-- `public/analytics.js` sends nothing unless the visitor granted
-  analytics consent (`MuhuratAnalytics.setConsent(true)`) **and** a
-  first-party (same-origin) endpoint is configured — see the
+- `public/analytics.js` sends nothing unless the browser flag
+  `window.MUHURAT_ANALYTICS_ENABLED` is exactly boolean `true`, the
+  visitor granted analytics consent
+  (`MuhuratAnalytics.setConsent(true)`) **and** a first-party
+  (same-origin) endpoint is configured — see the
   first-party endpoint rule below. Do Not Track always wins.
   Events tracked before consent are dropped, never queued or flushed
-  when consent is granted later.
+  when consent is granted later. The shipped `public/config.js` sets
+  the browser flag `false` and endpoint empty; deploy may set exactly
+  `true` only when server `FEATURE_ANALYTICS=1` in an explicit
+  environment plus consent UI/retention gates pass. Absent, `false`,
+  `"1"` and `1` all fail closed in the browser.
 - No cookies, no localStorage, no fingerprinting, no third-party script.
 - Allowlisted events only: `page_view`, `city_check`, `enquiry_submit`,
   `waitlist_submit`, `artist_apply_click`, `salon_apply_click`.
@@ -96,5 +102,7 @@ system from MuhuratAnalytics:
   for analytics.
 - Do not describe analytics as "no third-party script" for the whole
   page: that claim covers `public/analytics.js` only. SentinelTrace
-  (and Razorpay checkout, when used) are separate third-party scripts
-  with their own consent/privacy handling.
+  (and Razorpay checkout, when used) are separate third-party scripts.
+  The SentinelTrace script tag currently loads async on page load; do
+  not claim it is consent-first unless a real consent gate is added
+  before that tag and tested. Page privacy copy must state this truth.

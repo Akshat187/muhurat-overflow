@@ -11,7 +11,10 @@ const read = (rel) => readFileSync(join(root, rel), "utf8");
 const html = read("public/index.html");
 
 test("PR21 SEO: honest title/description/canonical/OG, Hyderabad first", () => {
-  assert.match(html, /<title>Muhurat Overflow — Party Makeup pooling, Hyderabad first<\/title>/);
+  assert.match(html, /<title>Muhurat Overflow — Preparing Party Makeup pooling, Hyderabad first<\/title>/);
+  assert.match(html, /property="og:title" content="Muhurat Overflow — Preparing Party Makeup pooling, Hyderabad first"/);
+  assert.match(html, /name="twitter:title" content="Muhurat Overflow — Preparing Party Makeup pooling, Hyderabad first"/);
+  assert.doesNotMatch(html, /Muhurat Overflow — Party Makeup pooling, Hyderabad first/);
   assert.match(html, /name="description" content="[^"]*Hyderabad first; other Indian cities can send an enquiry or join the waitlist/);
   assert.match(html, /rel="canonical" href="https:\/\/muhurat\.amplify\.app\/"/);
   assert.match(html, /property="og:url" content="https:\/\/muhurat\.amplify\.app\/"/);
@@ -52,7 +55,7 @@ test("PR21 analytics: flag OFF by default, exact 1 + explicit env only", () => {
 function loadAnalytics(extra = {}) {
   const sent = [];
   const sandbox = {
-    window: { location: { origin: "https://muhurat.amplify.app" } }, navigator: {}, URL,
+    window: { location: { origin: "https://muhurat.amplify.app" }, MUHURAT_ANALYTICS_ENABLED: true }, navigator: {}, URL,
     fetch: (url, opts) => { sent.push({ url, body: JSON.parse(opts.body) }); return Promise.resolve({}); },
     ...extra,
   };
@@ -61,6 +64,26 @@ function loadAnalytics(extra = {}) {
   vm.runInContext(read("public/analytics.js"), sandbox);
   return { api: sandbox.window.MuhuratAnalytics, sent, sandbox };
 }
+
+test("PR21 analytics: browser flag fail-closed unless exactly boolean true", () => {
+  const { api, sent, sandbox } = loadAnalytics();
+  sandbox.window.MUHURAT_ANALYTICS_ENDPOINT = "/api/analytics";
+  api.setConsent(true);
+  for (const flag of [undefined, false, "1", 1, "true", null]) {
+    sandbox.window.MUHURAT_ANALYTICS_ENABLED = flag;
+    assert.equal(api._enabled(), false, String(flag));
+    assert.equal(api.track("page_view", {}), false, String(flag));
+  }
+  assert.equal(sent.length, 0);
+  sandbox.window.MUHURAT_ANALYTICS_ENABLED = true;
+  assert.equal(api._enabled(), true);
+  assert.equal(api.track("page_view", {}), true);
+  assert.equal(sent.length, 1);
+  // Shipped deploy config defaults OFF with no endpoint.
+  const config = read("public/config.js");
+  assert.match(config, /window\.MUHURAT_ANALYTICS_ENABLED = false;/);
+  assert.match(config, /window\.MUHURAT_ANALYTICS_ENDPOINT = "";/);
+});
 
 test("PR21 analytics: pre-consent events dropped, never flushed; PII stripped", () => {
   const { api, sent, sandbox } = loadAnalytics();
@@ -170,4 +193,9 @@ test("PR21 doc: events table, first-party rule, SentinelTrace separation", () =>
   assert.match(doc, /same-origin/);
   assert.match(doc, /SentinelTrace is separate from analytics/);
   assert.match(doc, /do \*\*not\*\* enable, disable or govern/);
+  assert.match(doc, /MUHURAT_ANALYTICS_ENABLED/);
+  assert.match(doc, /do\s+not claim it is consent-first/);
+  // Truth gate: script tag loads async, so copy must not claim consent-first.
+  assert.match(html, /SentinelTrace security telemetry script loads async/);
+  assert.doesNotMatch(html, /SentinelTrace telemetry is consent-first/);
 });

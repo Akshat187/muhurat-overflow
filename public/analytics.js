@@ -1,8 +1,12 @@
 /* Muhurat privacy analytics (PR21). OFF by default.
    No cookies, no localStorage, no fingerprinting, no third-party script.
-   Nothing is sent unless BOTH are true: the visitor granted analytics
-   consent via MuhuratAnalytics.setConsent(true), and a FIRST-PARTY
-   endpoint is configured in window.MUHURAT_ANALYTICS_ENDPOINT.
+   Nothing is sent unless ALL are true: the browser flag
+   window.MUHURAT_ANALYTICS_ENABLED is exactly boolean true (set at
+   deploy time only when server FEATURE_ANALYTICS=1 in an explicit
+   environment; absent/false/"1"/1 fail closed), the visitor granted
+   analytics consent via MuhuratAnalytics.setConsent(true), and a
+   FIRST-PARTY endpoint is configured in
+   window.MUHURAT_ANALYTICS_ENDPOINT.
    First-party means same-origin only: a root-relative path such as
    "/api/analytics", or an absolute URL whose origin is exactly this
    page's origin. Any other host (including the API host, a CDN or a
@@ -71,9 +75,12 @@
       return url.href;
     } catch (err) { return ""; }
   }
+  function enabled() {
+    return window.MUHURAT_ANALYTICS_ENABLED === true;
+  }
   function send(event) {
     var url = endpoint();
-    if (!url || !consent || dnt()) return false;
+    if (!enabled() || !url || !consent || dnt()) return false;
     try {
       fetch(url, { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify(event), keepalive: true, credentials: "omit" }).catch(function () {});
@@ -89,10 +96,11 @@
       // Pre-consent (or no first-party endpoint / DNT): drop the event.
       // It is never buffered, so granting consent later cannot flush
       // earlier activity.
-      if (EVENTS.indexOf(name) === -1 || dnt() || !consent || !endpoint()) return false;
+      if (EVENTS.indexOf(name) === -1 || !enabled() || dnt() || !consent || !endpoint()) return false;
       return send({ event: name, props: sanitise(props) });
     },
     _queueLength: function () { return 0; },
+    _enabled: enabled,
     _sanitise: sanitise,
     _endpoint: endpoint
   };
