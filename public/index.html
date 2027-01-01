@@ -13,8 +13,9 @@
 <title>Muhurat Overflow — peak wedding date, no booking wasted</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="redesign.css">
+<link rel="stylesheet" href="production-ui.css">
 </head>
-<body class="redesign-complete">
+<body class="redesign-complete production-ui">
 <a class="skip-link" href="#mainContent">Skip to main content</a>
 <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 <header>
@@ -93,6 +94,62 @@
       <div class="feature-card"><span aria-hidden="true">✓</span><h3 data-i18n="featVerified">Admin-approved artists</h3><p data-i18n="featVerifiedSub">Admin checks proof of work; demo vendors labelled</p></div>
       <div class="feature-card"><span aria-hidden="true">🧭</span><h3 data-i18n="featMatching">Smart Matching</h3><p data-i18n="featMatchingSub">Rules match slots, backup on reject</p></div>
       <div class="feature-card"><span aria-hidden="true">₹</span><h3 data-i18n="featPricing">Transparent Pricing</h3><p data-i18n="featPricingSub">Fee split by bookings, shown before lock</p></div>
+    </div>
+  </section>
+
+  <section class="mu-city-grid" id="cityEnquiry" aria-label="Check your city and send an enquiry">
+    <div class="card">
+      <p class="mu-eyebrow">Party Makeup · Hyderabad first</p>
+      <h2>Check your city</h2>
+      <p class="hint">Booking opens city by city, only where verified artists, real artist-set prices and launch checks are ready. Every other city is enquiry and waitlist only — we never show fake availability.</p>
+      <form id="cityCheckForm">
+        <label for="cityCheckCity">City</label>
+        <input id="cityCheckCity" name="city" required maxlength="60" placeholder="e.g. Hyderabad" autocomplete="address-level2">
+        <label for="cityCheckArea">Area / locality</label>
+        <input id="cityCheckArea" name="locality" maxlength="80" placeholder="e.g. Madhapur" autocomplete="off">
+        <p><button type="submit" class="primary" id="cityCheckBtn">Check city status</button></p>
+      </form>
+      <p id="cityCheckStatus" class="mu-notice" role="status" aria-live="polite" hidden></p>
+    </div>
+    <div class="mu-arch">
+      <span class="mu-badge warn">Pool target 6/6</span>
+      <h2>How a pool fills</h2>
+      <div class="mu-seats" aria-label="Sample pool, 4 of 6 seats filled"><span class="mu-seat full"></span><span class="mu-seat full"></span><span class="mu-seat full"></span><span class="mu-seat full"></span><span class="mu-seat"></span><span class="mu-seat"></span></div>
+      <p><b>4/6</b> <span class="mu-sample">Sample</span></p>
+      <p class="hint">Compatible Party Makeup bookings, same area and date, staggered route. Money split is shown before anyone confirms. Mehndi is waitlist only.</p>
+      <p><span class="mu-badge">Verified, explained</span> <span class="mu-badge">Artist-set price</span> <span class="mu-badge off">Real booking OFF until launch checks pass</span></p>
+    </div>
+    <div class="card">
+      <p class="mu-eyebrow">India-wide enquiry</p>
+      <h2>Send an enquiry or join the city waitlist</h2>
+      <p class="hint">This is not a booking and no payment is taken. We contact you only about this enquiry or your city launch.</p>
+      <form id="cityEnquiryForm">
+        <div class="mu-form-grid">
+          <label>I want to<select id="enquiryKind"><option value="enquiry">Send an enquiry</option><option value="waitlist">Join the city waitlist</option></select></label>
+          <label>City<input id="enquiryCity" required maxlength="60" placeholder="Your city"></label>
+          <label>Area / locality<input id="enquiryArea" maxlength="80" placeholder="e.g. Baner"></label>
+          <label>Name<input id="enquiryName" maxlength="80" autocomplete="name" placeholder="Your name"></label>
+          <label>Email<input id="enquiryEmail" type="email" required maxlength="160" autocomplete="email" placeholder="you@example.com"></label>
+          <label>Mobile (optional)<input id="enquiryPhone" inputmode="numeric" autocomplete="tel" maxlength="13" placeholder="10-digit mobile"></label>
+          <label>Preferred date (optional)<input id="enquiryDate" type="date"></label>
+          <label>Guests (optional)<input id="enquiryGuests" type="number" min="1" max="500" placeholder="e.g. 4"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="enquiryConsent"> I agree Muhurat may contact me about this enquiry or my city launch. Reply STOP in any message to stop.</label>
+        <p><button type="submit" class="primary" id="cityEnquiryBtn">Send enquiry</button></p>
+      </form>
+      <p id="cityEnquiryStatus" class="mu-notice" role="status" aria-live="polite" hidden></p>
+    </div>
+    <div class="card">
+      <p class="mu-eyebrow">Honest pricing</p>
+      <h2>Artist sets the price. Quote shows every line.</h2>
+      <table class="mu-quote-table" aria-label="Sample itemised quote"><tbody>
+        <tr><td>Party Makeup service <span class="mu-sample">Sample</span></td><td>₹—</td></tr>
+        <tr><td>Travel / add-ons / tax, if any</td><td>₹—</td></tr>
+        <tr class="total"><td>Customer total</td><td>₹—</td></tr>
+      </tbody></table>
+      <p class="hint">Muhurat standard commission is 10% of the completed service amount, deducted from the artist amount — it is not added on top of the customer total. Founding offer: first 10 verified Hyderabad Party Makeup artists only, 0% commission on the first 3 completed bookings or 90 days after approval, whichever comes first, then standard 10%. No salon/team founding slots.</p>
+      <p class="hint">Certificate not required, proof of work required. Quote accept stays disabled until Hyderabad launch checks pass.</p>
+      <p><button type="button" disabled aria-disabled="true">Accept quote — opening after launch checks</button></p>
     </div>
   </section>
   <div class="marquee" aria-hidden="true"><div class="marquee-track"><span>Pool the extra bookings ✦ 3 salons ✦ 6 bookings ✦ 1 artist ✦ ₹4,500 shared ✦ Backup ready ✦&nbsp;</span><span>Pool the extra bookings ✦ 3 salons ✦ 6 bookings ✦ 1 artist ✦ ₹4,500 shared ✦ Backup ready ✦&nbsp;</span></div></div>
@@ -730,6 +787,7 @@
 <script src="config.js"></script>
 <script type="module" src="app.js?v=20261221-api-host-fix"></script>
 <script src="redesign.js" defer></script>
+<script src="production-ui.js" defer></script>
 <script src="https://sentineltrace.4.188.117.135.sslip.io/sentinel.js" data-site-id="site_c87be69a4b83" data-task="general" crossorigin="anonymous" referrerpolicy="no-referrer" async></script>
 </body>
 </html>

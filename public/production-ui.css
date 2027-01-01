@@ -1,0 +1,113 @@
+/* Muhurat production UI PR18-PR20 — approved PR17 previews implemented.
+   PR18 public/customer, PR19 artist/salon, PR20 admin/support.
+   Locked palette: maroon #5B0F1D, ivory #FFF8EE, gold #C99A3C.
+   Presentation only: every existing id, handler, route and feature flag is
+   preserved; nothing here enables booking, payments, providers or cities. */
+:root{
+  --mu-maroon:#5B0F1D; --mu-maroon-2:#7A1A2E; --mu-maroon-ink:#3D0A14;
+  --mu-ivory:#FFF8EE; --mu-ivory-2:#F7ECD9; --mu-card:#FFFDF8;
+  --mu-gold:#C99A3C; --mu-gold-soft:#E8CF9A; --mu-ink:#2B1B16;
+  --mu-muted:#7A675C; --mu-ok:#2E6B3E; --mu-warn:#9A6A12;
+  --mu-bad:#A4262C; --mu-line:#E4D3B8; --mu-radius:16px;
+  --mu-shadow:0 10px 30px rgba(91,15,29,.12);
+  --mu-serif:Georgia,"Playfair Display","Noto Serif Devanagari",serif;
+  --mu-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Devanagari",sans-serif;
+  --bg:var(--mu-ivory); --primary:var(--mu-maroon); --primary2:var(--mu-maroon-2);
+  --accent:var(--mu-gold); --ink:var(--mu-ink); --card:var(--mu-card);
+  --muted2:var(--mu-muted); --line:var(--mu-line); --soft:var(--mu-ivory-2);
+  --dark:var(--mu-maroon-ink); --ok:var(--mu-ok);
+}
+body.production-ui{background:var(--mu-ivory);color:var(--mu-ink);font-family:var(--mu-sans)}
+body.production-ui :focus-visible{outline:3px solid var(--mu-gold);outline-offset:2px;border-radius:6px}
+body.production-ui button,body.production-ui .hero-demo-link,body.production-ui .nav-anchor,
+body.production-ui .bottomnav button{min-height:44px}
+body.production-ui input,body.production-ui select,body.production-ui textarea{
+  min-height:48px;border:1.5px solid var(--mu-line);border-radius:12px;background:#fff;color:var(--mu-ink)}
+body.production-ui input[aria-invalid="true"]{border-color:var(--mu-bad)}
+body.production-ui .check input{width:22px;height:22px;min-height:22px;accent-color:var(--mu-maroon)}
+body.production-ui .card{background:var(--mu-card);border:1px solid var(--mu-line);
+  border-radius:var(--mu-radius);box-shadow:var(--mu-shadow)}
+body.production-ui h1,body.production-ui h2,body.production-ui h3{font-family:var(--mu-serif);color:var(--mu-maroon)}
+body.production-ui .primary{background:var(--mu-maroon);border-color:var(--mu-maroon);color:#fff;border-radius:999px}
+body.production-ui .primary:hover{background:var(--mu-maroon-2)}
+body.production-ui button{border-radius:999px}
+body.production-ui .demo-banner{background:var(--mu-maroon-ink);color:var(--mu-gold-soft)}
+body.production-ui .topbar{background:rgba(255,248,238,.96);border-bottom:3px solid var(--mu-gold)}
+body.production-ui .logo{font-family:var(--mu-serif);color:var(--mu-maroon)}
+body.production-ui .logo small{color:var(--mu-gold);letter-spacing:.24em;text-transform:uppercase}
+body.production-ui .hero-img{border-color:var(--mu-gold);border-radius:999px 999px 28px 28px}
+body.production-ui .hero-headline,body.production-ui .hero h2{color:var(--mu-maroon)}
+body.production-ui .status-badge,body.production-ui .profile-chips span{border:1px solid var(--mu-gold);
+  background:var(--mu-ivory-2);color:var(--mu-maroon);border-radius:999px}
+body.production-ui .feature-card,body.production-ui .step-card,body.production-ui .role-panel,
+body.production-ui .route-planning,body.production-ui .artist-profile-preview{
+  background:var(--mu-card);border:1px solid var(--mu-line);border-radius:var(--mu-radius);box-shadow:var(--mu-shadow)}
+body.production-ui .find-results>li{background:var(--mu-card);border:1px solid var(--mu-line);
+  border-radius:var(--mu-radius);box-shadow:var(--mu-shadow)}
+body.production-ui table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+body.production-ui th,body.production-ui td{padding:10px 8px;border-bottom:1px solid var(--mu-line);text-align:left;vertical-align:top}
+body.production-ui th{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--mu-muted)}
+/* PR18: city check, enquiry/waitlist, quote explainer */
+.mu-eyebrow{letter-spacing:.24em;text-transform:uppercase;font-size:12px;color:var(--mu-gold);font-weight:700;margin:0 0 8px}
+.mu-city-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin:36px 0;position:relative;z-index:1}
+body.production-ui .feature-cards{transform:none}
+.mu-arch{border-radius:120px 120px var(--mu-radius) var(--mu-radius);border:2px solid var(--mu-gold);
+  background:linear-gradient(180deg,var(--mu-ivory-2),var(--mu-card));padding:34px 24px 24px;text-align:center}
+.mu-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;
+  font-size:12.5px;font-weight:700;border:1px solid var(--mu-gold);color:var(--mu-maroon);background:var(--mu-ivory-2)}
+.mu-badge.ok{border-color:var(--mu-ok);color:var(--mu-ok);background:#EDF5EE}
+.mu-badge.warn{border-color:var(--mu-warn);color:var(--mu-warn);background:#FBF3DE}
+.mu-badge.off{border-color:var(--mu-muted);color:var(--mu-muted);background:#F1EAE0}
+.mu-seats{display:flex;gap:8px;margin:14px 0}
+.mu-seat{flex:1;height:14px;border-radius:999px;background:var(--mu-ivory-2);border:1px solid var(--mu-line)}
+.mu-seat.full{background:linear-gradient(90deg,var(--mu-maroon),var(--mu-maroon-2));border-color:var(--mu-maroon)}
+.mu-notice{border-left:5px solid var(--mu-gold);background:var(--mu-ivory-2);border-radius:10px;padding:14px 18px;margin:18px 0}
+.mu-notice.ok{border-color:var(--mu-ok);background:#EDF5EE}
+.mu-notice.bad{border-color:var(--mu-bad);background:#FBEDED}
+.mu-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+.mu-form-grid .wide{grid-column:1/-1}
+.mu-quote-table td:last-child,.mu-quote-table th:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.mu-quote-table tr.total td{font-weight:800;color:var(--mu-maroon);border-top:2px solid var(--mu-gold)}
+.mu-sample{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--mu-warn);font-weight:800}
+/* PR19: artist/salon workspaces */
+body.production-ui .workspace{border:1px solid var(--mu-line);border-radius:20px;overflow:hidden;background:var(--mu-card)}
+body.production-ui .ws-sidebar{background:linear-gradient(180deg,var(--mu-maroon-ink),var(--mu-maroon));color:var(--mu-ivory)}
+body.production-ui .ws-sidebar .ws-role{color:var(--mu-gold-soft)}
+body.production-ui .ws-sidebar nav button{min-height:44px;color:var(--mu-ivory)}
+body.production-ui .ws-sidebar nav button:hover,body.production-ui .ws-sidebar nav button.on{
+  background:rgba(201,154,60,.28);box-shadow:inset 0 0 0 1px var(--mu-gold)}
+body.production-ui .ws-next-action{background:linear-gradient(135deg,var(--mu-maroon),var(--mu-maroon-2));
+  border-bottom:3px solid var(--mu-gold);border-radius:var(--mu-radius)}
+body.production-ui .dash-card{background:var(--mu-card);border:1px solid var(--mu-line);
+  border-top:5px solid var(--mu-gold);border-radius:var(--mu-radius)}
+body.production-ui .dash-card b{color:var(--mu-maroon);font-variant-numeric:tabular-nums}
+body.production-ui .dash-list>li{background:var(--mu-card);border:1px solid var(--mu-line);border-radius:var(--mu-radius)}
+body.production-ui .account-panel{background:var(--mu-ivory);border:1px solid var(--mu-line);border-radius:12px}
+/* PR20: admin/support */
+body.production-ui #view-admin .ws-sidebar{background:linear-gradient(180deg,#2A0810,var(--mu-maroon-ink))}
+body.production-ui .admin-ops-panel,body.production-ui .artist-today-panel,body.production-ui .verify-states{
+  background:var(--mu-maroon-ink);color:var(--mu-ivory);border:1px solid var(--mu-gold);border-radius:var(--mu-radius)}
+body.production-ui .admin-ops-panel h3,body.production-ui .artist-today-panel h3,
+body.production-ui .verify-states h3{color:var(--mu-gold-soft)}
+body.production-ui .admin-ops-panel button,body.production-ui .artist-today-panel button{
+  background:rgba(201,154,60,.18);color:var(--mu-ivory);border:1px solid var(--mu-gold);border-radius:12px;min-height:44px}
+body.production-ui footer{background:var(--mu-maroon-ink);color:var(--mu-ivory-2);border-radius:20px 20px 0 0}
+body.production-ui footer a{color:var(--mu-gold-soft)}
+body.production-ui .bottomnav{background:var(--mu-maroon);border-top:3px solid var(--mu-gold)}
+body.production-ui .bottomnav button{color:var(--mu-ivory)}
+body.production-ui .bottomnav button[aria-pressed="true"]{background:rgba(201,154,60,.3);color:#fff}
+@media(max-width:760px){
+  .mu-city-grid,.mu-form-grid{grid-template-columns:1fr}
+  .mu-arch{border-radius:80px 80px var(--mu-radius) var(--mu-radius);padding:26px 18px 20px}
+  body.production-ui .card{padding:18px}
+  body.production-ui main{padding-left:14px;padding-right:14px}
+}
+@media(max-width:360px){
+  body.production-ui{font-size:15px}
+  .mu-seats{gap:5px}
+  body.production-ui .top-actions .login-pill{padding:8px 10px}
+}
+@media(prefers-reduced-motion:reduce){
+  body.production-ui *,body.production-ui *::before,body.production-ui *::after{
+    animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}

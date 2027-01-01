@@ -122,9 +122,9 @@ test("PR17 previews: all 12 screens present, preview-only location", () => {
   assert.match(visible, /labelled samples/);
 });
 
-test("PR17 previews: production public/ tree untouched, no preview leakage", () => {
-  // Exact tree at PR17 base (main 3a65712). PR18-20 production UI must update
-  // this list + hashes deliberately in the same PR that changes public/.
+test("PR17 previews: production public/ tree deliberate, no preview leakage", () => {
+  // PR18-20 production UI updated this list + hashes deliberately in the same
+  // PR that changed public/ (approved previews implemented, preview file stays in docs/).
   assert.deepEqual(walk(join(root, "public")), [
     "public/app.js", "public/assets/artist-close.webp", "public/assets/artist-makeup.webp",
     "public/assets/artist.webp", "public/assets/bride-arch.webp", "public/assets/bride-detail.webp",
@@ -134,6 +134,7 @@ test("PR17 previews: production public/ tree untouched, no preview leakage", () 
     "public/assets/salon-room.webp", "public/assets/salon.webp", "public/classical-state.js",
     "public/config.js", "public/demo-engine.js", "public/favicon.ico", "public/favicon.svg",
     "public/google-map.js", "public/i18n.js", "public/index.html", "public/journey-state.js",
+    "public/production-ui.css", "public/production-ui.js",
     "public/redesign.css", "public/redesign.js", "public/style.css", "public/ui-state.js",
   ]);
   assert.deepEqual(publicLeakage(walk(join(root, "public")),
@@ -148,9 +149,11 @@ test("PR17 previews: production public/ tree untouched, no preview leakage", () 
         `preview marker leaked into ${rel}`);
     }
   }
-  // Production UI source byte-identical to base: previews change nothing live.
+  // Production UI source pinned: any further public/ change must update hashes deliberately.
   const pinned = {
-    "public/index.html": "cb49f7223119bc8574d2dcfc71739e7594134c1451f34d68b7a0062e57adfcf3",
+    "public/index.html": "27a4a79976dd1deaa2a00646aeb497fb74954dc8aa2ece9d376b018b6ca84581",
+    "public/production-ui.css": "08885827433db385048ca10be2e3ccf9522972c4c96344899adbf71d7bffc0c1",
+    "public/production-ui.js": "f2d3cc68d5226cd89351e77a4214825b4877001039c47175be499f81459d39e8",
     "public/style.css": "1ae4a26369ccd0b0088c5a952e06b12cab40fb26e44bfbf12100b52de39bfe1b",
     "public/redesign.css": "3e615f745aeda331fe6979373e233de9bea4944948d1b981d3a04be150f496b9",
     "public/app.js": "6d4edc453399b1cbfbd15b3571d97648d55cf125ff92a637925e5f378a693c17",
@@ -166,7 +169,7 @@ test("PR17 previews: production public/ tree untouched, no preview leakage", () 
   };
   for (const [rel, sha] of Object.entries(pinned))
     assert.equal(createHash("sha256").update(readFileSync(join(root, rel))).digest("hex"), sha,
-      `production UI changed in preview PR: ${rel}`);
+      `production UI changed without deliberate hash update: ${rel}`);
 });
 
 test("PR17 previews: locked classical palette, no blue anywhere in styles", () => {
