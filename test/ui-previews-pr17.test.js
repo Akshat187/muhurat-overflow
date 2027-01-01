@@ -158,7 +158,7 @@ test("PR17 previews: production public/ tree deliberate, no preview leakage", ()
     "public/analytics.js": "a013d87c12ce86b93b22d4523fd30e42234108a354843d352112a69dc31b07b9",
     "public/style.css": "1ae4a26369ccd0b0088c5a952e06b12cab40fb26e44bfbf12100b52de39bfe1b",
     "public/redesign.css": "3e615f745aeda331fe6979373e233de9bea4944948d1b981d3a04be150f496b9",
-    "public/app.js": "495d3cbc8c1715154cde099eb9a61fe7c5eb7bdb1ff17ed33a3974f814f7a597",
+    "public/app.js": "0bb92eb64b32326bd9f0bc18573d54332e700ebf37d12ece7d81a6f80a41288f",
     "public/redesign.js": "0e488001d08e7ac571f13cb5adcc75a25a249c4021241315c4474d3ea03ccce4",
     "public/classical-state.js": "1a16d372b1fc0ac36fc2d58d84e9104709b9d03b713e327ea2f54108162b82ce",
     "public/i18n.js": "8e377406d2b3ab1da17924078c4c43e2885a8a59d5749bdf3d2466aa96d0dcaf",

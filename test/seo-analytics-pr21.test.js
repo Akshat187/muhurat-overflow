@@ -162,6 +162,60 @@ test("PR21 runtime title: actual public/app.js sets EN/HI/invalid titles", async
   switched.langButtons[1].onclick();
   assert.equal(switched.document.title, STRINGS.en.title);
   assert.equal(switched.document.documentElement.lang, "hi");
+
+  // Stale unqualified titles are rejected at runtime in both languages: a
+  // nonempty string is not enough while booking is not open yet. EN must
+  // carry preparing/Hyderabad and HI तैयारी/हैदराबाद, with no booking claim.
+  const staleEn = [
+    "Muhurat Overflow — Party Makeup pooling, Hyderabad first",
+    "Muhurat Overflow — Party Makeup pooling in Hyderabad",
+    "Muhurat Overflow",
+    "Muhurat Overflow — Preparing Party Makeup pooling, Hyderabad first — Book now",
+    "Muhurat Overflow — Booking open in Hyderabad",
+  ];
+  for (const stale of staleEn) {
+    const strings = clone(); strings.en.title = stale;
+    assert.equal(boot({ search: "?lang=en", strings }).document.title,
+      "Muhurat Overflow — Preparing Party Makeup pooling, Hyderabad first", stale);
+  }
+  const staleHi = [
+    "Muhurat Overflow — पार्टी मेकअप पूलिंग, पहले हैदराबाद",
+    "Muhurat Overflow — पार्टी मेकअप पूलिंग हैदराबाद",
+    "Muhurat Overflow — हैदराबाद में पार्टी मेकअप",
+    "Muhurat Overflow — पार्टी मेकअप पूलिंग की तैयारी, पहले हैदराबाद — अभी बुक करें",
+    "Muhurat Overflow — हैदराबाद में बुकिंग खुली है",
+  ];
+  for (const stale of staleHi) {
+    const strings = clone(); strings.hi.title = stale;
+    assert.equal(boot({ search: "?lang=hi", strings }).document.title,
+      STRINGS.en.title, stale);
+  }
+  // Both stale: static qualified fallback, never either stale title.
+  const bothStale = clone();
+  bothStale.en.title = staleEn[0]; bothStale.hi.title = staleHi[0];
+  for (const search of ["?lang=en", "?lang=hi"]) {
+    assert.equal(boot({ search, strings: bothStale }).document.title,
+      "Muhurat Overflow — Preparing Party Makeup pooling, Hyderabad first", search);
+  }
+  // Switching onto a stale HI title replaces the current title with the
+  // qualified EN fallback; switching onto a stale EN title uses static.
+  const switchStaleHi = clone(); switchStaleHi.hi.title = staleHi[0];
+  const switchedHi = boot({ search: "?lang=en", strings: switchStaleHi });
+  switchedHi.document.title = "stale title";
+  switchedHi.langButtons[1].onclick();
+  assert.equal(switchedHi.document.title, STRINGS.en.title);
+  const switchStaleEn = clone(); switchStaleEn.en.title = staleEn[0];
+  const switchedEn = boot({ search: "?lang=hi", strings: switchStaleEn });
+  switchedEn.document.title = "stale title";
+  switchedEn.langButtons[0].onclick();
+  assert.equal(switchedEn.document.title,
+    "Muhurat Overflow — Preparing Party Makeup pooling, Hyderabad first");
+  // Qualified wording is accepted (guard is semantic, not an exact pin).
+  const qualified = clone();
+  qualified.en.title = "Muhurat Overflow — Preparing Party Makeup pooling in Hyderabad first";
+  qualified.hi.title = "Muhurat Overflow — हैदराबाद पहले, पार्टी मेकअप पूलिंग की तैयारी";
+  assert.equal(boot({ search: "?lang=en", strings: qualified }).document.title, qualified.en.title);
+  assert.equal(boot({ search: "?lang=hi", strings: qualified }).document.title, qualified.hi.title);
   await new Promise((resolve) => setImmediate(resolve));
 });
 
